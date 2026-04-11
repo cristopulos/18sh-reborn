@@ -1,0 +1,352 @@
+package game
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ParseCommand takes a command string and parses it into a Command.
+// It handles the full command syntax including shortcuts and optional parameters.
+func ParseCommand(input string) (*Command, error) {
+	parts := strings.Fields(input)
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	return ParseCommandParts(parts), nil
+}
+
+// ParseCommandParts parses command parts (string slice) into a Command.
+// Returns nil if the command is not recognized or malformed.
+func ParseCommandParts(parts []string) *Command {
+	if len(parts) == 0 {
+		return nil
+	}
+
+	// Check for global commands first
+	switch strings.ToLower(parts[0]) {
+	case "player", "p":
+		if len(parts) >= 3 {
+			return &Command{
+				Type: CmdAddPlayer,
+				Params: map[string]interface{}{
+					"name": parts[1],
+					"cash": atoi(parts[2]),
+				},
+			}
+		}
+	case "remove":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdRemovePlayer,
+				Params: map[string]interface{}{
+					"name": parts[1],
+				},
+			}
+		}
+	case "next":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdNextRound,
+				Params: map[string]interface{}{
+					"round": parts[1],
+				},
+			}
+		}
+	case "banksize":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdSetBankSize,
+				Params: map[string]interface{}{
+					"size": atoi(parts[1]),
+				},
+			}
+		}
+	case "sharestobank":
+		if len(parts) >= 2 {
+			on := strings.ToLower(parts[1])
+			value := false
+			if on == "on" || on == "true" {
+				value = true
+			}
+			return &Command{
+				Type: CmdSetSharesToBank,
+				Params: map[string]interface{}{
+					"on": value,
+				},
+			}
+		}
+	case "close":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdRemoveCompany,
+				Params: map[string]interface{}{
+					"name": parts[1],
+				},
+			}
+		}
+	case "rounding":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdSetRounding,
+				Params: map[string]interface{}{
+					"method": parts[1],
+				},
+			}
+		}
+	case "companycredits":
+		return &Command{
+			Type:   CmdToggleCredits,
+			Params: map[string]interface{}{},
+		}
+	case "variant", "var":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdSetVariant,
+				Params: map[string]interface{}{
+					"variant": parts[1],
+				},
+			}
+		}
+		// Return nil to signal interactive mode needed
+		return nil
+	case "undo", "u":
+		return &Command{
+			Type:   CmdUndo,
+			Params: map[string]interface{}{},
+		}
+	}
+
+	// Check for entity commands (format: <entity> <command> ...)
+	if len(parts) >= 2 {
+		entity := parts[0]
+		cmd := strings.ToLower(parts[1])
+
+		switch cmd {
+		case "float", "f":
+			if len(parts) >= 3 {
+				shareSize := 10
+				if len(parts) >= 4 {
+					shareSize = atoi(parts[3])
+					if shareSize <= 0 {
+						shareSize = 10
+					}
+				}
+				return &Command{
+					Type: CmdAddCompany,
+					Params: map[string]interface{}{
+						"name":      entity,
+						"cash":      atoi(parts[2]),
+						"shareSize": shareSize,
+					},
+				}
+			}
+		case "value", "val", "v":
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdSetValue,
+					Params: map[string]interface{}{
+						"company": entity,
+						"value":   atoi(parts[2]),
+					},
+				}
+			}
+		case "cash", "c":
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdAdjustCash,
+					Params: map[string]interface{}{
+						"entity": entity,
+						"amount": atoi(parts[2]),
+					},
+				}
+			}
+		case "income", "i":
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdSetIncome,
+					Params: map[string]interface{}{
+						"entity": entity,
+						"income": atoi(parts[2]),
+					},
+				}
+			}
+		case "dividends", "div", "d":
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdPayDividends,
+					Params: map[string]interface{}{
+						"company": entity,
+						"amount":  atoi(parts[2]),
+						"isHalf":  false,
+					},
+				}
+			}
+		case "halfdividends", "half":
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdPayDividends,
+					Params: map[string]interface{}{
+						"company": entity,
+						"amount":  atoi(parts[2]),
+						"isHalf":  true,
+					},
+				}
+			}
+		case "revenue", "rev":
+			// <company> revenue <amount> <decision>
+			// decision: keep, dividend (div, d), halfdividend (half)
+			if len(parts) >= 4 {
+				decision := strings.ToLower(parts[3])
+				return &Command{
+					Type: CmdPayRevenue,
+					Params: map[string]interface{}{
+						"company":  entity,
+						"amount":   atoi(parts[2]),
+						"decision": decision,
+					},
+				}
+			}
+		case "split":
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdSplitShares,
+					Params: map[string]interface{}{
+						"company": entity,
+						"newSize": atoi(parts[2]),
+					},
+				}
+			}
+		case "short":
+			// <player> short <count> <company> [@price]
+			if len(parts) >= 4 {
+				count := atoi(parts[2])
+				company := parts[3]
+				price := 0
+				// Check for @price
+				for i := 4; i < len(parts); i++ {
+					if strings.HasPrefix(parts[i], "@") {
+						price = atoi(strings.TrimPrefix(parts[i], "@"))
+						break
+					}
+				}
+				return &Command{
+					Type: CmdShortShares,
+					Params: map[string]interface{}{
+						"player":  entity,
+						"company": company,
+						"count":   count,
+						"price":   price,
+					},
+				}
+			}
+		}
+	}
+
+	// Check for share transactions (format: <entity> <action> [n] <target> [@price])
+	if len(parts) >= 3 {
+		entity := parts[0]
+		action := strings.ToLower(parts[1])
+
+		switch action {
+		case "buys", "b":
+			return parseBuySell(parts, entity, true)
+		case "sells", "s":
+			return parseBuySell(parts, entity, false)
+		}
+	}
+
+	// Check for transfer (format: <from> give <n> to <to>)
+	if len(parts) >= 5 && strings.ToLower(parts[1]) == "give" && strings.ToLower(parts[3]) == "to" {
+		return &Command{
+			Type: CmdTransferCash,
+			Params: map[string]interface{}{
+				"from":   parts[0],
+				"to":     parts[4],
+				"amount": atoi(parts[2]),
+			},
+		}
+	}
+
+	return nil
+}
+
+// parseBuySell parses buy and sell commands
+func parseBuySell(parts []string, entity string, isBuy bool) *Command {
+	if len(parts) < 3 {
+		return nil
+	}
+
+	var count int
+	var targetIdx int
+
+	if n := atoi(parts[2]); n > 0 && !strings.HasPrefix(parts[2], "@") {
+		count = n
+		targetIdx = 3
+	} else {
+		count = 1
+		targetIdx = 2
+	}
+
+	if targetIdx >= len(parts) {
+		return nil
+	}
+
+	target := parts[targetIdx]
+	var price int
+	var source string
+
+	idx := targetIdx + 1
+	for idx < len(parts) {
+		part := parts[idx]
+		lower := strings.ToLower(part)
+
+		if lower == "from" && idx+1 < len(parts) && isBuy {
+			source = parts[idx+1]
+			idx += 2
+			continue
+		}
+
+		if strings.HasPrefix(part, "@") {
+			price = atoi(strings.TrimPrefix(part, "@"))
+			idx++
+			continue
+		}
+
+		idx++
+	}
+
+	if isBuy {
+		cmd := &Command{
+			Type: CmdBuyShares,
+			Params: map[string]interface{}{
+				"buyer":   entity,
+				"company": target,
+				"count":   count,
+				"price":   price,
+			},
+		}
+		if source != "" {
+			cmd.Params["source"] = strings.ToUpper(source)
+		}
+		return cmd
+	}
+	return &Command{
+		Type: CmdSellShares,
+		Params: map[string]interface{}{
+			"seller":  entity,
+			"company": target,
+			"count":   count,
+			"price":   price,
+		},
+	}
+}
+
+// atoi converts a string to int, returns 0 on error
+func atoi(s string) int {
+	var n int
+	_, err := fmt.Sscanf(s, "%d", &n)
+	if err != nil {
+		return 0
+	}
+	return n
+}
