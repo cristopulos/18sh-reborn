@@ -274,7 +274,6 @@ func (a *App) showErrorModal(pages *tview.Pages, message string) {
 // LoadOrCreateGame loads an existing game or creates a new one
 func (a *App) LoadOrCreateGame(gameName string, gameVariant string) error {
 	var err error
-	isNewGame := false
 
 	// Try to load existing game
 	if _, loadErr := a.repo.Load(gameName); loadErr == nil {
@@ -285,7 +284,6 @@ func (a *App) LoadOrCreateGame(gameName string, gameVariant string) error {
 	} else {
 		// Create new game
 		a.service = application.NewGameService(gameName, gameVariant, a.repo)
-		isNewGame = true
 	}
 
 	a.gameLoaded = true
@@ -293,10 +291,6 @@ func (a *App) LoadOrCreateGame(gameName string, gameVariant string) error {
 	// Broadcast initial state
 	if a.hub != nil {
 		a.hub.BroadcastState(gameName, a.service.GetState())
-		// Notify all clients of new game in list
-		if isNewGame {
-			a.hub.BroadcastGamesList()
-		}
 	}
 
 	return nil
@@ -626,6 +620,17 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]sharestobank[-] [yellow]on|off[-]        Shares to bank/treasury\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
 		"  [aqua]companycredits[-]             Toggle (affects bank calc)\n\n" +
+
+		"[green]AUCTION (Initial Private Sale)[-]\n" +
+		"  [aqua]set_order[-] [yellow]P1 P2 P3[-]          Set player turn order\n" +
+		"  [aqua]start_auction[-]                  Start auction with variant privates\n" +
+		"  [aqua]offer[-] [yellow]NAME[-]                   Offer a private for sale\n" +
+		"  [aqua]buy[-]                        Buy current offer at face value\n" +
+		"  [yellow]PLAYER[-] [aqua]bids[-] [yellow]AMOUNT[-]             Place bid (min face+5)\n" +
+		"  [aqua]pass[-]                        Pass your turn\n" +
+		"  [aqua]resolve[-] [yellow]NAME PLAYER AMT[-]      Resolve paused auction\n" +
+		"  [aqua]end_auction[-]                  End auction when all sold\n\n" +
+
 		"[green]OTHER[-]\n" +
 		"  [aqua]undo[-]                       Undo last command\n" +
 		"  [aqua]next[-] [yellow]SR|OR[-]                 Advance round\n" +
