@@ -3,6 +3,7 @@ package application
 import (
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
+	"18sh-backend/internal/domain/game/variants"
 	"18sh-backend/internal/infrastructure/persistence"
 	"fmt"
 	"strings"
@@ -127,6 +128,23 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.setVariant(cmd.Params)
 	case game.CmdUndo:
 		return gs.Undo()
+	// Auction commands
+	case game.CmdSetOrder:
+		return gs.setOrder(cmd.Params)
+	case game.CmdStartAuction:
+		return gs.startAuction(cmd.Params)
+	case game.CmdOffer:
+		return gs.offer(cmd.Params)
+	case game.CmdBuyPrivate:
+		return gs.buyPrivate(cmd.Params)
+	case game.CmdBidPrivate:
+		return gs.bidPrivate(cmd.Params)
+	case game.CmdPassAuction:
+		return gs.passAuction(cmd.Params)
+	case game.CmdResolveAuction:
+		return gs.resolveAuction(cmd.Params)
+	case game.CmdEndAuction:
+		return gs.endAuction(cmd.Params)
 	default:
 		return game.NewResult(false, "Unknown command", false)
 	}
@@ -695,4 +713,360 @@ func getBool(params map[string]interface{}, key string) bool {
 		return val
 	}
 	return false
+}
+
+// Auction handlers
+
+func (gs *GameService) setOrder(params map[string]interface{}) *game.Result {
+	orderRaw := params["order"]
+	if orderRaw == nil {
+		return game.NewResult(false, "Order required", false)
+	}
+
+	var order []string
+	switch v := orderRaw.(type) {
+	case []string:
+		order = v
+	case []interface{}:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				order = append(order, s)
+			}
+		}
+	default:
+		return game.NewResult(false, "Invalid order format", false)
+	}
+
+	// Validate all players exist
+	for _, name := range order {
+		name = strings.ToUpper(name)
+		if _, exists := gs.state.Players[name]; !exists {
+			return game.NewResult(false, fmt.Sprintf("Player %s not found", name), false)
+		}
+	}
+
+	gs.state.TurnOrder = order
+	if len(order) > 0 {
+		gs.state.PriorityDeal = order[0]
+	}
+
+	return game.NewResult(true, fmt.Sprintf("Turn order set: %s", strings.Join(order, " → ")), true)
+}
+
+func (gs *GameService) startAuction(params map[string]interface{}) *game.Result {
+	// Check turn order is set
+	if len(gs.state.TurnOrder) == 0 {
+		return game.NewResult(false, "Turn order not set. Use: set_order <p1> <p2> ...", false)
+	}
+
+	// Check no auction in progress
+	if gs.state.Auction != nil && gs.state.Auction.Active {
+		return game.NewResult(false, "Auction already in progress", false)
+	}
+
+	// Load private companies based on variant
+	privates := variants.GetPrivateCompanies(gs.state.GameVariant)
+
+	// Start auction
+	gs.state.Auction = game.NewAuctionState(privates)
+
+	// Build company list for message
+	var companyList []string
+	for _, c := range privates {
+		companyList = append(companyList, fmt.Sprintf("%s $%d", c.Name, c.FaceValue))
+	}
+
+	return game.NewResult(true, fmt.Sprintf("Auction started. Privates: %s", strings.Join(companyList, ", ")), true)
+}
+
+func (gs *GameService) offer(params map[string]interface{}) *game.Result {
+	if gs.state.Auction == nil {
+		return game.NewResult(false, "No auction in progress", false)
+	}
+
+	if gs.state.Auction.Status != game.AuctionActive {
+		return game.NewResult(false, "Auction is paused or completed", false)
+	}
+
+	companyName := strings.ToUpper(getString(params, "company"))
+
+	// Check company exists
+	company := gs.state.Auction.GetCompany(companyName)
+	if company == nil {
+		return game.NewResult(false, fmt.Sprintf("Company %s not in auction", companyName), false)
+	}
+
+	// Check not already sold
+	if company.Owner != "" {
+		return game.NewResult(false, fmt.Sprintf("Company %s already sold", companyName), false)
+	}
+
+	gs.state.Auction.CurrentOffer = companyName
+
+	currentPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+	return game.NewResult(true, fmt.Sprintf("Offering %s ($%d). %s's turn (Priority Deal: %s)",
+		companyName, company.FaceValue, currentPlayer, gs.state.PriorityDeal), true)
+}
+
+func (gs *GameService) buyPrivate(params map[string]interface{}) *game.Result {
+	if gs.state.Auction == nil {
+		return game.NewResult(false, "No auction in progress", false)
+	}
+
+	if gs.state.Auction.Status != game.AuctionActive {
+		return game.NewResult(false, "Auction is paused", false)
+	}
+
+	if gs.state.Auction.CurrentOffer == "" {
+		return game.NewResult(false, "No company being offered", false)
+	}
+
+	currentPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+	company := gs.state.Auction.GetCompany(gs.state.Auction.CurrentOffer)
+	faceValue := company.FaceValue
+
+	// Check player has sufficient available cash
+	player := gs.state.Players[currentPlayer]
+	available := gs.state.Auction.GetAvailableCash(player.Cash, currentPlayer)
+	if available < faceValue {
+		return game.NewResult(false, fmt.Sprintf("Insufficient available cash (have $%d, need $%d)", available, faceValue), false)
+	}
+
+	// Process purchase
+	player.Cash -= faceValue
+	company.Owner = currentPlayer
+	company.SoldFor = faceValue
+	gs.state.Auction.LastBuyer = currentPlayer
+
+	// Check for pending bids on this company and return committed cash
+	if bids, exists := gs.state.Auction.Bids[company.Name]; exists {
+		for _, bid := range bids {
+			gs.state.Auction.BidderCash[bid.Player] -= bid.Amount
+		}
+		delete(gs.state.Auction.Bids, company.Name)
+	}
+
+	// Move to next player (who gets priority deal for next SR)
+	gs.state.PriorityDeal = gs.state.TurnOrder[(gs.state.Auction.TurnIndex+1)%len(gs.state.TurnOrder)]
+
+	return game.NewResult(true, fmt.Sprintf("%s buys %s for $%d. Priority Deal → %s",
+		currentPlayer, company.Name, faceValue, gs.state.PriorityDeal), true)
+}
+
+func (gs *GameService) bidPrivate(params map[string]interface{}) *game.Result {
+	if gs.state.Auction == nil {
+		return game.NewResult(false, "No auction in progress", false)
+	}
+
+	if gs.state.Auction.Status != game.AuctionActive {
+		return game.NewResult(false, "Auction is paused", false)
+	}
+
+	player := strings.ToUpper(getString(params, "player"))
+	amount := getInt(params, "amount")
+
+	// Validate it's the player's turn
+	currentPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+	if player != currentPlayer {
+		return game.NewResult(false, fmt.Sprintf("Not %s's turn", player), false)
+	}
+
+	// Get current offer or use a specified company (for advance bids)
+	companyName := gs.state.Auction.CurrentOffer
+	if companyName == "" {
+		return game.NewResult(false, "No company being offered (place bid after 'offer' command)", false)
+	}
+
+	company := gs.state.Auction.GetCompany(companyName)
+	if company == nil {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", companyName), false)
+	}
+
+	if company.Owner != "" {
+		return game.NewResult(false, fmt.Sprintf("Company %s already sold", companyName), false)
+	}
+
+	// Validate bid amount
+	p := gs.state.Players[player]
+	canBid, errMsg := gs.state.Auction.CanPlaceBid(companyName, player, amount, p.Cash)
+	if !canBid {
+		return game.NewResult(false, errMsg, false)
+	}
+
+	// Record bid
+	gs.state.Auction.RecordBid(companyName, player, amount)
+
+	committed := gs.state.Auction.BidderCash[player]
+	return game.NewResult(true, fmt.Sprintf("%s bids $%d for %s. Committed: $%d",
+		player, amount, companyName, committed), true)
+}
+
+func (gs *GameService) passAuction(params map[string]interface{}) *game.Result {
+	if gs.state.Auction == nil {
+		return game.NewResult(false, "No auction in progress", false)
+	}
+
+	if gs.state.Auction.Status != game.AuctionActive {
+		return game.NewResult(false, "Auction is paused", false)
+	}
+
+	currentPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+
+	// Advance turn
+	gs.state.Auction.TurnIndex = (gs.state.Auction.TurnIndex + 1) % len(gs.state.TurnOrder)
+
+	// If all players passed on current offer, resolve
+	if gs.state.Auction.CurrentOffer != "" {
+		company := gs.state.Auction.GetCompany(gs.state.Auction.CurrentOffer)
+		bids := gs.state.Auction.Bids[company.Name]
+
+		if len(bids) == 0 {
+			// No bids - skip this company (mark as processed but unsold)
+			company.SoldFor = -1 // Mark as processed but unsold
+			gs.state.Auction.CurrentOffer = ""
+			return game.NewResult(true, fmt.Sprintf("%s passes. %s skipped (no bids).",
+				currentPlayer, company.Name), true)
+		} else if len(bids) == 1 {
+			// Single bid - auto-resolve
+			winner := bids[0].Player
+			amount := bids[0].Amount
+			player := gs.state.Players[winner]
+
+			player.Cash -= amount
+			company.Owner = winner
+			company.SoldFor = amount
+			gs.state.Auction.LastBuyer = winner
+			gs.state.Auction.BidderCash[winner] -= amount
+			delete(gs.state.Auction.Bids, company.Name)
+			gs.state.Auction.CurrentOffer = ""
+
+			gs.state.PriorityDeal = gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+
+			return game.NewResult(true, fmt.Sprintf("%s passes. %s wins %s for $%d. Priority Deal → %s",
+				currentPlayer, winner, company.Name, amount, gs.state.PriorityDeal), true)
+		} else {
+			// Multiple bids - pause auction
+			gs.state.Auction.Status = game.AuctionPaused
+			gs.state.Auction.StatusMessage = fmt.Sprintf("AWAITING RESOLUTION for %s", company.Name)
+
+			// Build bidders list
+			var bidderList []string
+			for _, bid := range bids {
+				bidderList = append(bidderList, fmt.Sprintf("%s $%d", bid.Player, bid.Amount))
+			}
+
+			return game.NewResult(true, fmt.Sprintf("%s passes. AWAITING RESOLUTION for %s: %s",
+				currentPlayer, company.Name, strings.Join(bidderList, ", ")), true)
+		}
+	}
+
+	nextPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+	return game.NewResult(true, fmt.Sprintf("%s passes. %s's turn.", currentPlayer, nextPlayer), true)
+}
+
+func (gs *GameService) resolveAuction(params map[string]interface{}) *game.Result {
+	if gs.state.Auction == nil {
+		return game.NewResult(false, "No auction in progress", false)
+	}
+
+	if gs.state.Auction.Status != game.AuctionPaused {
+		return game.NewResult(false, "No auction to resolve", false)
+	}
+
+	companyName := strings.ToUpper(getString(params, "company"))
+	winner := strings.ToUpper(getString(params, "player"))
+	amount := getInt(params, "amount")
+
+	company := gs.state.Auction.GetCompany(companyName)
+	if company == nil {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", companyName), false)
+	}
+
+	// Validate winner was a bidder
+	bids := gs.state.Auction.Bids[companyName]
+	var winnerBid *game.Bid
+	for _, bid := range bids {
+		if bid.Player == winner {
+			winnerBid = &bid
+			break
+		}
+	}
+	if winnerBid == nil {
+		return game.NewResult(false, fmt.Sprintf("%s did not bid on %s", winner, companyName), false)
+	}
+
+	// Validate amount >= winner's highest bid
+	if amount < winnerBid.Amount {
+		return game.NewResult(false, fmt.Sprintf("Amount must be at least $%d", winnerBid.Amount), false)
+	}
+
+	// Resolve auction
+	player := gs.state.Players[winner]
+
+	// Calculate additional amount needed
+	additional := amount - winnerBid.Amount
+	if additional > 0 {
+		if player.Cash < additional {
+			return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", winner), false)
+		}
+		player.Cash -= additional
+	}
+
+	// Deduct committed amount
+	gs.state.Auction.BidderCash[winner] -= winnerBid.Amount
+
+	// Return cash to losers
+	for _, bid := range bids {
+		if bid.Player != winner {
+			gs.state.Auction.BidderCash[bid.Player] -= bid.Amount
+		}
+	}
+
+	// Mark company as sold
+	company.Owner = winner
+	company.SoldFor = amount
+	gs.state.Auction.LastBuyer = winner
+	delete(gs.state.Auction.Bids, companyName)
+
+	// Resume auction
+	gs.state.Auction.Status = game.AuctionActive
+	gs.state.Auction.StatusMessage = ""
+	gs.state.Auction.CurrentOffer = ""
+
+	gs.state.PriorityDeal = gs.state.TurnOrder[gs.state.Auction.TurnIndex]
+
+	return game.NewResult(true, fmt.Sprintf("%s wins %s for $%d. Priority Deal → %s",
+		winner, companyName, amount, gs.state.PriorityDeal), true)
+}
+
+func (gs *GameService) endAuction(params map[string]interface{}) *game.Result {
+	if gs.state.Auction == nil {
+		return game.NewResult(false, "No auction in progress", false)
+	}
+
+	// Check all companies processed
+	unsold := gs.state.Auction.GetAllUnsoldCompanies()
+	if len(unsold) > 0 {
+		var names []string
+		for _, c := range unsold {
+			names = append(names, c.Name)
+		}
+		return game.NewResult(false, fmt.Sprintf("Companies still available: %s", strings.Join(names, ", ")), false)
+	}
+
+	// Finalize auction
+	gs.state.Auction.Status = game.AuctionComplete
+	gs.state.Auction.Active = false
+
+	// Set Priority Deal to player left of last buyer
+	if gs.state.Auction.LastBuyer != "" {
+		for i, player := range gs.state.TurnOrder {
+			if player == gs.state.Auction.LastBuyer {
+				gs.state.PriorityDeal = gs.state.TurnOrder[(i+1)%len(gs.state.TurnOrder)]
+				break
+			}
+		}
+	}
+
+	return game.NewResult(true, fmt.Sprintf("Auction complete. Priority Deal: %s", gs.state.PriorityDeal), true)
 }

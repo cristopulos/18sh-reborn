@@ -112,20 +112,16 @@ if [ ! -d "$FRONTEND_DIR" ]; then
     exit 1
 fi
 
-# Check/install Go dependencies
-if [ ! -f "$BACKEND_DIR/go.mod" ]; then
-    log_warn "Go dependencies not initialized. Running go mod tidy..."
-    cd "$BACKEND_DIR"
-    go mod tidy
-fi
+# Ensure Go dependencies are downloaded
+log_info "Checking Go dependencies..."
+cd "$BACKEND_DIR"
+go mod download 2>/dev/null || go mod tidy
 
-# Build Go backend if needed
-if [ ! -f "$BACKEND_DIR/bin/tui" ]; then
-    log_info "Building TUI..."
-    cd "$BACKEND_DIR"
-    go build -o bin/tui cmd/tui/main.go
-    log_info "✓ Build complete"
-fi
+# Build Go backend (both binaries)
+log_info "Building Go backend..."
+go build -o bin/tui cmd/tui/main.go
+go build -o bin/wsserver cmd/server/main.go
+log_info "✓ Build complete"
 
 # Check frontend dependencies
 if [ ! -d "$FRONTEND_DIR/node_modules" ]; then

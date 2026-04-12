@@ -1,0 +1,117 @@
+# AGENTS.md - 18sh-reborn
+
+Quick reference for AI assistants working on this codebase.
+
+## Project Structure
+
+**Monorepo with two main packages:**
+- `backend-go/` - Go TUI application + WebSocket server
+- `frontend/` - SvelteKit 5 web display (read-only, consumes WebSocket)
+- `backend/` - Node.js legacy (deprecated, ignore for new work)
+
+## Essential Commands
+
+### Backend (Go)
+```bash
+cd backend-go
+
+# Build
+make build              # Builds bin/tui and bin/wsserver
+
+# Test
+make test               # Run all Go tests
+./test.sh               # From repo root, runs tests with summary
+
+# Run
+make run-tui            # Interactive TUI mode
+make run-ws             # WebSocket-only server on :8080
+./start.sh              # Full stack (TUI + frontend dev server)
+```
+
+### Frontend (SvelteKit)
+```bash
+cd frontend
+
+npm run dev             # Dev server on :5173
+npm run check           # Type check (required before commit)
+npm run build           # Production build
+npm run test:e2e        # Playwright tests
+```
+
+## Architecture
+
+**Go Backend (`backend-go/internal/`):**
+- `cmd/tui/` - TUI entry point (terminal app)
+- `cmd/server/` - WebSocket-only entry point
+- `application/` - GameService, command handlers
+- `domain/game/` - State, parser, commands, color maps
+- `domain/entity/` - Player, Company, Share structs
+- `infrastructure/` - WebSocket hub, JSON persistence, logging
+- `ui/tui/` - Terminal UI (tview framework)
+- `testing/` - Test framework with fluent assertions
+
+**Frontend (`frontend/src/lib/`):**
+- `stores.ts` - Svelte 5 runes-based state management
+- `websocket.ts` - WebSocket client with auto-reconnect
+- `companyColors.ts` - Color maps (must sync with backend!)
+- `components/` - Svelte components
+
+## Critical Conventions
+
+### Command Parsing
+Commands are parsed in `backend-go/internal/domain/game/parser.go`:
+- Format: `<entity> <action> <params>` or global commands like `player`, `variant`
+- Examples: `Alice buys 2 PRR @100`, `PRR revenue 200 keep`, `variant 18USA`
+
+### Adding New Commands
+1. Add `CmdNewCommand` constant in `commands.go`
+2. Add parsing logic in `parser.go` `ParseCommandParts()`
+3. Add handler in `game_service.go` `executeCommand()` switch
+4. Add test in `internal/testing/`
+
+### Game Variants & Colors
+- 7 variants: 1846, 18USA, 18Mex, 1849, 1862, 1830, 1889 Shikkoku
+- Colors defined in TWO places (must match!):
+  - `backend-go/internal/domain/game/company_colors.go`
+  - `frontend/src/lib/companyColors.ts`
+- Frontend displays company cards with variant-specific colors
+
+### WebSocket Protocol
+- Endpoint: `ws://localhost:8080/ws?game=<name>`
+- Message: `{type: "state", payload: GameState}`
+- Frontend auto-reconnects on disconnect
+
+### Testing
+```go
+// Test pattern (from internal/testing/)
+tc := testing.NewContext(t)
+tc.Execute("player Alice 600")
+tc.Execute("PRR float 0 10")
+tc.Assert().
+    PlayerCash("ALICE", 600).
+    CompanyCash("PRR", 0).
+    PlayerShares("ALICE", "PRR", 0)
+```
+
+## Gotchas
+
+1. **State broadcasts**: Backend broadcasts after EVERY state-changing command. Frontend updates automatically.
+
+2. **Game variants**: Changing variant (`variant 18USA`) updates colors in real-time. Companies keep existing names, colors change based on variant mapping.
+
+3. **Shares to bank**: `sharestobank on/off` affects NEW companies only. Existing companies keep their shares.
+
+4. **Undo**: Works for all commands except loading/creating games. History is per-session.
+
+5. **Cash adjustments**: `Alice cash +100` not `Alice cash 100` for relative changes.
+
+6. **Go module**: `18sh-backend` - imports use full module path.
+
+## Type Sync
+
+Backend (`backend-go/internal/domain/game/state.go`) and Frontend (`frontend/src/lib/types.ts`) must stay in sync:
+- `GameState` interface
+- `Player`, `Company`, `Share` structs
+- `gameVariant` field (recently added)
+
+If you add fields to backend State, update frontend types.ts.

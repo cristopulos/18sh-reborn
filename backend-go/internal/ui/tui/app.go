@@ -274,6 +274,7 @@ func (a *App) showErrorModal(pages *tview.Pages, message string) {
 // LoadOrCreateGame loads an existing game or creates a new one
 func (a *App) LoadOrCreateGame(gameName string, gameVariant string) error {
 	var err error
+	isNewGame := false
 
 	// Try to load existing game
 	if _, loadErr := a.repo.Load(gameName); loadErr == nil {
@@ -284,6 +285,7 @@ func (a *App) LoadOrCreateGame(gameName string, gameVariant string) error {
 	} else {
 		// Create new game
 		a.service = application.NewGameService(gameName, gameVariant, a.repo)
+		isNewGame = true
 	}
 
 	a.gameLoaded = true
@@ -291,6 +293,10 @@ func (a *App) LoadOrCreateGame(gameName string, gameVariant string) error {
 	// Broadcast initial state
 	if a.hub != nil {
 		a.hub.BroadcastState(gameName, a.service.GetState())
+		// Notify all clients of new game in list
+		if isNewGame {
+			a.hub.BroadcastGamesList()
+		}
 	}
 
 	return nil

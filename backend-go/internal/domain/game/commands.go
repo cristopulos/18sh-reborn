@@ -24,6 +24,15 @@ const (
 	CmdSetSharesToBank CommandType = "set_shares_to_bank"
 	CmdUndo            CommandType = "undo"
 	CmdSetVariant      CommandType = "set_variant"
+	// Auction commands
+	CmdSetOrder       CommandType = "set_order"
+	CmdStartAuction   CommandType = "start_auction"
+	CmdOffer          CommandType = "offer"
+	CmdBuyPrivate     CommandType = "buy_private"
+	CmdBidPrivate     CommandType = "bid_private"
+	CmdPassAuction    CommandType = "pass"
+	CmdResolveAuction CommandType = "resolve_auction"
+	CmdEndAuction     CommandType = "end_auction"
 )
 
 type Command struct {

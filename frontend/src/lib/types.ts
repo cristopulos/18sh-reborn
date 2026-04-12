@@ -28,6 +28,33 @@ export interface Share {
   count: number;      // can be negative for short positions
 }
 
+export type AuctionStatus = '' | 'active' | 'paused' | 'complete';
+
+export interface Bid {
+  player: string;
+  amount: number;
+}
+
+export interface PrivateCompany {
+  name: string;
+  faceValue: number;
+  revenue: number;
+  owner: string;   // "" if unsold
+  soldFor: number; // 0 if unsold, -1 if skipped
+}
+
+export interface AuctionState {
+  active: boolean;
+  companies: PrivateCompany[];
+  currentOffer: string; // Name of currently offered company
+  bids: Record<string, Bid[]>;  // company name -> bids
+  bidderCash: Record<string, number>; // player name -> committed cash
+  turnIndex: number;
+  status: AuctionStatus;
+  statusMessage: string;
+  lastBuyer: string;
+}
+
 export interface GameState {
   gameName: string;
   gameVariant: string;
@@ -41,6 +68,9 @@ export interface GameState {
   roundingMethod: RoundingMethod;
   companyCredits: boolean;
   sharesToBank: boolean;
+  turnOrder: string[];
+  priorityDeal: string;
+  auction: AuctionState | null;
 }
 
 export interface WebSocketMessage {

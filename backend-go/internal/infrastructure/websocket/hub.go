@@ -158,13 +158,33 @@ func (h *Hub) BroadcastState(gameName string, state *game.State) {
 		return
 	}
 
-	// Try to send with timeout to detect if hub is not running
-	select {
-	case h.broadcast <- data:
-		logger.Printf("[BROADCAST] State broadcast queued for game: %s", gameName)
-	case <-time.After(100 * time.Millisecond):
-		logger.Printf("[BROADCAST] ERROR: Broadcast channel blocked - hub may not be running!")
+	// Use goroutine to avoid blocking - ensures message is delivered
+	go func() {
+		h.broadcast <- data
+		logger.Printf("[BROADCAST] State broadcast sent for game: %s", gameName)
+	}()
+}
+
+// BroadcastGamesList sends the games list to all connected clients
+func (h *Hub) BroadcastGamesList() {
+	games, err := h.repo.ListGames()
+	if err != nil {
+		logger.Printf("[BROADCAST] Error listing games: %v", err)
+		return
 	}
+
+	msg := Message{Type: "games_list", Payload: games}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		logger.Printf("[BROADCAST] Error marshaling games list: %v", err)
+		return
+	}
+
+	// Use goroutine to avoid blocking
+	go func() {
+		h.broadcast <- data
+		logger.Printf("[BROADCAST] Games list broadcast sent")
+	}()
 }
 
 // ServeWs handles WebSocket requests

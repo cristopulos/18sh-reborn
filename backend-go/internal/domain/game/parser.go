@@ -114,6 +114,68 @@ func ParseCommandParts(parts []string) *Command {
 			Type:   CmdUndo,
 			Params: map[string]interface{}{},
 		}
+	case "auction", "start_auction":
+		return &Command{
+			Type:   CmdStartAuction,
+			Params: map[string]interface{}{},
+		}
+	case "set_order":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdSetOrder,
+				Params: map[string]interface{}{
+					"order": parts[1:],
+				},
+			}
+		}
+	case "offer":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdOffer,
+				Params: map[string]interface{}{
+					"company": parts[1],
+				},
+			}
+		}
+	case "buy":
+		// Buy current offer at face value
+		return &Command{
+			Type:   CmdBuyPrivate,
+			Params: map[string]interface{}{},
+		}
+	case "pass":
+		return &Command{
+			Type:   CmdPassAuction,
+			Params: map[string]interface{}{},
+		}
+	case "resolve":
+		// resolve <company> <player> <amount>
+		if len(parts) >= 4 {
+			return &Command{
+				Type: CmdResolveAuction,
+				Params: map[string]interface{}{
+					"company": parts[1],
+					"player":  parts[2],
+					"amount":  atoi(parts[3]),
+				},
+			}
+		}
+	case "end_auction":
+		return &Command{
+			Type:   CmdEndAuction,
+			Params: map[string]interface{}{},
+		}
+	}
+
+	// Check for auction bid (format: <player> bids <amount>)
+	if len(parts) >= 3 && strings.ToLower(parts[1]) == "bids" {
+		return &Command{
+			Type: CmdBidPrivate,
+			Params: map[string]interface{}{
+				"player": parts[0],
+				"amount": atoi(parts[2]),
+			},
+		}
 	}
 
 	// Check for entity commands (format: <entity> <command> ...)

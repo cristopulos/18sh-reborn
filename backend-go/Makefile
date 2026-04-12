@@ -2,7 +2,7 @@
 
 build:
 	go build -o bin/tui cmd/tui/main.go
-	go build -o bin/wsserver cmd/wsserver/main.go
+	go build -o bin/wsserver cmd/server/main.go
 
 run-tui: build
 	./bin/tui

@@ -19,6 +19,10 @@ type State struct {
 	RoundingMethod RoundingMethod             `json:"roundingMethod"`
 	CompanyCredits bool                       `json:"companyCredits"`
 	SharesToBank   bool                       `json:"sharesToBank"`
+	// Auction and turn order fields
+	TurnOrder    []string      `json:"turnOrder"`    // Player names in turn order
+	PriorityDeal string        `json:"priorityDeal"` // Player with priority deal token
+	Auction      *AuctionState `json:"auction"`      // Current auction state
 }
 
 // NewState creates a new game state
@@ -36,6 +40,9 @@ func NewState(gameName string, gameVariant string) *State {
 		RoundingMethod: RoundingDefault,
 		CompanyCredits: false,
 		SharesToBank:   false,
+		TurnOrder:      make([]string, 0),
+		PriorityDeal:   "",
+		Auction:        nil,
 	}
 }
 
@@ -165,6 +172,11 @@ func (s *State) Clone() *State {
 	clone.RoundingMethod = s.RoundingMethod
 	clone.CompanyCredits = s.CompanyCredits
 	clone.SharesToBank = s.SharesToBank
+	clone.PriorityDeal = s.PriorityDeal
+
+	// Clone TurnOrder
+	clone.TurnOrder = make([]string, len(s.TurnOrder))
+	copy(clone.TurnOrder, s.TurnOrder)
 
 	for name, player := range s.Players {
 		clone.Players[name] = player.Clone()
@@ -176,6 +188,42 @@ func (s *State) Clone() *State {
 
 	for _, share := range s.Shares {
 		clone.Shares = append(clone.Shares, share.Clone())
+	}
+
+	// Clone Auction state if exists
+	if s.Auction != nil {
+		clone.Auction = &AuctionState{
+			Active:        s.Auction.Active,
+			CurrentOffer:  s.Auction.CurrentOffer,
+			Bids:          make(map[string][]Bid),
+			BidderCash:    make(map[string]int),
+			TurnIndex:     s.Auction.TurnIndex,
+			Status:        s.Auction.Status,
+			StatusMessage: s.Auction.StatusMessage,
+			LastBuyer:     s.Auction.LastBuyer,
+		}
+
+		// Clone companies
+		for _, c := range s.Auction.Companies {
+			clone.Auction.Companies = append(clone.Auction.Companies, &PrivateCompany{
+				Name:      c.Name,
+				FaceValue: c.FaceValue,
+				Revenue:   c.Revenue,
+				Owner:     c.Owner,
+				SoldFor:   c.SoldFor,
+			})
+		}
+
+		// Clone bids map
+		for company, bids := range s.Auction.Bids {
+			clone.Auction.Bids[company] = make([]Bid, len(bids))
+			copy(clone.Auction.Bids[company], bids)
+		}
+
+		// Clone bidder cash
+		for player, cash := range s.Auction.BidderCash {
+			clone.Auction.BidderCash[player] = cash
+		}
 	}
 
 	return clone

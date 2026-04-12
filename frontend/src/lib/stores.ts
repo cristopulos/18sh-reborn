@@ -52,3 +52,35 @@ export const bankRemaining = derived(gameState, ($state) => {
 
   return $state.bankSize - playerCash;
 });
+
+// Auction-related derived stores
+
+export const auctionActive = derived(gameState, ($state) => {
+  return $state?.auction?.active ?? false;
+});
+
+export const auctionPaused = derived(gameState, ($state) => {
+  return $state?.auction?.status === 'paused';
+});
+
+export const auctionCurrentPlayer = derived(gameState, ($state) => {
+  if (!$state?.auction?.active || !$state.turnOrder?.length) return null;
+  return $state.turnOrder[$state.auction.turnIndex] ?? null;
+});
+
+export const auctionPrivateCompanies = derived(gameState, ($state) => {
+  return $state?.auction?.companies ?? [];
+});
+
+export const auctionPendingBids = derived(gameState, ($state) => {
+  return $state?.auction?.bids ?? {};
+});
+
+export const auctionCommittedCash = derived(gameState, ($state) => {
+  return $state?.auction?.bidderCash ?? {};
+});
+
+export const auctionCurrentOffer = derived(gameState, ($state) => {
+  if (!$state?.auction?.currentOffer) return null;
+  return $state.auction.companies?.find(c => c.name === $state.auction!.currentOffer) ?? null;
+});

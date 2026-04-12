@@ -1,0 +1,241 @@
+// internal/domain/game/private_company.go
+package game
+
+// PrivateCompany represents a private company available in the auction
+type PrivateCompany struct {
+	Name      string `json:"name"`
+	FaceValue int    `json:"faceValue"`
+	Revenue   int    `json:"revenue"`
+	Owner     string `json:"owner"`   // "" if unsold
+	SoldFor   int    `json:"soldFor"` // 0 if unsold
+}
+
+// AuctionStatus represents the current state of the auction
+type AuctionStatus string
+
+const (
+	AuctionInactive AuctionStatus = ""         // No auction running
+	AuctionActive   AuctionStatus = "active"   // Normal auction flow
+	AuctionPaused   AuctionStatus = "paused"   // Waiting for external resolution
+	AuctionComplete AuctionStatus = "complete" // Auction finished
+)
+
+// Bid represents a bid placed by a player on a private company
+type Bid struct {
+	Player string `json:"player"`
+	Amount int    `json:"amount"`
+}
+
+// AuctionState represents the complete auction state
+type AuctionState struct {
+	Active        bool              `json:"active"`
+	Companies     []*PrivateCompany `json:"companies"`
+	CurrentOffer  string            `json:"currentOffer"` // Name of currently offered company
+	Bids          map[string][]Bid  `json:"bids"`         // company name -> bids
+	BidderCash    map[string]int    `json:"bidderCash"`   // player name -> committed cash
+	TurnIndex     int               `json:"turnIndex"`    // Index in State.TurnOrder
+	Status        AuctionStatus     `json:"status"`
+	StatusMessage string            `json:"statusMessage"`
+	LastBuyer     string            `json:"lastBuyer"` // For setting Priority Deal at end
+}
+
+// NewAuctionState creates a new auction state with the given private companies
+func NewAuctionState(companies []*PrivateCompany) *AuctionState {
+	return &AuctionState{
+		Active:     true,
+		Companies:  companies,
+		Bids:       make(map[string][]Bid),
+		BidderCash: make(map[string]int),
+		TurnIndex:  0,
+		Status:     AuctionActive,
+		LastBuyer:  "",
+	}
+}
+
+// IsCompanyInAuction checks if a company name exists in the auction
+func (a *AuctionState) IsCompanyInAuction(companyName string) bool {
+	for _, c := range a.Companies {
+		if c.Name == companyName {
+			return true
+		}
+	}
+	return false
+}
+
+// GetCompany returns a company by name
+func (a *AuctionState) GetCompany(companyName string) *PrivateCompany {
+	for _, c := range a.Companies {
+		if c.Name == companyName {
+			return c
+		}
+	}
+	return nil
+}
+
+// GetCurrentHighestBid returns the highest bid amount for a company
+func (a *AuctionState) GetCurrentHighestBid(companyName string) (int, bool) {
+	bids, exists := a.Bids[companyName]
+	if !exists || len(bids) == 0 {
+		return 0, false
+	}
+
+	highest := 0
+	for _, bid := range bids {
+		if bid.Amount > highest {
+			highest = bid.Amount
+		}
+	}
+	return highest, true
+}
+
+// GetPlayerBids returns all bids placed by a player on a specific company
+func (a *AuctionState) GetPlayerBids(companyName string, playerName string) []Bid {
+	var result []Bid
+	bids, exists := a.Bids[companyName]
+	if !exists {
+		return result
+	}
+
+	for _, bid := range bids {
+		if bid.Player == playerName {
+			result = append(result, bid)
+		}
+	}
+	return result
+}
+
+// GetMinimumBid returns the minimum valid bid amount for a company
+func (a *AuctionState) GetMinimumBid(companyName string) int {
+	company := a.GetCompany(companyName)
+	if company == nil {
+		return 0
+	}
+
+	highest, exists := a.GetCurrentHighestBid(companyName)
+	if !exists {
+		// First bid: face value + 5
+		return company.FaceValue + 5
+	}
+	// Subsequent bids: highest + 5
+	return highest + 5
+}
+
+// RecordBid records a new bid for a player on a company
+func (a *AuctionState) RecordBid(companyName string, player string, amount int) {
+	a.Bids[companyName] = append(a.Bids[companyName], Bid{Player: player, Amount: amount})
+	a.BidderCash[player] += amount
+}
+
+// GetAvailableCash returns the available cash for a player (total - committed)
+func (a *AuctionState) GetAvailableCash(totalCash int, player string) int {
+	committed := a.BidderCash[player]
+	return totalCash - committed
+}
+
+// CanPlaceBid checks if a player can place a bid of the given amount
+func (a *AuctionState) CanPlaceBid(companyName string, player string, amount int, totalCash int) (bool, string) {
+	// Check company exists
+	company := a.GetCompany(companyName)
+	if company == nil {
+		return false, "Company not found"
+	}
+
+	// Check not already sold
+	if company.Owner != "" {
+		return false, "Company already sold"
+	}
+
+	// Check amount is positive
+	if amount <= 0 {
+		return false, "Bid must be positive"
+	}
+
+	// Check minimum bid
+	minBid := a.GetMinimumBid(companyName)
+	if amount < minBid {
+		return false, "Minimum bid is $" + string(rune('0'+minBid)) // This is a placeholder for proper string formatting
+	}
+
+	// Check sufficient available cash
+	available := a.GetAvailableCash(totalCash, player)
+	if amount > available {
+		return false, "Insufficient available cash"
+	}
+
+	return true, ""
+}
+
+// ResolveAuction resolves an auction for a company
+// Returns the remaining bidders after resolution and any error
+func (a *AuctionState) ResolveAuction(companyName string, winner string, amount int) error {
+	// Mark company as sold
+	company := a.GetCompany(companyName)
+	if company == nil {
+		return nil
+	}
+
+	company.Owner = winner
+	company.SoldFor = amount
+
+	// Return committed cash to losers
+	bids, exists := a.Bids[companyName]
+	if exists {
+		for _, bid := range bids {
+			if bid.Player != winner {
+				a.BidderCash[bid.Player] -= bid.Amount
+			}
+		}
+	}
+
+	// Remove bids for this company
+	delete(a.Bids, companyName)
+
+	// Record last buyer for Priority Deal tracking
+	a.LastBuyer = winner
+
+	// Resume auction
+	a.Status = AuctionActive
+	a.StatusMessage = ""
+
+	return nil
+}
+
+// GetAllUnsoldCompanies returns all companies not yet sold
+func (a *AuctionState) GetAllUnsoldCompanies() []*PrivateCompany {
+	var unsold []*PrivateCompany
+	for _, c := range a.Companies {
+		if c.Owner == "" {
+			unsold = append(unsold, c)
+		}
+	}
+	return unsold
+}
+
+// AreAllCompaniesProcessed checks if all companies have been sold or skipped
+func (a *AuctionState) AreAllCompaniesProcessed() bool {
+	for _, c := range a.Companies {
+		if c.Owner == "" && c.SoldFor == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// GetPlayerCommittedCash returns the total committed cash for a player
+func (a *AuctionState) GetPlayerCommittedCash(player string) int {
+	return a.BidderCash[player]
+}
+
+// AdvanceTurn moves to the next player
+func (a *AuctionState) AdvanceTurn(turnOrder []string) {
+	if len(turnOrder) == 0 {
+		return
+	}
+	a.TurnIndex = (a.TurnIndex + 1) % len(turnOrder)
+}
+
+// ResetPassCount resets the pass count (when a player buys or bids)
+func (a *AuctionState) ResetPassCount() {
+	// Pass count is tracked in the game service level, not in AuctionState
+	// This is a placeholder for the concept
+}

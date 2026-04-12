@@ -1,0 +1,52 @@
+// internal/domain/game/variants/1830.go
+package variants
+
+import "18sh-backend/internal/domain/game"
+
+// DefaultPrivates1830 returns the default private companies for 1830
+func DefaultPrivates1830() []*game.PrivateCompany {
+	return []*game.PrivateCompany{
+		{
+			Name:      "SVN",
+			FaceValue: 20,
+			Revenue:   5,
+			Owner:     "",
+			SoldFor:   0,
+		},
+		{
+			Name:      "C&SL",
+			FaceValue: 40,
+			Revenue:   10,
+			Owner:     "",
+			SoldFor:   0,
+		},
+		{
+			Name:      "D&H",
+			FaceValue: 70,
+			Revenue:   15,
+			Owner:     "",
+			SoldFor:   0,
+		},
+		{
+			Name:      "M&H",
+			FaceValue: 110,
+			Revenue:   20,
+			Owner:     "",
+			SoldFor:   0,
+		},
+		{
+			Name:      "C&A",
+			FaceValue: 160,
+			Revenue:   25,
+			Owner:     "",
+			SoldFor:   0,
+		},
+		{
+			Name:      "B&O",
+			FaceValue: 220,
+			Revenue:   30,
+			Owner:     "",
+			SoldFor:   0,
+		},
+	}
+}
