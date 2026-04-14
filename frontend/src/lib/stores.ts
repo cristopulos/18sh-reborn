@@ -84,3 +84,43 @@ export const auctionCurrentOffer = derived(gameState, ($state) => {
   if (!$state?.auction?.currentOffer) return null;
   return $state.auction.companies?.find(c => c.name === $state.auction!.currentOffer) ?? null;
 });
+
+export const auctionStatusMessage = derived(gameState, ($state) => {
+  return $state?.auction?.statusMessage ?? '';
+});
+
+// Get the current cheapest unsold private with no bids
+export const auctionCheapestPrivate = derived(gameState, ($state) => {
+  if (!$state?.auction?.active) return null;
+  
+  // Find first unsold company with no bids
+  for (const company of $state.auction.companies) {
+    if (company.owner === '' && !$state.auction!.bids[company.name]) {
+      return company;
+    }
+  }
+  return null;
+});
+
+// Get all unsold privates with their bid status
+export const auctionUnsoldPrivates = derived(gameState, ($state) => {
+  if (!$state?.auction?.active) return [];
+  
+  return $state.auction.companies
+    .filter(c => c.owner === '')
+    .map(c => {
+      const companyBids = $state.auction!.bids[c.name] ?? [];
+      const highestBid = companyBids.length > 0 
+        ? Math.max(...companyBids.map(b => b.amount)) 
+        : 0;
+      const highestBidders = companyBids.filter(b => b.amount === highestBid).map(b => b.player);
+      
+      return {
+        ...c,
+        hasBids: companyBids.length > 0,
+        highestBid,
+        highestBidder: highestBidders[0] ?? '',
+        isTied: highestBidders.length > 1
+      };
+    });
+});

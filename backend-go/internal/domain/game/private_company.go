@@ -1,6 +1,10 @@
 // internal/domain/game/private_company.go
 package game
 
+import (
+	"sort"
+)
+
 // PrivateCompany represents a private company available in the auction
 type PrivateCompany struct {
 	Name      string `json:"name"`
@@ -37,6 +41,7 @@ type AuctionState struct {
 	Status        AuctionStatus     `json:"status"`
 	StatusMessage string            `json:"statusMessage"`
 	LastBuyer     string            `json:"lastBuyer"` // For setting Priority Deal at end
+	PassCount     int               `json:"passCount"` // Consecutive passes (resets on bid/buy)
 }
 
 // NewAuctionState creates a new auction state with the given private companies
@@ -49,6 +54,7 @@ func NewAuctionState(companies []*PrivateCompany) *AuctionState {
 		TurnIndex:  0,
 		Status:     AuctionActive,
 		LastBuyer:  "",
+		PassCount:  0,
 	}
 }
 
@@ -153,7 +159,7 @@ func (a *AuctionState) CanPlaceBid(companyName string, player string, amount int
 	// Check minimum bid
 	minBid := a.GetMinimumBid(companyName)
 	if amount < minBid {
-		return false, "Minimum bid is $" + string(rune('0'+minBid)) // This is a placeholder for proper string formatting
+		return false, "Minimum bid is $" + formatInt(minBid)
 	}
 
 	// Check sufficient available cash
@@ -200,6 +206,38 @@ func (a *AuctionState) ResolveAuction(companyName string, winner string, amount 
 	return nil
 }
 
+// GetCheapestUnsold returns the cheapest unsold company (regardless of bids)
+func (a *AuctionState) GetCheapestUnsold() *PrivateCompany {
+	var cheapest *PrivateCompany
+	for _, c := range a.Companies {
+		if c.Owner != "" {
+			continue
+		}
+		if cheapest == nil || c.FaceValue < cheapest.FaceValue {
+			cheapest = c
+		}
+	}
+	return cheapest
+}
+
+// GetCheapestUnsoldNoBid returns the cheapest unsold company with no bids
+func (a *AuctionState) GetCheapestUnsoldNoBid() *PrivateCompany {
+	var cheapest *PrivateCompany
+	for _, c := range a.Companies {
+		if c.Owner != "" {
+			continue
+		}
+		// Check if has bids
+		if bids, exists := a.Bids[c.Name]; exists && len(bids) > 0 {
+			continue
+		}
+		if cheapest == nil || c.FaceValue < cheapest.FaceValue {
+			cheapest = c
+		}
+	}
+	return cheapest
+}
+
 // GetAllUnsoldCompanies returns all companies not yet sold
 func (a *AuctionState) GetAllUnsoldCompanies() []*PrivateCompany {
 	var unsold []*PrivateCompany
@@ -208,6 +246,20 @@ func (a *AuctionState) GetAllUnsoldCompanies() []*PrivateCompany {
 			unsold = append(unsold, c)
 		}
 	}
+	return unsold
+}
+
+// GetAllUnsoldCompaniesSorted returns all unsold companies sorted by face value (ascending)
+func (a *AuctionState) GetAllUnsoldCompaniesSorted() []*PrivateCompany {
+	var unsold []*PrivateCompany
+	for _, c := range a.Companies {
+		if c.Owner == "" {
+			unsold = append(unsold, c)
+		}
+	}
+	sort.Slice(unsold, func(i, j int) bool {
+		return unsold[i].FaceValue < unsold[j].FaceValue
+	})
 	return unsold
 }
 
@@ -238,4 +290,19 @@ func (a *AuctionState) AdvanceTurn(turnOrder []string) {
 func (a *AuctionState) ResetPassCount() {
 	// Pass count is tracked in the game service level, not in AuctionState
 	// This is a placeholder for the concept
+}
+
+// formatInt is a helper to format int as string
+func formatInt(n int) string {
+	if n < 10 {
+		return string(rune('0' + n))
+	}
+	// For larger numbers, we need a proper implementation
+	// This is a simplified version
+	result := ""
+	for n > 0 {
+		result = string(rune('0'+n%10)) + result
+		n /= 10
+	}
+	return result
 }

@@ -200,6 +200,7 @@ func (s *State) Clone() *State {
 			TurnIndex:     s.Auction.TurnIndex,
 			Status:        s.Auction.Status,
 			StatusMessage: s.Auction.StatusMessage,
+			PassCount:     s.Auction.PassCount,
 			LastBuyer:     s.Auction.LastBuyer,
 		}
 
@@ -214,7 +215,7 @@ func (s *State) Clone() *State {
 			})
 		}
 
-		// Clone bids map
+		// Clone bids map (slice of bids per company)
 		for company, bids := range s.Auction.Bids {
 			clone.Auction.Bids[company] = make([]Bid, len(bids))
 			copy(clone.Auction.Bids[company], bids)

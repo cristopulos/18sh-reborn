@@ -128,17 +128,8 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		}
-	case "offer":
-		if len(parts) >= 2 {
-			return &Command{
-				Type: CmdOffer,
-				Params: map[string]interface{}{
-					"company": parts[1],
-				},
-			}
-		}
 	case "buy":
-		// Buy current offer at face value
+		// buy - Buy cheapest unsold at face value
 		return &Command{
 			Type:   CmdBuyPrivate,
 			Params: map[string]interface{}{},
@@ -149,14 +140,13 @@ func ParseCommandParts(parts []string) *Command {
 			Params: map[string]interface{}{},
 		}
 	case "resolve":
-		// resolve <company> <player> <amount>
-		if len(parts) >= 4 {
+		// resolve <player> <amount>
+		if len(parts) >= 3 {
 			return &Command{
 				Type: CmdResolveAuction,
 				Params: map[string]interface{}{
-					"company": parts[1],
-					"player":  parts[2],
-					"amount":  atoi(parts[3]),
+					"player": parts[1],
+					"amount": atoi(parts[2]),
 				},
 			}
 		}
@@ -165,15 +155,31 @@ func ParseCommandParts(parts []string) *Command {
 			Type:   CmdEndAuction,
 			Params: map[string]interface{}{},
 		}
+	case "force_end_auction":
+		return &Command{
+			Type:   CmdForceEndAuction,
+			Params: map[string]interface{}{},
+		}
 	}
 
-	// Check for auction bid (format: <player> bids <amount>)
-	if len(parts) >= 3 && strings.ToLower(parts[1]) == "bids" {
+	// Check for auction bid (format: bid <amount> <company>)
+	if strings.ToLower(parts[0]) == "bid" && len(parts) >= 3 {
 		return &Command{
 			Type: CmdBidPrivate,
 			Params: map[string]interface{}{
-				"player": parts[0],
-				"amount": atoi(parts[2]),
+				"amount":  atoi(parts[1]),
+				"company": parts[2],
+			},
+		}
+	}
+
+	// Check for auction bid (backward compat: <player> bids <amount> <company>)
+	if len(parts) >= 4 && strings.ToLower(parts[1]) == "bids" {
+		return &Command{
+			Type: CmdBidPrivate,
+			Params: map[string]interface{}{
+				"amount":  atoi(parts[2]),
+				"company": parts[3],
 			},
 		}
 	}

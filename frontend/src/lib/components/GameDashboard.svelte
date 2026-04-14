@@ -3,6 +3,7 @@
   import PlayerList from './PlayerList.svelte';
   import CompanyGrid from './CompanyGrid.svelte';
   import HoldingsTable from './HoldingsTable.svelte';
+  import AuctionPanel from './AuctionPanel.svelte';
 
   interface Props {
     gameState: GameState | null;
@@ -71,6 +72,12 @@
     </div>
   {:else}
     <div class="dashboard-content">
+      {#if gameState?.auction?.active}
+        <section class="auction-section">
+          <AuctionPanel />
+        </section>
+      {/if}
+
       <section class="players-section">
         <div class="section-header">
           <h2>Players</h2>
@@ -206,6 +213,12 @@
     padding: 1rem;
     flex: 1;
     overflow: hidden;
+  }
+
+  .auction-section {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
   }
 
   .players-section {

@@ -31,12 +31,14 @@ type App struct {
 	historyIndex   int      // Current position in history (-1 = not navigating)
 
 	// UI components
-	playerList  *tview.Table
-	companyList *tview.Table
-	messageLog  *tview.TextView
-	statusBar   *tview.TextView
-	inputField  *tview.InputField
-	pages       *tview.Pages
+	playerList   *tview.Table
+	companyList  *tview.Table
+	messageLog   *tview.TextView
+	statusBar    *tview.TextView
+	inputField   *tview.InputField
+	auctionPanel *tview.TextView
+	pages        *tview.Pages
+	mainLayout   *tview.Flex // Reference to main layout for dynamic resizing
 }
 
 const historyMax = 50 // Maximum number of commands to keep in history
@@ -318,6 +320,13 @@ func (a *App) setupUI() {
 		})
 	a.messageLog.SetTitle(" MESSAGES ").SetBorder(true)
 
+	// Create auction panel (hidden by default)
+	a.auctionPanel = tview.NewTextView().
+		SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(false)
+	a.auctionPanel.SetTitle(" AUCTION ").SetBorder(true)
+
 	// Create status bar
 	a.statusBar = tview.NewTextView().
 		SetDynamicColors(true)
@@ -351,15 +360,16 @@ func (a *App) setupUI() {
 		AddItem(a.playerList, 0, 1, false).
 		AddItem(a.companyList, 0, 1, false)
 
-	// Layout: Main vertical layout
-	mainFlex := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(topFlex, 10, 1, false).
+	// Layout: Main vertical layout with auction panel (hidden initially)
+	a.mainLayout = tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(topFlex, 10, 0, false).
+		AddItem(a.auctionPanel, 0, 0, false). // Initially hidden (0 height, 0 proportion)
 		AddItem(a.messageLog, 0, 1, false).
 		AddItem(a.statusBar, 1, 0, false).
 		AddItem(a.inputField, 1, 0, true)
 
 	// Add main UI and help modal to existing pages
-	a.pages.AddPage("main", mainFlex, true, true).
+	a.pages.AddPage("main", a.mainLayout, true, true).
 		AddPage("help", a.createHelpModal(), true, false)
 
 	// Global key bindings
@@ -502,10 +512,121 @@ func (a *App) refreshData() {
 		a.wsPort)
 	a.statusBar.SetText(status)
 
+	// Update auction panel
+	a.updateAuctionPanel(state)
+
 	// Broadcast state
 	if a.hub != nil {
 		a.hub.BroadcastState(state.GameName, state)
 	}
+}
+
+func (a *App) updateAuctionPanel(state *game.State) {
+	// Check if auction is active
+	if state.Auction == nil || !state.Auction.Active {
+		// Hide auction panel by setting size to 0
+		a.mainLayout.ResizeItem(a.auctionPanel, 0, 0)
+		a.auctionPanel.Clear()
+		return
+	}
+
+	// Show auction panel - set fixed height based on content (about 15 rows)
+	a.mainLayout.ResizeItem(a.auctionPanel, 15, 0)
+
+	var builder strings.Builder
+
+	// Header: Status, Turn, Priority
+	auction := state.Auction
+	statusColor := "green"
+	if auction.Status == game.AuctionPaused {
+		statusColor = "yellow"
+	}
+
+	currentPlayer := ""
+	if len(state.TurnOrder) > 0 && auction.TurnIndex < len(state.TurnOrder) {
+		currentPlayer = state.TurnOrder[auction.TurnIndex]
+	}
+
+	builder.WriteString(fmt.Sprintf("[%s]Status: %s[-] | ", statusColor, auction.Status))
+	builder.WriteString(fmt.Sprintf("Turn: [yellow]%s[-] | ", currentPlayer))
+	builder.WriteString(fmt.Sprintf("Priority: [cyan]%s[-]\n", state.PriorityDeal))
+
+	if auction.StatusMessage != "" {
+		builder.WriteString(fmt.Sprintf("[yellow]%s[-]\n", auction.StatusMessage))
+	}
+	builder.WriteString("\n")
+
+	// Private companies table header
+	builder.WriteString("[yellow]COMPANY    FACE    BIDS[-]\n")
+	builder.WriteString("─────────────────────────────\n")
+
+	// Sort privates by face value
+	sortedPrivates := make([]*game.PrivateCompany, 0, len(auction.Companies))
+	for _, c := range auction.Companies {
+		sortedPrivates = append(sortedPrivates, c)
+	}
+	sort.Slice(sortedPrivates, func(i, j int) bool {
+		return sortedPrivates[i].FaceValue < sortedPrivates[j].FaceValue
+	})
+
+	// Find cheapest unsold with no bids
+	cheapestNoBid := auction.GetCheapestUnsoldNoBid()
+
+	// Display each private
+	for _, c := range sortedPrivates {
+		if c.Owner != "" {
+			// Sold - show owner and price
+			builder.WriteString(fmt.Sprintf("[gray]%-6s  $%-4d  → %s $%d[-]\n",
+				c.Name, c.FaceValue, c.Owner, c.SoldFor))
+			continue
+		}
+
+		// Unsold - show bids or availability
+		bids := auction.Bids[c.Name]
+		isCheapest := cheapestNoBid != nil && c.Name == cheapestNoBid.Name
+
+		if len(bids) == 0 {
+			// No bids
+			if isCheapest {
+				builder.WriteString(fmt.Sprintf("[green]%-6s  $%-4d  [CHEAPEST] buy at face[-]\n",
+					c.Name, c.FaceValue))
+			} else {
+				builder.WriteString(fmt.Sprintf("%-6s  $%-4d  no bids\n",
+					c.Name, c.FaceValue))
+			}
+		} else if len(bids) == 1 {
+			// Single bid - will auto-resolve
+			builder.WriteString(fmt.Sprintf("[cyan]%-6s  $%-4d  %s $%d (auto)[-]\n",
+				c.Name, c.FaceValue, bids[0].Player, bids[0].Amount))
+		} else {
+			// Multiple bids - needs resolution
+			var bidStrs []string
+			for _, b := range bids {
+				bidStrs = append(bidStrs, fmt.Sprintf("%s $%d", b.Player, b.Amount))
+			}
+			builder.WriteString(fmt.Sprintf("[yellow]%-6s  $%-4d  %s[-]\n",
+				c.Name, c.FaceValue, strings.Join(bidStrs, ", ")))
+		}
+	}
+
+	// Committed cash section
+	if len(auction.BidderCash) > 0 {
+		hasCommitted := false
+		var committedLines []string
+		for player, cash := range auction.BidderCash {
+			if cash > 0 {
+				hasCommitted = true
+				committedLines = append(committedLines, fmt.Sprintf("%s $%d", player, cash))
+			}
+		}
+		if hasCommitted {
+			builder.WriteString("\n")
+			builder.WriteString("[yellow]Committed Cash:[-] ")
+			builder.WriteString(strings.Join(committedLines, ", "))
+		}
+	}
+
+	a.auctionPanel.SetText(builder.String())
 }
 
 func (a *App) handleCommand(input string) {
@@ -624,12 +745,12 @@ func (a *App) createHelpModal() tview.Primitive {
 		"[green]AUCTION (Initial Private Sale)[-]\n" +
 		"  [aqua]set_order[-] [yellow]P1 P2 P3[-]          Set player turn order\n" +
 		"  [aqua]start_auction[-]                  Start auction with variant privates\n" +
-		"  [aqua]offer[-] [yellow]NAME[-]                   Offer a private for sale\n" +
-		"  [aqua]buy[-]                        Buy current offer at face value\n" +
-		"  [yellow]PLAYER[-] [aqua]bids[-] [yellow]AMOUNT[-]             Place bid (min face+5)\n" +
+		"  [aqua]buy[-]                          Buy cheapest at face value\n" +
+		"  [aqua]bid[-] [yellow]AMT COMPANY[-]            Bid on any private (min face+5)\n" +
 		"  [aqua]pass[-]                        Pass your turn\n" +
-		"  [aqua]resolve[-] [yellow]NAME PLAYER AMT[-]      Resolve paused auction\n" +
-		"  [aqua]end_auction[-]                  End auction when all sold\n\n" +
+		"  [aqua]resolve[-] [yellow]PLAYER AMT[-]          Resolve current internal auction\n" +
+		"  [aqua]end_auction[-]                 End auction (all must be sold)\n" +
+		"  [aqua]force_end_auction[-]           Force end auction (any state)\n\n" +
 
 		"[green]OTHER[-]\n" +
 		"  [aqua]undo[-]                       Undo last command\n" +

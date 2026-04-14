@@ -208,6 +208,103 @@ func (a *Assertions) CompanyNotExists(name string) *Assertions {
 	return a
 }
 
+// AuctionActive asserts that an auction is active.
+func (a *Assertions) AuctionActive() *Assertions {
+	if a.context.state.Auction == nil || !a.context.state.Auction.Active {
+		a.fail("auction.active", true, false)
+	}
+	return a
+}
+
+// AuctionInactive asserts that no auction is active.
+func (a *Assertions) AuctionInactive() *Assertions {
+	if a.context.state.Auction != nil && a.context.state.Auction.Active {
+		a.fail("auction.inactive", true, false)
+	}
+	return a
+}
+
+// PrivateOwner asserts the owner of a private company.
+func (a *Assertions) PrivateOwner(companyName, expectedOwner string) *Assertions {
+	if a.context.state.Auction == nil {
+		a.fail(fmt.Sprintf("private.%s.owner", companyName), expectedOwner, "no auction")
+		return a
+	}
+	company := a.context.state.Auction.GetCompany(companyName)
+	if company == nil {
+		a.fail(fmt.Sprintf("private.%s.owner", companyName), expectedOwner, "company not found")
+		return a
+	}
+	if company.Owner != expectedOwner {
+		a.fail(fmt.Sprintf("private.%s.owner", companyName), expectedOwner, company.Owner)
+	}
+	return a
+}
+
+// PrivateSoldFor asserts the sale price of a private company.
+func (a *Assertions) PrivateSoldFor(companyName string, expectedPrice int) *Assertions {
+	if a.context.state.Auction == nil {
+		a.fail(fmt.Sprintf("private.%s.soldFor", companyName), expectedPrice, "no auction")
+		return a
+	}
+	company := a.context.state.Auction.GetCompany(companyName)
+	if company == nil {
+		a.fail(fmt.Sprintf("private.%s.soldFor", companyName), expectedPrice, "company not found")
+		return a
+	}
+	if company.SoldFor != expectedPrice {
+		a.fail(fmt.Sprintf("private.%s.soldFor", companyName), expectedPrice, company.SoldFor)
+	}
+	return a
+}
+
+// BidderCash asserts the committed cash for a bidder.
+func (a *Assertions) BidderCash(playerName string, expected int) *Assertions {
+	if a.context.state.Auction == nil {
+		a.fail(fmt.Sprintf("bidder.%s.cash", playerName), expected, "no auction")
+		return a
+	}
+	actual := a.context.state.Auction.BidderCash[playerName]
+	if actual != expected {
+		a.fail(fmt.Sprintf("bidder.%s.cash", playerName), expected, actual)
+	}
+	return a
+}
+
+// PriorityDeal asserts the player with priority deal.
+func (a *Assertions) PriorityDeal(expected string) *Assertions {
+	if a.context.state.PriorityDeal != expected {
+		a.fail("priorityDeal", expected, a.context.state.PriorityDeal)
+	}
+	return a
+}
+
+// TurnOrder asserts the turn order.
+func (a *Assertions) TurnOrder(expected ...string) *Assertions {
+	if len(a.context.state.TurnOrder) != len(expected) {
+		a.fail("turnOrder.length", len(expected), len(a.context.state.TurnOrder))
+		return a
+	}
+	for i, player := range expected {
+		if a.context.state.TurnOrder[i] != player {
+			a.fail(fmt.Sprintf("turnOrder[%d]", i), player, a.context.state.TurnOrder[i])
+		}
+	}
+	return a
+}
+
+// AuctionStatus asserts the auction status.
+func (a *Assertions) AuctionStatus(expected game.AuctionStatus) *Assertions {
+	if a.context.state.Auction == nil {
+		a.fail("auction.status", expected, "no auction")
+		return a
+	}
+	if a.context.state.Auction.Status != expected {
+		a.fail("auction.status", expected, a.context.state.Auction.Status)
+	}
+	return a
+}
+
 // fail records a test failure with the expected and actual values.
 func (a *Assertions) fail(path string, expected, actual interface{}) {
 	a.context.t.Errorf("%s: expected %v, got %v", path, expected, actual)

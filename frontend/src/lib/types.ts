@@ -40,19 +40,20 @@ export interface PrivateCompany {
   faceValue: number;
   revenue: number;
   owner: string;   // "" if unsold
-  soldFor: number; // 0 if unsold, -1 if skipped
+  soldFor: number; // 0 if unsold
 }
 
 export interface AuctionState {
   active: boolean;
-  companies: PrivateCompany[];
-  currentOffer: string; // Name of currently offered company
-  bids: Record<string, Bid[]>;  // company name -> bids
+  companies: PrivateCompany[];  // all private companies in the auction
+  currentOffer: string;  // name of currently offered company (for bid command default)
+  bids: Record<string, Bid[]>;  // company name -> array of all bids
   bidderCash: Record<string, number>; // player name -> committed cash
   turnIndex: number;
   status: AuctionStatus;
-  statusMessage: string;
-  lastBuyer: string;
+  statusMessage: string;  // for error/success messages to display
+  passCount: number;
+  lastBuyer: string;  // for Priority Deal tracking
 }
 
 export interface GameState {
