@@ -36,13 +36,32 @@ type State struct {
 	// Game end (E6).
 	GameOver    bool           `json:"gameOver"`
 	FinalScores map[string]int `json:"finalScores,omitempty"`
+	// Variant lock (F1): the variant freezes at the first game action so the
+	// ruleset cannot change under an in-progress game.
+	VariantLocked bool `json:"variantLocked"`
+	// Phase is the bookkeeping-only phase counter for 1830/1846 (F2/F3).
+	Phase int `json:"phase,omitempty"`
+	// Draft is the 1846 private-company draft state.
+	Draft *DraftState `json:"draft,omitempty"`
+	// EndgameTriggered is set when a corporation's price lands on an `e`
+	// (endgame) market cell; the profile's EndgameTiming decides when play
+	// actually stops.
+	EndgameTriggered bool `json:"endgame,omitempty"`
+	// SaleBundles records the round token ("SR3") in which a player sold a
+	// company: 1830 no-rebuy-until-next-SR and 1846 must-sell-in-blocks.
+	SaleBundles map[string]string `json:"saleBundles,omitempty"`
+	// RulesProfile is the broadcast summary of the resolved rules profile.
+	RulesProfile *RulesProfileSummary `json:"rulesProfile,omitempty"`
+	// MarketLayout is the resolved market layout (one row for linear markets,
+	// several for grids). Omitted in tracker mode.
+	MarketLayout *MarketLayout `json:"marketLayout,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 }
 
 // NewState creates a new game state
 func NewState(gameName string, gameVariant string) *State {
-	return &State{
+	state := &State{
 		GameName:       gameName,
 		GameVariant:    gameVariant,
 		Players:        make(map[string]*entity.Player),
@@ -60,15 +79,55 @@ func NewState(gameName string, gameVariant string) *State {
 		PriorityDeal:   "",
 		Auction:        nil,
 		CertCounts:     make(map[string]int),
+		SaleBundles:    make(map[string]string),
 		Log:            make([]LogEntry, 0),
+	}
+	state.Phase = state.Rules().Presets.InitialPhase
+	state.RefreshRulesProfile()
+	return state
+}
+
+// Rules returns the resolved rules profile of the current variant.
+func (s *State) Rules() RulesProfile {
+	return ProfileFor(s.GameVariant)
+}
+
+// RefreshRulesProfile recomputes the broadcast profile summary from the
+// current variant. Called when a game is created, migrated or re-varianted.
+func (s *State) RefreshRulesProfile() {
+	profile := s.Rules()
+	s.RulesProfile = profile.Summary()
+	s.MarketLayout = profile.BuildMarketLayout()
+	s.SyncMarketCells()
+}
+
+// SyncMarketCells recomputes the broadcast row/col coordinates of every
+// company from its MarketPos (grid markets only).
+func (s *State) SyncMarketCells() {
+	if s.Rules().Market.Type != MarketGrid {
+		for _, comp := range s.Companies {
+			comp.MarketCell = nil
+		}
+		return
+	}
+	for _, comp := range s.Companies {
+		if comp.MarketPos == NotOnMarket {
+			comp.MarketCell = nil
+			continue
+		}
+		row, col := GridCoords(comp.MarketPos)
+		comp.MarketCell = &entity.MarketCoords{Row: row, Col: col}
 	}
 }
 
-// MarketActive reports whether the variant uses the stock market module.
-// Per-variant opt-in (design decision #2): only 18USA runs the linear market;
-// legacy variants keep manual `value` semantics.
-func (s *State) MarketActive() bool {
-	return s.GameVariant == "18USA"
+// LockVariant freezes the variant at the first game action. Returns true when
+// the lock was taken now.
+func (s *State) LockVariant() bool {
+	if s.VariantLocked {
+		return false
+	}
+	s.VariantLocked = true
+	return true
 }
 
 // Migrate applies defaults/migrations for fields added after the initial save format.
@@ -101,15 +160,43 @@ func (s *State) Migrate() {
 		if comp.MarketPos == 0 && comp.Par == 0 {
 			comp.MarketPos = NotOnMarket
 		}
+		// F1: re-stamp the canonical variant colors (legacy saves have none).
+		s.AssignVariantColor(comp)
 	}
 
 	// E1: cert limits arrived later. A legacy save has no playerCount, which
 	// means "never locked" → unlimited certificates (CertLimit stays 0).
 	if s.PlayerCount > 0 && s.CertLimit == 0 {
-		s.CertLimit = CertLimitFor(s.PlayerCount)
+		s.CertLimit = s.Rules().Certs.LimitFor(s.PlayerCount)
 	}
+
+	// F2/F3: a save without a phase starts at the variant's first phase.
+	if s.Phase == 0 {
+		s.Phase = s.Rules().Presets.InitialPhase
+	}
+	if s.SaleBundles == nil {
+		s.SaleBundles = make(map[string]string)
+	}
+
+	// Phase G: adopt the variant's currency on legacy saves that still carry
+	// the default dollar symbol (1889 uses ¥).
+	if currency := s.Rules().Currency; currency != "" && s.Currency == CurrencyDollar {
+		s.Currency = Currency(currency)
+	}
+
+	// F1: a save that already saw a game action keeps its variant frozen.
+	if len(s.Companies) > 0 || len(s.Shares) > 0 || s.PlayerCount > 0 {
+		s.VariantLocked = true
+	}
+
+	s.RefreshRulesProfile()
 	s.RefreshCertCounts()
 }
+
+// IPOOwner is the reserved owner key for unissued IPO shares of
+// full-capitalization variants (1830): they are bought at par and the payments
+// accumulate in the company's escrow until the float.
+const IPOOwner = "IPO"
 
 // PoolOwner is the reserved owner key for shares in the bank pool.
 // POOL shares are excluded from player/company owner math (no such entity
@@ -335,6 +422,9 @@ func (s *State) Clone() *State {
 	clone.PriorityDeal = s.PriorityDeal
 	clone.PlayerCount = s.PlayerCount
 	clone.CertLimit = s.CertLimit
+	clone.VariantLocked = s.VariantLocked
+	clone.EndgameTriggered = s.EndgameTriggered
+	clone.Phase = s.Phase
 	clone.LoansTaken = s.LoansTaken
 	clone.InterestRate = s.InterestRate
 	clone.GameOver = s.GameOver
@@ -344,6 +434,17 @@ func (s *State) Clone() *State {
 		for name, score := range s.FinalScores {
 			clone.FinalScores[name] = score
 		}
+	}
+
+	if s.SaleBundles != nil {
+		clone.SaleBundles = make(map[string]string, len(s.SaleBundles))
+		for key, value := range s.SaleBundles {
+			clone.SaleBundles[key] = value
+		}
+	}
+
+	if s.Draft != nil {
+		clone.Draft = s.Draft.Clone()
 	}
 
 	if s.CertCounts != nil {
@@ -404,12 +505,15 @@ func (s *State) Clone() *State {
 		// Clone companies
 		for _, c := range s.Auction.Companies {
 			clone.Auction.Companies = append(clone.Auction.Companies, &PrivateCompany{
+				ID:        c.ID,
 				Name:      c.Name,
 				FullName:  c.FullName,
 				FaceValue: c.FaceValue,
 				Revenue:   c.Revenue,
 				Owner:     c.Owner,
 				SoldFor:   c.SoldFor,
+				Treasury:  c.Treasury,
+				Closed:    c.Closed,
 			})
 		}
 

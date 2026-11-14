@@ -1,6 +1,8 @@
 // internal/domain/game/presidency.go
 package game
 
+import "sort"
+
 // 18USA presidency rules (Phase E2, scan U3/U6).
 //
 // Rule: shorts make a 50% holding unsafe, so a president is only secure at
@@ -24,6 +26,25 @@ func PresidentThreshold(shareSize int) int {
 	return (shareSize*PresidentSecurePercent + 99) / 100
 }
 
+// presidentThreshold returns the security threshold for the current variant:
+// 18USA uses the 60% rule; 1830/1846 have no security concept, so the president
+// certificate percentage is the informational floor.
+func (s *State) presidentThreshold(shareSize int) int {
+	rules := s.Rules().Presidency
+	if rules.SecurePercent > 0 {
+		return (shareSize*rules.SecurePercent + 99) / 100
+	}
+	percent := rules.CertPercent
+	if percent <= 0 {
+		percent = 20
+	}
+	threshold := (shareSize*percent + 99) / 100
+	if threshold < 1 {
+		threshold = 1
+	}
+	return threshold
+}
+
 // UpdateSecurity recomputes the president-security flag for a company.
 // Returns true when the flag changed.
 func (s *State) UpdateSecurity(company string) bool {
@@ -32,7 +53,7 @@ func (s *State) UpdateSecurity(company string) bool {
 		return false
 	}
 	secure := comp.President != "" &&
-		s.GetSharesHeld(comp.President, company) >= PresidentThreshold(comp.ShareSize)
+		s.GetSharesHeld(comp.President, company) >= s.presidentThreshold(comp.ShareSize)
 	if comp.Secure == secure {
 		return false
 	}
@@ -50,14 +71,22 @@ func (s *State) MayTransferPresidency(company string) (string, bool) {
 		return "", false
 	}
 
+	rules := s.Rules().Presidency
 	presidentHolding := s.GetSharesHeld(comp.President, company)
-	if presidentHolding >= PresidentThreshold(comp.ShareSize) {
-		// Secure presidency: no transfer regardless of other holdings.
+	if rules.SecurePercent > 0 && presidentHolding >= s.presidentThreshold(comp.ShareSize) {
+		// 18USA: a secure presidency does not transfer regardless of others.
 		return "", false
 	}
 
-	bestName, bestHolding := "", presidentHolding
+	// Deterministic order: the map iteration order must not decide ties.
+	names := make([]string, 0, len(s.Players))
 	for name := range s.Players {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	bestName, bestHolding := "", presidentHolding
+	for _, name := range names {
 		if name == comp.President {
 			continue
 		}

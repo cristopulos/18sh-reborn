@@ -125,15 +125,35 @@ func ParseCommandParts(parts []string) *Command {
 		}
 	case "variant", "var":
 		if len(parts) >= 2 {
+			// Multi-word names ("1889 Shikkoku") are joined back together.
 			return &Command{
 				Type: CmdSetVariant,
 				Params: map[string]interface{}{
-					"variant": parts[1],
+					"variant": strings.Join(parts[1:], " "),
 				},
 			}
 		}
 		// Return nil to signal interactive mode needed
 		return nil
+	case "phase":
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdSetPhase,
+				Params: map[string]interface{}{
+					"phase": parts[1],
+				},
+			}
+		}
+	case "draft":
+		// Global form: draft <card> (the acting player is implied).
+		if len(parts) >= 2 {
+			return &Command{
+				Type: CmdDraft,
+				Params: map[string]interface{}{
+					"company": parts[1],
+				},
+			}
+		}
 	case "undo", "u":
 		return &Command{
 			Type:   CmdUndo,
@@ -400,6 +420,17 @@ func ParseCommandParts(parts []string) *Command {
 				Params: map[string]interface{}{
 					"company": entity,
 				},
+			}
+		case "draft":
+			// <player> draft <card> — 1846 private draft pick.
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdDraft,
+					Params: map[string]interface{}{
+						"player":  entity,
+						"company": parts[2],
+					},
+				}
 			}
 		case "transfer":
 			// <player> transfer <n> <company> to <player2> — friendly sale (M&A)

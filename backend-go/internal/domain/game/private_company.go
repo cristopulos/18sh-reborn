@@ -7,12 +7,20 @@ import (
 
 // PrivateCompany represents a private company available in the auction
 type PrivateCompany struct {
-	Name      string `json:"name"`                // Short ID used in commands (P1…, SVN, C&SL, …)
-	FullName  string `json:"fullName"`            // Official display name (empty for 1830 privates)
+	// ID is the stable internal identifier. It differs from Name only when a
+	// private shares its printed ticker with a corporation (1889 TR).
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`     // Short ID used in commands (P1…, SVN, C&SL, …)
+	FullName  string `json:"fullName"` // Official display name (empty for 1830 privates)
 	FaceValue int    `json:"faceValue"`
 	Revenue   int    `json:"revenue"`
 	Owner     string `json:"owner"`   // "" if unsold
 	SoldFor   int    `json:"soldFor"` // 0 if unsold
+	// Treasury is the minor's starting treasury (1846 MS/BIG4: face value +
+	// the 2-train, which the tracker does not model).
+	Treasury int `json:"treasury,omitempty"`
+	// Closed marks a Phase III reminder (1846 privates close) — bookkeeping.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // AuctionStatus represents the current state of the auction

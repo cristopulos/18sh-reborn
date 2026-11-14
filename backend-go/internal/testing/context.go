@@ -18,9 +18,14 @@ type Context struct {
 }
 
 // NewContext creates a new test context with a fresh game service.
+//
+// The default variant is a tracker-mode variant (18Mex): 1846 and 1830 are
+// full engine variants since Phase F, so bookkeeping tests that use the
+// classic `float <cash>` / manual `value` flow must start in tracker mode and
+// opt into an engine variant explicitly.
 func NewContext(t *testing.T) *Context {
 	repo := persistence.NewRepository(t.TempDir())
-	svc := application.NewGameService("test", "1846", repo)
+	svc := application.NewGameService("test", "18Mex", repo)
 	return &Context{
 		t:       t,
 		service: svc,

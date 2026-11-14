@@ -58,9 +58,23 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		return 0
 	}
 
+	ops := s.Rules().Ops()
+	inNoCertZone := func(company string) bool {
+		comp := s.Companies[company]
+		if comp == nil || !ops.Valid() {
+			return false
+		}
+		return ops.Zones(comp.MarketPos).NoCertLimit
+	}
+
 	total := 0
 	for _, share := range s.Shares {
 		if share.Owner != player || share.Count <= 0 {
+			continue
+		}
+		// 1830 y-zone: certificates of a company sitting on a no-cert-limit
+		// cell do not count.
+		if inNoCertZone(share.Company) {
 			continue
 		}
 		total += share.Count
@@ -73,6 +87,9 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 
 	// Prospective purchase (pure calculation, no mutation).
 	if extraCompany != "" && extra > 0 {
+		if inNoCertZone(extraCompany) {
+			return total + s.privateCertCount(player)
+		}
 		heldBefore := s.GetSharesHeld(player, extraCompany)
 		heldAfter := heldBefore + extra
 		total += extra
@@ -83,16 +100,50 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		}
 	}
 
-	// Privates: player-owned privates are 1 certificate each.
-	if s.Auction != nil {
-		for _, private := range s.Auction.Companies {
-			if private.Owner == player {
-				total++
-			}
+	return total + s.privateCertCount(player)
+}
+
+// privateCertCount returns the certificate contribution of player-owned
+// privates (1 each when the variant counts them).
+func (s *State) privateCertCount(player string) int {
+	if player == "" || !s.Rules().Certs.PrivatesCount || s.Auction == nil {
+		return 0
+	}
+	total := 0
+	for _, private := range s.Auction.Companies {
+		if private.Owner == player {
+			total++
 		}
 	}
-
 	return total
+}
+
+// CorpsInPlay returns how many corporations have floated (1846 cert table).
+func (s *State) CorpsInPlay() int {
+	corps := 0
+	for _, comp := range s.Companies {
+		if comp.Floated {
+			corps++
+		}
+	}
+	return corps
+}
+
+// CertLimitNow returns the certificate limit implied by the profile and the
+// live game state (roster count + corporations in play).
+func (s *State) CertLimitNow() int {
+	certs := s.Rules().Certs
+	switch certs.Rule {
+	case CertRuleCorps:
+		if s.PlayerCount == 0 {
+			return 0
+		}
+		return certs.LimitForCorps(s.PlayerCount, s.CorpsInPlay())
+	case CertRuleNone:
+		return 0
+	default:
+		return s.CertLimit
+	}
 }
 
 // RefreshCertCounts recomputes the broadcast cert-count map.
@@ -112,12 +163,14 @@ func (s *State) RefreshCertCounts() {
 // second join would forbid 3–7 player games. Once locked, adding a player is
 // rejected; before the lock the count tracks the roster.
 //
-// Only market variants (18USA) lock: legacy variants have no cert limit.
+// Only variants with a certificate-limit model lock the roster: tracker-mode
+// variants have no cert limit to derive, so their roster stays open.
 func (s *State) LockPlayerCount() bool {
 	if s.PlayerCount > 0 {
 		return false
 	}
-	if !s.MarketActive() {
+	certs := s.Rules().Certs
+	if certs.Rule == CertRuleNone {
 		return false
 	}
 	n := len(s.Players)
@@ -125,8 +178,19 @@ func (s *State) LockPlayerCount() bool {
 		return false
 	}
 	s.PlayerCount = n
-	s.CertLimit = CertLimitFor(n)
+	s.CertLimit = certs.LimitFor(n)
 	return true
+}
+
+// RefreshCertLimit recomputes the stored cert limit after a game event that
+// changes it (1846: corporations floating changes the corps-in-play key).
+func (s *State) RefreshCertLimit() {
+	if s.PlayerCount == 0 {
+		return
+	}
+	if s.Rules().Certs.Rule == CertRuleCorps {
+		s.CertLimit = s.CertLimitNow()
+	}
 }
 
 // PlayerCountForLimit returns the effective player count used by rules that

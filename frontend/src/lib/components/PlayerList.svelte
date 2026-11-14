@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Player } from '../types';
   import { bankRemaining, gameState, playerShorts, playerShortLiability, highlightTarget } from '../stores';
+  import { certRuleInfo } from '../rulesProfile';
 
   // Convert hex color to rgba background with 15% opacity
   function getBackgroundColor(hexColor: string): string {
@@ -35,6 +36,14 @@
   });
   let showCerts = $derived(certLimit > 0);
   let colSpan = $derived(showCerts ? 6 : 5);
+
+  // Cert rule wording (Phase F). The counting itself stays backend-side
+  // (`certCounts` already reflects the variant); this only explains the column.
+  let certRuleHint = $derived(certRuleInfo($gameState?.rulesProfile));
+
+  let certTitle = $derived(
+    certRuleHint?.title ?? 'Certificates held / certificate limit'
+  );
 
   // Shorts come from either a separate `shorts` structure (new backend) or legacy
   // negative Share.count values inside `shares` — both handled here.
@@ -119,7 +128,9 @@
           <th class="col-shares">Shares</th>
           <th class="col-income">Income</th>
           {#if showCerts}
-            <th class="col-certs" title="Certificates held / certificate limit">Certs</th>
+            <th class="col-certs" title={certTitle}>
+              Certs{#if certRuleHint}<span class="cert-rule-badge">{certRuleHint.badge}</span>{/if}
+            </th>
           {/if}
         </tr>
       </thead>
@@ -248,6 +259,22 @@
 
   .col-certs {
     min-width: 64px;
+  }
+
+  /* Phase F: variant cert-rule note in the column header */
+  .cert-rule-badge {
+    display: inline-block;
+    margin-left: 0.3rem;
+    padding: 0.05rem 0.3rem;
+    border-radius: 3px;
+    background: rgba(52, 152, 219, 0.14);
+    color: #1d5c8a;
+    font-size: 0.55rem;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    vertical-align: middle;
   }
 
   /* Player name styling */
@@ -436,6 +463,11 @@
 
     .col-certs {
       min-width: 46px;
+    }
+
+    /* The rules band already spells out the cert rule on narrow layouts. */
+    .cert-rule-badge {
+      display: none;
     }
   }
 

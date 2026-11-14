@@ -18,9 +18,9 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// 1. Set up the bank with sufficient funds
 	tc.Execute("banksize 12000")
 
-	// 2. Set game variant for company colors (1846 keeps legacy float/value
-	// semantics so this session exercises the non-market code path)
-	tc.Execute("variant 1846")
+	// 2. Set game variant for company colors (18Mex is a tracker-mode variant,
+	// so this session exercises the classic non-market code path)
+	tc.Execute("variant 18Mex")
 
 	// 3-5. Create three players with generous starting cash
 	tc.Execute("player Alice 1000")
@@ -269,9 +269,11 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// 59. ATSF splits to 20 shares
 	tc.Execute("ATSF split 20")
 
-	// 60. Change variant to 18USA (testing variant switching; the market only
-	// affects companies that have been par'd, so existing state is untouched)
-	tc.Execute("variant 18USA")
+	// 60. The variant is locked once the game has started (F1): a mid-game
+	// switch would change the ruleset under the players, so it is rejected.
+	if tc.ExecuteSilent("variant 18USA") {
+		t.Error("variant switching must be locked after the first game action")
+	}
 
 	// Final state verification
 	tc.Assert().

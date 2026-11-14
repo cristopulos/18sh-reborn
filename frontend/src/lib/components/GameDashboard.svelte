@@ -5,7 +5,10 @@
   import HoldingsTable from './HoldingsTable.svelte';
   import AuctionPanel from './AuctionPanel.svelte';
   import LogPanel from './LogPanel.svelte';
+  import MarketPanel from './MarketPanel.svelte';
+  import DraftPanel from './DraftPanel.svelte';
   import { roundTypeLabel } from '../roundLabel';
+  import { buildFeatureBadges, buildRuleFacts } from '../rulesProfile';
 
   interface Props {
     gameState: GameState | null;
@@ -59,6 +62,47 @@
 
   let currency = $derived(gameState?.currency ?? '$');
 
+  // --- Phase F: rules profile band -----------------------------------------
+  // Absent profile (tracker-mode / old payloads) renders nothing at all.
+
+  let rulesProfile = $derived(gameState?.rulesProfile ?? null);
+
+  let rulesFeatures = $derived(buildFeatureBadges(rulesProfile?.features));
+  let ruleFacts = $derived(buildRuleFacts(rulesProfile));
+
+  // A tracker-mode profile (marketType 'none', no features, no cert/presidency
+  // rules) has nothing to say — keep those games exactly as they look today.
+  let showRulesBand = $derived.by(() => {
+    if (!rulesProfile) return false;
+    if (rulesFeatures.length > 0) return true;
+    // More than the bare market fact means the variant has a real ruleset.
+    return ruleFacts.length > 1;
+  });
+
+  let marketRowCount = $derived.by(() => {
+    const rows = gameState?.marketLayout?.rows;
+    return Array.isArray(rows) ? rows.length : 0;
+  });
+
+  let auctionActive = $derived(gameState?.auction?.active === true);
+
+  // 1846 private draft: only when the profile enables it *and* the payload has state.
+  // Accepts both the planned `draftState` summary and the engine's `draft` block.
+  let showDraft = $derived.by(() => {
+    const features = gameState?.rulesProfile?.features;
+    if (!Array.isArray(features) || !features.includes('draft')) return false;
+
+    const summary = gameState?.draftState;
+    const summaryAvailable = summary && Array.isArray(summary.available) ? summary.available.length : 0;
+    const summaryTaken = summary?.takenBy ? Object.keys(summary.takenBy).length : 0;
+
+    const engine = gameState?.draft;
+    const engineVisible = engine && Array.isArray(engine.visible) ? engine.visible.length : 0;
+    const engineDeck = engine && Array.isArray(engine.deck) ? engine.deck.length : 0;
+
+    return summaryAvailable + summaryTaken + engineVisible + engineDeck > 0;
+  });
+
   // Loan pool: 70 loans at up to 4 players, 76 at 5+.
   let loanPoolSize = $derived((gameState?.playerCount ?? 0) >= 5 ? 76 : 70);
   let showLoansTaken = $derived(typeof gameState?.loansTaken === 'number');
@@ -97,7 +141,7 @@
 
 </script>
 
-<div class="game-dashboard">
+<div class="game-dashboard" class:has-notice={showDraft || auctionActive}>
   <header class="dashboard-header">
     <div class="header-left">
       <h1>{displayGameName}</h1>
@@ -170,6 +214,37 @@
     </section>
   {/if}
 
+  {#if showRulesBand}
+    <section class="rules-band" aria-label="Rules in this game">
+      <span class="rules-kicker">Rules</span>
+      <div class="rules-features">
+        {#if rulesFeatures.length > 0}
+          {#each rulesFeatures as feature, index (feature.key)}
+            {#if index > 0}
+              <span class="feature-sep" aria-hidden="true">·</span>
+            {/if}
+            <span class="feature-pill" data-feature={feature.key} title={feature.title}>{feature.label}</span>
+          {/each}
+        {:else}
+          <span class="rules-plain">Standard rules</span>
+        {/if}
+      </div>
+      {#if ruleFacts.length > 0}
+        <div class="rule-facts">
+          {#each ruleFacts as fact (fact.key)}
+            <span class="rule-fact" data-fact={fact.key} title={fact.title}>{fact.label}</span>
+          {/each}
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  {#if marketRowCount > 0}
+    <section class="market-band" aria-label="Stock market">
+      <MarketPanel />
+    </section>
+  {/if}
+
   {#if !gameState}
     <div class="loading-overlay">
       <div class="loading-content">
@@ -179,10 +254,20 @@
     </div>
   {:else}
     <div class="dashboard-content">
-      {#if gameState?.auction?.active}
-        <section class="auction-section">
-          <AuctionPanel />
-        </section>
+      {#if showDraft || auctionActive}
+        <div class="notice-stack">
+          {#if showDraft}
+            <section class="draft-section">
+              <DraftPanel />
+            </section>
+          {/if}
+
+          {#if auctionActive}
+            <section class="auction-section">
+              <AuctionPanel />
+            </section>
+          {/if}
+        </div>
       {/if}
 
       <section class="players-section">
@@ -427,6 +512,105 @@
     padding: 0.08rem 0.3rem;
   }
 
+  /* Phase F: rules summary band (features + resolved ruleset facts) */
+  .rules-band {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.7rem;
+    margin: 0.75rem 1rem 0;
+    padding: 0.45rem 0.9rem;
+    background: linear-gradient(135deg, #ffffff 0%, #f2f5f7 100%);
+    border: 1px solid #dde4e8;
+    border-left: 4px solid #34495e;
+    border-radius: 8px;
+  }
+
+  .rules-kicker {
+    font-size: 0.62rem;
+    font-weight: 800;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: #7f8c8d;
+  }
+
+  .rules-features {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .feature-pill {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #1d5c8a;
+    background: rgba(52, 152, 219, 0.12);
+    border: 1px solid rgba(52, 152, 219, 0.28);
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .feature-pill[data-feature='draft'] {
+    color: #5b3f7a;
+    background: rgba(155, 89, 182, 0.12);
+    border-color: rgba(155, 89, 182, 0.3);
+  }
+
+  .feature-pill[data-feature='ma'] {
+    color: #8a5a12;
+    background: rgba(243, 156, 18, 0.14);
+    border-color: rgba(243, 156, 18, 0.32);
+  }
+
+  .feature-sep {
+    color: #b3bcc1;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .rules-plain {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #7f8c8d;
+  }
+
+  .rule-facts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-left: auto;
+    padding-left: 0.7rem;
+    border-left: 1px solid #e3e9ec;
+  }
+
+  .rule-fact {
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: #5f6b70;
+    background: #fff;
+    border: 1px solid #e1e7ea;
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  /* Market band: full-width strip above the dashboard grid */
+  .market-band {
+    flex-shrink: 0;
+    margin: 0.5rem 1rem 0;
+    min-width: 0;
+  }
+
+  .draft-section {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+  }
+
   .header-right {
     display: flex;
     align-items: center;
@@ -488,8 +672,51 @@
     overflow: hidden;
   }
 
+  /* Full-width notice stack (draft / auction panels) above the two-column row.
+     With a notice panel the dashboard grows past the viewport and the page
+     scrolls, so the players/companies sections keep their natural height
+     instead of collapsing into the leftover grid row. */
+  .notice-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-height: 0;
+  }
+
+  .game-dashboard.has-notice {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .game-dashboard.has-notice .dashboard-content {
+    display: block;
+    flex: none;
+    overflow: visible;
+  }
+
+  .game-dashboard.has-notice .notice-stack {
+    margin-bottom: 0.75rem;
+  }
+
+  .game-dashboard.has-notice .players-section,
+  .game-dashboard.has-notice .companies-section,
+  .game-dashboard.has-notice .holdings-section,
+  .game-dashboard.has-notice .log-section {
+    margin-bottom: 0.75rem;
+    max-height: none;
+  }
+
+  .game-dashboard.has-notice .section-content {
+    overflow-y: visible;
+  }
+
+  /* Keep a long history bounded inside the stacked layout. */
+  .game-dashboard.has-notice .log-section .section-content {
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+
   .auction-section {
-    grid-column: 1 / -1;
     display: flex;
     flex-direction: column;
   }
@@ -645,11 +872,33 @@
     }
 
     .auction-section,
+    .draft-section,
     .players-section,
     .companies-section,
     .holdings-section,
     .log-section {
       margin-bottom: 0.75rem;
+    }
+
+    .notice-stack {
+      margin-bottom: 0.75rem;
+    }
+
+    .notice-stack .auction-section,
+    .notice-stack .draft-section {
+      margin-bottom: 0;
+    }
+
+    .rules-band,
+    .market-band {
+      margin: 0.5rem 0.75rem 0;
+    }
+
+    .rule-facts {
+      margin-left: 0;
+      padding-left: 0;
+      border-left: none;
+      width: 100%;
     }
 
     .game-over-band {
@@ -698,6 +947,26 @@
     .game-over-band {
       margin: 0.5rem 0.5rem 0;
       padding: 0.75rem 0.85rem;
+    }
+
+    .rules-band {
+      margin: 0.5rem 0.5rem 0;
+      padding: 0.4rem 0.6rem;
+      gap: 0.3rem 0.5rem;
+    }
+
+    .feature-pill {
+      font-size: 0.68rem;
+      padding: 0.1rem 0.42rem;
+    }
+
+    .rule-fact {
+      font-size: 0.62rem;
+      padding: 0.08rem 0.38rem;
+    }
+
+    .market-band {
+      margin: 0.5rem 0.5rem 0;
     }
 
     .section-header {

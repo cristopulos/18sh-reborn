@@ -15,7 +15,7 @@ import (
 
 // requireMARound gates a command on the 18USA M&A round.
 func (gs *GameService) requireMARound() *game.Result {
-	if !gs.state.MarketActive() {
+	if !gs.rules().MAEnabled {
 		return game.NewResult(false, "M&A actions are only available in 18USA", false)
 	}
 	if gs.state.Round != game.RoundMA {
@@ -84,7 +84,7 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		oldValue := comp.Value
 		if comp.MarketPos != game.NotOnMarket {
 			idx := game.NearestMarketIndex(oldValue / 2)
-			comp.MarketPos = idx
+			gs.setMarketPos(comp, idx)
 			comp.Value = game.MarketCellValue(idx)
 			effects = append(effects, fmt.Sprintf("%s converts 5→10 shares, price $%d → $%d", company, oldValue, comp.Value))
 		} else {
@@ -160,7 +160,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		// converts 1-for-1 into the survivor (50% → 20%), and the 5th share
 		// is placed in the survivor's treasury. No cash compensation.
 		idx, price := game.SnapDownIndex(priceA + priceB)
-		b.MarketPos = idx
+		gs.setMarketPos(b, idx)
 		b.Value = price
 		effects = append(effects, fmt.Sprintf("Price $%d + $%d → $%d", priceA, priceB, price))
 
@@ -176,7 +176,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		// 5+5→10: price = average snapped DOWN; 1-for-1 exchange.
 		newSize = 10
 		idx, price := game.SnapDownIndex((priceA + priceB) / 2)
-		b.MarketPos = idx
+		gs.setMarketPos(b, idx)
 		b.Value = price
 		effects = append(effects, fmt.Sprintf("Price avg($%d, $%d) → $%d", priceA, priceB, price))
 

@@ -18,6 +18,23 @@ type Company struct {
 	Loans       int    `json:"loans"`                 // Outstanding loans (18USA, $100 each)
 	InterestDue int    `json:"interestDue,omitempty"` // Interest owed for the current OR (set at OR start)
 	Status      string `json:"status,omitempty"`      // "", "RED", "LIQUIDATED"
+	// Canonical variant colors (Phase F1). Stamped at float from the resolved
+	// rules profile; empty means "no canonical color" and the frontend falls
+	// back to its own ticker table.
+	Color     string `json:"color,omitempty"`
+	TextColor string `json:"textColor,omitempty"`
+	// Escrow accumulates pre-float share payments for full-capitalization
+	// variants (1830): released as part of the 10×par treasury at float.
+	Escrow int `json:"escrow,omitempty"`
+	// MarketCell is the row/column of a two-dimensional market (1830). It is
+	// derived from MarketPos (row*100+col) and broadcast for the grid renderer.
+	MarketCell *MarketCoords `json:"marketCell,omitempty"`
+}
+
+// MarketCoords is a row/column pair on a two-dimensional stock market.
+type MarketCoords struct {
+	Row int `json:"row"`
+	Col int `json:"col"`
 }
 
 // NewCompany creates a new company
@@ -57,6 +74,15 @@ func (c *Company) SetShareSize(size int) {
 	}
 }
 
+// cloneCoords deep-copies market coordinates.
+func cloneCoords(in *MarketCoords) *MarketCoords {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	return &out
+}
+
 // Clone creates a deep copy of the company
 func (c *Company) Clone() *Company {
 	return &Company{
@@ -75,5 +101,9 @@ func (c *Company) Clone() *Company {
 		Loans:       c.Loans,
 		InterestDue: c.InterestDue,
 		Status:      c.Status,
+		Color:       c.Color,
+		TextColor:   c.TextColor,
+		Escrow:      c.Escrow,
+		MarketCell:  cloneCoords(c.MarketCell),
 	}
 }

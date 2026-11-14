@@ -1,7 +1,8 @@
 <script lang="ts">
   import { gameState, highlightTarget } from '../stores';
   import type { Company } from '../types';
-  import { getCompanyColor, getDefaultColors, type CompanyColorEntry } from '../companyColors';
+  import { resolveCompanyColors, type CompanyColorEntry } from '../companyColors';
+  import { formatMarketPrice, marketCurrency } from '../rulesProfile';
 
   interface CompanyDisplay {
     name: string;
@@ -25,8 +26,10 @@
         .filter(share => share.owner === name && share.company === name)
         .reduce((sum, share) => sum + share.count, 0);
 
-      // Get company colors based on game variant
-      const colors = getCompanyColor(variant, name) || getDefaultColors();
+      // Colors: the backend assigns them from the variant rules profile and
+      // broadcasts them on the company; the local palette is the fallback for
+      // old payloads that omit `color`/`textColor`.
+      const colors = resolveCompanyColors(variant, name, company);
 
       // President name → player palette color (fallback: no dot).
       const presidentColor = company.president
@@ -63,6 +66,39 @@
 
   let currency = $derived($gameState?.currency ?? '$');
 
+  // Per-variant currency suffix from the rules profile (100¥). Absent → par
+  // keeps the state-currency prefix it has always used.
+  let priceSuffix = $derived(marketCurrency($gameState?.rulesProfile));
+
+  function parPrice(par: number): string {
+    return priceSuffix
+      ? formatMarketPrice(par, priceSuffix)
+      : `${currency}${par.toLocaleString()}`;
+  }
+
+  // Phase F: capitalization wording follows the resolved rules profile.
+  interface FloatHint {
+    label: string;
+    title: string;
+  }
+
+  let floatHint = $derived.by((): FloatHint | null => {
+    switch ($gameState?.rulesProfile?.floatMode) {
+      case 'full':
+        return {
+          label: 'Full cap',
+          title: 'Full capitalization — floats at 60% sold; the treasury receives 10× par at float',
+        };
+      case 'incremental':
+        return {
+          label: 'Incremental',
+          title: 'Incremental capitalization — floats at 60% sold; treasury shares are issued as they are bought',
+        };
+      default:
+        return null;
+    }
+  });
+
   let highlightedCompany = $derived(
     $highlightTarget?.kind === 'company' ? $highlightTarget.name : ''
   );
@@ -76,6 +112,8 @@
       {@const hasPresident = !!company.president}
       {@const secureKnown = typeof company.secure === 'boolean'}
       {@const hasLoans = typeof company.loans === 'number' && company.loans > 0}
+      {@const hasPar = typeof company.par === 'number' && company.par > 0}
+      {@const hasMeta = hasPresident || secureKnown || hasPar || floatHint !== null}
       <div
         class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''}"
         style="background-color: {colors.background}; color: {colors.text};"
@@ -106,7 +144,7 @@
           </span>
         </div>
 
-        {#if hasPresident || secureKnown}
+        {#if hasMeta}
           <div class="company-meta">
             {#if hasPresident}
               <span class="meta-chip president-chip" title="President: {company.president}">
@@ -126,6 +164,15 @@
                   <span class="chip-icon" aria-hidden="true">⚠</span> Unsecured
                 </span>
               {/if}
+            {/if}
+            {#if hasPar}
+              <span class="meta-chip par-chip" title="IPO par price — the company started on this market cell">
+                <span class="par-label">Par</span>
+                <span class="par-value">{parPrice(company.par ?? 0)}</span>
+              </span>
+            {/if}
+            {#if floatHint}
+              <span class="meta-chip float-chip" title={floatHint.title}>{floatHint.label}</span>
             {/if}
           </div>
         {/if}
@@ -342,6 +389,31 @@
     background: rgba(255, 246, 224, 0.95);
   }
 
+  /* Phase F: par price + capitalization wording (opaque so they stay legible on
+     any company background, including payload-assigned colors) */
+  .par-chip {
+    color: #1d5c8a;
+    background: rgba(255, 255, 255, 0.94);
+  }
+
+  .par-label {
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    opacity: 0.85;
+  }
+
+  .par-value {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-weight: 700;
+  }
+
+  .float-chip {
+    color: #4f5b60;
+    background: rgba(255, 255, 255, 0.82);
+    font-weight: 600;
+  }
+
   .company-stats {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
@@ -450,6 +522,11 @@
 
     .header-cash {
       font-size: 1.25rem;
+    }
+
+    .meta-chip {
+      font-size: 0.7rem;
+      padding: 0.25rem 0.45rem;
     }
   }
 </style>

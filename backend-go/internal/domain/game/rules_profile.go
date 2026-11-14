@@ -1,0 +1,922 @@
+// internal/domain/game/rules_profile.go
+//
+// Phase F1: per-variant rules profiles.
+//
+// A RulesProfile is the declarative description of how a variant behaves: the
+// stock-market model, how corporations capitalize at float, certificate
+// limits, presidency rules, which optional modules (loans, M&A, liquidation)
+// are enabled, the suggested presets (bank, starting cash, share sizes) and
+// the canonical corporation color table.
+//
+// Variants without engine support stay in "tracker mode": no market, manual
+// `value`, arbitrary `float <cash>`, no cert limits and none of the 18USA
+// modules. F2/F3 promote 1830 and 1846 out of tracker mode by changing their
+// entries here — this registry is the single place where a variant's rules
+// live.
+package game
+
+import (
+	"fmt"
+	"strings"
+
+	"18sh-backend/internal/domain/entity"
+)
+
+// ---------------------------------------------------------------------------
+// Market model
+// ---------------------------------------------------------------------------
+
+// MarketType identifies the stock-market model used by a variant.
+type MarketType string
+
+const (
+	// MarketNone = tracker mode: manual `value`, no price movement.
+	MarketNone MarketType = "none"
+	// MarketLinear = a single market row (18USA).
+	MarketLinear MarketType = "linear"
+	// MarketGrid = a two-dimensional market grid (1830, 1846).
+	MarketGrid MarketType = "grid"
+)
+
+// DividendRule names the dividend→price movement strategy of a market.
+type DividendRule string
+
+const (
+	DividendRuleNone      DividendRule = "none"       // tracker: no movement
+	DividendRuleUSATiers  DividendRule = "usa-tiers"  // 18USA: 0/1/2/3/4 spaces by payout ratio
+	DividendRuleSimpleUp  DividendRule = "simple-up"  // 1830: revenue > 0 → 1 right, withhold → 1 left
+	DividendRule1846Tiers DividendRule = "1846-tiers" // 1846: 5-tier ratio table incl. 3× at ≥ $165
+)
+
+// SaleMode names the share-sale price-movement model.
+type SaleMode string
+
+const (
+	// SaleModeNone: sales never move the price (18USA).
+	SaleModeNone SaleMode = "none"
+	// SaleModePerShare: one move per share sold (1830, 1889 `:down_share`).
+	SaleModePerShare SaleMode = "per_share"
+	// SaleModePer10Percent: floor(percent/10) moves (`:down_per_10`).
+	SaleModePer10Percent SaleMode = "down_per_10"
+	// SaleModePresidentBlock: only the president's block moves, once (1846).
+	SaleModePresidentBlock SaleMode = "president_block"
+)
+
+// MarketRules is the resolved stock-market behaviour of a variant.
+//
+// Movement sign convention: positive spaces move the price UP (right) and
+// negative spaces move it DOWN (left), matching MoveIndex.
+type MarketRules struct {
+	Type MarketType `json:"type"`
+	// Layout is a stable identifier for the market layout ("18usa-row-70",
+	// "1830-grid", "1846-grid"). The cell payload itself is a later concern.
+	Layout string `json:"layout,omitempty"`
+
+	// DividendRule selects the payout→price movement strategy.
+	DividendRule DividendRule `json:"dividendRule,omitempty"`
+	// WithholdSpaces is the movement when revenue is withheld (0 = no move).
+	WithholdSpaces int `json:"withholdSpaces"`
+
+	// Sale movement (per-share vs per-block; 0 = sales never move the price
+	// during a stock round).
+	SaleMode                  SaleMode `json:"saleMode,omitempty"`
+	SaleDropPerShare          int      `json:"saleDropPerShare"`
+	SaleDropPerBlock          int      `json:"saleDropPerBlock"`
+	SaleMovesOnlyForPresident bool     `json:"saleMovesOnlyForPresident"`
+	PresidentExtraDrop        int      `json:"presidentExtraDrop"`
+
+	// End-of-stock-round adjustments.
+	EndOfSRSoldOutSpaces int    `json:"endOfSRSoldOutSpaces"`
+	SoldOutDirection     string `json:"soldOutDirection,omitempty"`
+	PoolShareDropSpaces  int    `json:"poolShareDropSpaces"`
+	PoolDropDirection    string `json:"poolDropDirection,omitempty"`
+	PoolDropsAtSREnd     bool   `json:"poolDropsAtSREnd"`
+	PriceOrderAtSREnd    bool   `json:"priceOrderAtSREnd,omitempty"`
+
+	// Selling restrictions.
+	NoSaleFirstSR         bool `json:"noSaleFirstSR,omitempty"`
+	NoRebuySameSR         bool `json:"noRebuySameSR,omitempty"`
+	MustSellInBlocks      bool `json:"mustSellInBlocks,omitempty"`
+	PresidentSellAnytime  bool `json:"presidentSellAnytime,omitempty"`
+	OthersRequireOperated bool `json:"othersRequireOperated,omitempty"`
+	PoolShareLimitPercent int  `json:"poolShareLimitPercent,omitempty"`
+
+	// Par constraints. MinPar/MaxPar bound a continuous par range; ParPrices
+	// lists the discrete par values of a variant that only allows a menu.
+	MinPar    int   `json:"minPar,omitempty"`
+	MaxPar    int   `json:"maxPar,omitempty"`
+	ParPrices []int `json:"parPrices,omitempty"`
+	// PresidentCertParMultiplier is the par purchase's cash requirement in
+	// multiples of par (1889: the president cert costs 2 × par; 0 = no check).
+	PresidentCertParMultiplier int `json:"presidentCertParMultiplier,omitempty"`
+}
+
+// Active reports whether the variant runs the market module.
+func (m MarketRules) Active() bool {
+	return m.Type != MarketNone
+}
+
+// ---------------------------------------------------------------------------
+// Float / capitalization
+// ---------------------------------------------------------------------------
+
+// FloatMode identifies how a corporation is capitalized at float.
+type FloatMode string
+
+const (
+	// FloatNone = tracker mode: `float <cash>` with arbitrary creation cash.
+	FloatNone FloatMode = "none"
+	// FloatFull = full capitalization (1830): the treasury receives
+	// ParMultiplier × par in one go when the company floats.
+	FloatFull FloatMode = "full"
+	// FloatIncremental = incremental capitalization (18USA, 1846): every
+	// share sold pays the company at par.
+	FloatIncremental FloatMode = "incremental"
+)
+
+// FloatRules is the capitalization model of a variant.
+type FloatRules struct {
+	Mode FloatMode `json:"mode"`
+	// Percent is the percentage of shares that must be player-held for the
+	// company to float (0 = the tracker's explicit `float` command decides).
+	Percent int `json:"percent"`
+	// ParMultiplier is used by full-capitalization variants: the treasury
+	// receives ParMultiplier × par when the company floats.
+	ParMultiplier int `json:"parMultiplier,omitempty"`
+	// AutoFloatOnBuy triggers the float automatically when a purchase brings
+	// the player-held total to Percent (1830/1846). 18USA floats explicitly.
+	AutoFloatOnBuy bool `json:"autoFloatOnBuy,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Certificate limits
+// ---------------------------------------------------------------------------
+
+// CertRuleType names the certificate-limit model of a variant.
+type CertRuleType string
+
+const (
+	CertRuleNone  CertRuleType = "none"  // tracker mode: unlimited
+	CertRuleTable CertRuleType = "table" // per-player-count table (18USA, 1830)
+	CertRuleFixed CertRuleType = "fixed" // a single limit regardless of count
+	CertRuleCorps CertRuleType = "corps" // keyed by (players, corporations in play) — 1846
+)
+
+// CertRules is the certificate-limit model of a variant.
+type CertRules struct {
+	Rule  CertRuleType `json:"rule"`
+	Table map[int]int  `json:"table,omitempty"`
+	Fixed int          `json:"fixed,omitempty"`
+	// ByCorps is keyed by player count then by the minimum number of
+	// corporations in play: the smallest key >= the live count wins (1846).
+	ByCorps map[int]map[int]int `json:"byCorps,omitempty"`
+	// PrivatesCount reports whether player-owned privates count as certs.
+	PrivatesCount bool `json:"privatesCount"`
+	// PresidentCertShares is the number of shares covered by a president
+	// certificate in a 10-share corporation (0 = no president-cert cover).
+	PresidentCertShares int `json:"presidentCertShares,omitempty"`
+}
+
+// LimitFor returns the certificate limit for a player count under this rule.
+// 0 means "unlimited / not enforced".
+func (c CertRules) LimitFor(playerCount int) int {
+	switch c.Rule {
+	case CertRuleFixed:
+		return c.Fixed
+	case CertRuleTable:
+		if playerCount < 2 {
+			return 0
+		}
+		if playerCount > 7 {
+			playerCount = 7
+		}
+		return c.Table[playerCount]
+	default:
+		return 0
+	}
+}
+
+// LimitForCorps returns the certificate limit for a player count and a live
+// corporation count, using the smallest corps key >= corps (1846).
+func (c CertRules) LimitForCorps(playerCount, corps int) int {
+	table, ok := c.ByCorps[playerCount]
+	if !ok {
+		// Fall back to the closest supported player count.
+		best := 0
+		for players := range c.ByCorps {
+			if players <= playerCount && players > best {
+				best = players
+			}
+		}
+		if best == 0 {
+			for players := range c.ByCorps {
+				if best == 0 || players < best {
+					best = players
+				}
+			}
+		}
+		table = c.ByCorps[best]
+	}
+	if len(table) == 0 {
+		return 0
+	}
+	chosenKey, limit := 0, 0
+	for key, value := range table {
+		if key >= corps && (chosenKey == 0 || key < chosenKey) {
+			chosenKey, limit = key, value
+		}
+	}
+	if chosenKey == 0 {
+		// More corporations in play than any key: use the largest key.
+		for key, value := range table {
+			if key > chosenKey {
+				chosenKey, limit = key, value
+			}
+		}
+	}
+	return limit
+}
+
+// Describe renders the rule as a compact, machine-friendly token for the
+// broadcast profile summary ("none", "table", "fixed 6", "corps").
+func (c CertRules) Describe() string {
+	switch c.Rule {
+	case CertRuleFixed:
+		return fmt.Sprintf("fixed %d", c.Fixed)
+	default:
+		return string(c.Rule)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Presidency
+// ---------------------------------------------------------------------------
+
+const (
+	// PresidentRuleNone = tracker mode: no presidency module.
+	PresidentRuleNone = "none"
+	// PresidentRuleUSA = 18USA: 60% security threshold, transfer on a strict
+	// majority when the president is below the threshold.
+	PresidentRuleUSA = "60%-secure"
+	// PresidentRulePres20 = 20% president certificate (1830, 1846).
+	PresidentRulePres20 = "president-20"
+)
+
+// PresidencyRules is the presidency model of a variant.
+type PresidencyRules struct {
+	Rule string `json:"rule"`
+	// CertPercent is the share percentage of the president certificate.
+	CertPercent int `json:"certPercent,omitempty"`
+	// SecurePercent is the holding percentage that makes the seat safe
+	// (0 = no security concept).
+	SecurePercent int `json:"securePercent,omitempty"`
+	// TransferRule names the transfer model.
+	TransferRule string `json:"transferRule,omitempty"`
+	// MaxOwnershipPercent caps a single player's holding (0 = uncapped).
+	MaxOwnershipPercent int `json:"maxOwnershipPercent,omitempty"`
+	// MaxOwnershipTwoPlayerPercent overrides the cap in 2-player games.
+	MaxOwnershipTwoPlayerPercent int `json:"maxOwnershipTwoPlayerPercent,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Presets
+// ---------------------------------------------------------------------------
+
+// Presets are suggested game-setup values. They are broadcast so the TUI and
+// frontend can suggest them, but they never override an explicit command.
+type Presets struct {
+	Bank             int         `json:"bank,omitempty"`
+	BankByPlayers    map[int]int `json:"bankByPlayers,omitempty"`
+	StartingCash     map[int]int `json:"startingCash,omitempty"`
+	DefaultShareSize int         `json:"defaultShareSize,omitempty"`
+	ShareSizes       []int       `json:"shareSizes,omitempty"`
+	InitialPhase     int         `json:"initialPhase,omitempty"`
+}
+
+// BankFor returns the suggested bank size for a player count.
+func (p Presets) BankFor(playerCount int) int {
+	if len(p.BankByPlayers) == 0 {
+		return p.Bank
+	}
+	if bank, ok := p.BankByPlayers[playerCount]; ok {
+		return bank
+	}
+	// Closest supported count (prefer the largest key <= playerCount).
+	bestKey, bank := 0, 0
+	for players, value := range p.BankByPlayers {
+		if players <= playerCount && players > bestKey {
+			bestKey, bank = players, value
+		}
+	}
+	if bestKey != 0 {
+		return bank
+	}
+	for players, value := range p.BankByPlayers {
+		if bestKey == 0 || players < bestKey {
+			bestKey, bank = players, value
+		}
+	}
+	return bank
+}
+
+// StartingCashFor returns the suggested per-player starting cash.
+func (p Presets) StartingCashFor(playerCount int) int {
+	if cash, ok := p.StartingCash[playerCount]; ok {
+		return cash
+	}
+	return p.StartingCash[4]
+}
+
+// ---------------------------------------------------------------------------
+// Profile
+// ---------------------------------------------------------------------------
+
+// RulesProfile is the resolved ruleset of one variant.
+//
+// Returned by value from ProfileFor. The Colors map and preset maps are shared
+// package data: callers must treat them as read-only.
+type RulesProfile struct {
+	Variant string `json:"variant"`
+
+	Market     MarketRules     `json:"market"`
+	Float      FloatRules      `json:"float"`
+	Certs      CertRules       `json:"certs"`
+	Presidency PresidencyRules `json:"presidency"`
+
+	LoansEnabled       bool `json:"loansEnabled"`
+	MAEnabled          bool `json:"maEnabled"`
+	LiquidationEnabled bool `json:"liquidationEnabled"`
+	ShortsEnabled      bool `json:"shortsEnabled"`
+	// DraftEnabled selects the private-company draft instead of the auction.
+	DraftEnabled bool `json:"draftEnabled"`
+	// PhasesEnabled exposes the bookkeeping-only `phase` command.
+	PhasesEnabled bool `json:"phasesEnabled"`
+	// PrivateClosePhase is the phase at which the privates close (0 = never).
+	PrivateClosePhase int `json:"privateClosePhase,omitempty"`
+	// PrivateCloseExempt lists privates that never close (e.g. 1889 UTF).
+	PrivateCloseExempt []string `json:"privateCloseExempt,omitempty"`
+	// EndgameTiming selects the game-end timing for an `e` market cell
+	// ("current_or" = finish at the end of the current OR set; "" = ignore).
+	EndgameTiming string `json:"endgameTiming,omitempty"`
+	// Currency is the printed currency symbol of the variant.
+	Currency string `json:"currency,omitempty"`
+
+	Presets Presets `json:"presets"`
+
+	// Colors is the canonical corporation color table of the variant, keyed
+	// by ticker. Empty for variants without a palette.
+	Colors map[string]CompanyColor `json:"-"`
+}
+
+// TrackerMode reports whether the variant runs without an engine (no market,
+// no cert limits, no optional modules). In tracker mode the tracker keeps its
+// classic manual bookkeeping semantics.
+func (p RulesProfile) TrackerMode() bool {
+	return p.Market.Type == MarketNone
+}
+
+// RulesProfileSummary is the compact per-variant descriptor broadcast with the
+// game state so the frontend can render variant-specific UI.
+type RulesProfileSummary struct {
+	Variant       string      `json:"variant"`
+	MarketType    string      `json:"marketType"`
+	MarketLayout  string      `json:"marketLayout,omitempty"`
+	FloatMode     string      `json:"floatMode"`
+	CertRule      string      `json:"certRule"`
+	PresidentRule string      `json:"presidentRule"`
+	Features      []string    `json:"features"`
+	BankSize      int         `json:"bankSize,omitempty"`
+	StartingCash  map[int]int `json:"startingCash,omitempty"`
+	DefaultSize   int         `json:"defaultShareSize,omitempty"`
+	ShareSizes    []int       `json:"shareSizes,omitempty"`
+	Currency      string      `json:"currency,omitempty"`
+}
+
+// FeatureList returns the enabled optional modules, for the broadcast summary.
+func (p RulesProfile) FeatureList() []string {
+	features := make([]string, 0, 8)
+	if p.Market.Active() {
+		features = append(features, "market", "par")
+	}
+	if p.LoansEnabled {
+		features = append(features, "loans")
+	}
+	if p.MAEnabled {
+		features = append(features, "mergers", "conversions")
+	}
+	if p.LiquidationEnabled {
+		features = append(features, "liquidation")
+	}
+	if p.ShortsEnabled {
+		features = append(features, "shorts")
+	}
+	if p.Certs.Rule != CertRuleNone {
+		features = append(features, "certLimits")
+	}
+	if p.DraftEnabled {
+		features = append(features, "draft")
+	}
+	if p.PhasesEnabled {
+		features = append(features, "phases")
+	}
+	return features
+}
+
+// Summary builds the broadcast descriptor for this profile.
+func (p RulesProfile) Summary() *RulesProfileSummary {
+	return &RulesProfileSummary{
+		Variant:       p.Variant,
+		MarketType:    string(p.Market.Type),
+		MarketLayout:  p.Market.Layout,
+		FloatMode:     string(p.Float.Mode),
+		CertRule:      p.Certs.Describe(),
+		PresidentRule: p.Presidency.Rule,
+		Features:      p.FeatureList(),
+		BankSize:      p.Presets.Bank,
+		StartingCash:  p.Presets.StartingCash,
+		DefaultSize:   p.Presets.DefaultShareSize,
+		ShareSizes:    p.Presets.ShareSizes,
+		Currency:      p.Currency,
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Canonical corporation palettes (single backend source of truth)
+// ---------------------------------------------------------------------------
+
+// variantPalettes holds the canonical ticker colors per variant. This is the
+// only backend copy of the data: company_colors.go exposes it through
+// ProfileFor, and the frontend consumes the per-company color fields (with its
+// own local table as a fallback until it retires it).
+var variantPalettes = map[string]map[string]CompanyColor{
+	"1846": {
+		"GT":   {"#D9A066", "#3D3D3D"},
+		"PRR":  {"#C45C5C", "#FFFFFF"},
+		"B&O":  {"#4A6FA5", "#FFFFFF"},
+		"B_O":  {"#4A6FA5", "#FFFFFF"},
+		"BO":   {"#4A6FA5", "#FFFFFF"},
+		"ERIE": {"#E6D96B", "#3D3D3D"},
+		"IC":   {"#4A7C59", "#FFFFFF"},
+		"C&O":  {"#A8C5D9", "#3D3D3D"},
+		"C_O":  {"#A8C5D9", "#3D3D3D"},
+		"CO":   {"#A8C5D9", "#3D3D3D"},
+		"NYC":  {"#3D4852", "#FFFFFF"},
+	},
+	"18USA": {
+		// Official 18USA tickers (scan U14): ATSF, B&O, C&O, DRG, GN, IC, KCS,
+		// MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP.
+		// Legacy invented-ticker aliases kept below so old saves still colorize.
+		"ATSF": {"#4A5A75", "#FFFFFF"},
+		"B&O":  {"#5A7A8A", "#FFFFFF"},
+		"C&O":  {"#4A5D7A", "#E6D96B"},
+		"DRG":  {"#B06A5A", "#FFFFFF"},
+		"GN":   {"#4A5D7A", "#3D3D3D"},
+		"IC":   {"#6A7A5A", "#FFFFFF"},
+		"KCS":  {"#C06A6A", "#FFFFFF"},
+		"MILW": {"#C08A5A", "#3D3D3D"},
+		"MKT":  {"#5A8A5C", "#FFFFFF"},
+		"MP":   {"#6A5A7A", "#FFFFFF"},
+		"NYC":  {"#3D4852", "#FFFFFF"},
+		"N&W":  {"#5A4A4A", "#FFFFFF"},
+		"NP":   {"#3D4852", "#FFFFFF"},
+		"PRR":  {"#A8B88A", "#3D3D3D"},
+		"SP":   {"#5A8A5C", "#3D3D3D"},
+		"SR":   {"#5A8A5C", "#FFFFFF"},
+		"SLSF": {"#B55A5A", "#FFFFFF"},
+		"TP":   {"#8A5A6A", "#FFFFFF"},
+		"UP":   {"#5A8A5C", "#3D3D3D"},
+		"WP":   {"#6A4A4A", "#FFFFFF"},
+		// Legacy aliases (pre-official palette names) → their company's colors.
+		"CO":    {"#4A5D7A", "#E6D96B"},
+		"C_O":   {"#4A5D7A", "#E6D96B"},
+		"BO":    {"#5A7A8A", "#FFFFFF"},
+		"B_O":   {"#5A7A8A", "#FFFFFF"},
+		"PR":    {"#A8B88A", "#3D3D3D"},
+		"GNR":   {"#4A5D7A", "#3D3D3D"},
+		"MKTR":  {"#5A8A5C", "#FFFFFF"},
+		"SPR":   {"#5A8A5C", "#3D3D3D"},
+		"MPR":   {"#6A5A7A", "#FFFFFF"},
+		"SLSFR": {"#B55A5A", "#FFFFFF"},
+		"WPR":   {"#6A4A4A", "#FFFFFF"},
+		"KCSR":  {"#C06A6A", "#FFFFFF"},
+		"TPR":   {"#8A5A6A", "#FFFFFF"},
+		"UPR":   {"#5A8A5C", "#3D3D3D"},
+		"NPR":   {"#3D4852", "#FFFFFF"},
+		"NWR":   {"#5A4A4A", "#FFFFFF"},
+		"ICR":   {"#6A7A5A", "#FFFFFF"},
+	},
+	"18Mex": {
+		"NRM":  {"#7A9A5A", "#FFFFFF"},
+		"CPR":  {"#B55A5A", "#FFFFFF"},
+		"PR":   {"#E6D96B", "#3D3D3D"},
+		"MCR":  {"#3D4852", "#FFFFFF"},
+		"MR":   {"#8A8A8A", "#FFFFFF"},
+		"SPRM": {"#5A9AC0", "#FFFFFF"},
+		"TMR":  {"#C08A5A", "#FFFFFF"},
+		"URY":  {"#8A4A5A", "#FFFFFF"},
+		"IR":   {"#3D4852", "#FFFFFF"},
+		"SB":   {"#3D4852", "#FFFFFF"},
+		"SER":  {"#3D4852", "#FFFFFF"},
+	},
+	"1849": {
+		"AFG": {"#B86A5A", "#FFFFFF"},
+		"ATA": {"#5A8A5C", "#3D3D3D"},
+		"CTL": {"#E6D96B", "#3D3D3D"},
+		"IFT": {"#4A5A7A", "#FFFFFF"},
+		"RCS": {"#C08A6A", "#3D3D3D"},
+		"SFA": {"#A86A8A", "#3D3D3D"},
+	},
+	"1862": {
+		"LH":   {"#A8C5D9", "#9A4A5A"},
+		"NB":   {"#B8B5A8", "#B06A4A"},
+		"WVR":  {"#8A6A8A", "#C09AAA"},
+		"YN":   {"#3D4842", "#B06A5A"},
+		"LE":   {"#B05A6A", "#E6D96B"},
+		"ESR":  {"#5A6A5C", "#9AB09A"},
+		"LD":   {"#B86A5A", "#5A5A7A"},
+		"ECR":  {"#4A5A7A", "#8A6A8A"},
+		"EUR":  {"#B05A6A", "#8A4A6A"},
+		"ENR":  {"#E6D9A8", "#4A8A9A"},
+		"FDR":  {"#C09A7A", "#A84A5A"},
+		"NGC":  {"#E6D9A8", "#4A4A3D"},
+		"EH":   {"#E6E6A8", "#B86A5A"},
+		"WSTI": {"#8A5A7A", "#E6D98A"},
+		"NS":   {"#A8C5D9", "#6A5A8A"},
+		"IB":   {"#3D4842", "#B8B5A8"},
+		"NE":   {"#B8B5A8", "#5A6A5C"},
+		"WF":   {"#4A8A5C", "#B8C59A"},
+		"WNR":  {"#B8A88A", "#A84A5A"},
+		"SVR":  {"#B0A08A", "#5A6A5C"},
+	},
+	"1830": {
+		"PRR":  {"#4A8A5C", "#3D3D3D"},
+		"NYC":  {"#3D4852", "#FFFFFF"},
+		"C&O":  {"#4A6FA5", "#E6D96B"},
+		"CO":   {"#4A6FA5", "#E6D96B"},
+		"C_O":  {"#4A6FA5", "#E6D96B"},
+		"B&O":  {"#4A6FA5", "#FFFFFF"},
+		"BO":   {"#4A6FA5", "#FFFFFF"},
+		"B_O":  {"#4A6FA5", "#FFFFFF"},
+		"IC":   {"#4A5A5A", "#FFFFFF"},
+		"CPR":  {"#A05060", "#E6D96B"},
+		"NYNH": {"#8A4A4A", "#FFFFFF"},
+		"LV":   {"#D98A4A", "#3D3D3D"},
+		"ERIE": {"#E6D96B", "#3D3D3D"},
+	},
+	"1889 Shikkoku": {
+		// Official 1889 corporation tickers and livery colors
+		// (1889-constants.md): AR Awa, IR Iyo, SR Sanuki, KO Takamatsu &
+		// Kotohira, TR Tosa Electric, KU Tosa Kuroshio, UR Uwajima.
+		"AR": {"#37383A", "#FFFFFF"},
+		"IR": {"#F48221", "#3D3D3D"},
+		"SR": {"#76A042", "#FFFFFF"},
+		"KO": {"#D81E3E", "#FFFFFF"},
+		"TR": {"#00A993", "#3D3D3D"},
+		"KU": {"#0189D1", "#FFFFFF"},
+		"UR": {"#6F533E", "#FFFFFF"},
+		// Legacy aliases from the pre-promotion palette (old saves).
+		"SAN":  {"#76A042", "#FFFFFF"},
+		"IYO":  {"#F48221", "#3D3D3D"},
+		"TAKA": {"#D81E3E", "#FFFFFF"},
+		"TER":  {"#00A993", "#3D3D3D"},
+		"TKR":  {"#0189D1", "#FFFFFF"},
+		"AWA":  {"#37383A", "#FFFFFF"},
+		"UWA":  {"#6F533E", "#FFFFFF"},
+	},
+}
+
+// ---------------------------------------------------------------------------
+// Registry
+// ---------------------------------------------------------------------------
+
+// Profile18USA is the exact current (Phase A–E) behavior of the 18USA engine.
+func Profile18USA() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "18USA",
+		Market: MarketRules{
+			Type:                 MarketLinear,
+			Layout:               "18usa-row-70",
+			DividendRule:         DividendRuleUSATiers,
+			WithholdSpaces:       -1,
+			SaleMode:             SaleModeNone, // 18USA: no price movement from SR sales
+			SaleDropPerShare:     0,
+			SaleDropPerBlock:     0,
+			EndOfSRSoldOutSpaces: 1,
+			PoolShareDropSpaces:  -2,
+			PoolDropsAtSREnd:     true,
+			MinPar:               MinParPrice,
+			MaxPar:               MaxParPrice,
+		},
+		Float: FloatRules{
+			// 18USA floats are 2-share (float_percent 20) or larger; the
+			// tracker floats on the explicit `float` command and capitalizes
+			// incrementally as shares are bought from the pool.
+			Mode:    FloatIncremental,
+			Percent: 20,
+		},
+		Certs: CertRules{
+			Rule:                CertRuleTable,
+			Table:               CertLimitTable,
+			PrivatesCount:       true,
+			PresidentCertShares: 2, // 10-share president cert covers 2 shares
+		},
+		Presidency: PresidencyRules{
+			Rule:          PresidentRuleUSA,
+			CertPercent:   20,
+			SecurePercent: PresidentSecurePercent,
+			TransferRule:  "strict-exceed-below-secure",
+		},
+		LoansEnabled:       true,
+		MAEnabled:          true,
+		LiquidationEnabled: true,
+		ShortsEnabled:      true,
+		PhasesEnabled:      false,
+		Presets: Presets{
+			Bank:             0, // unlimited
+			StartingCash:     map[int]int{2: 630, 3: 420, 4: 315, 5: 300, 6: 250, 7: 225},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{2, 5, 10},
+		},
+		Currency: "$",
+	})
+}
+
+// profileTracker is the engine-less default: the classic manual bookkeeping
+// behavior (no market, arbitrary float cash, no cert limits, no modules).
+func profileTracker(variant string) RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: variant,
+		Market: MarketRules{
+			Type:         MarketNone,
+			DividendRule: DividendRuleNone,
+		},
+		Float: FloatRules{Mode: FloatNone},
+		Certs: CertRules{Rule: CertRuleNone},
+		Presidency: PresidencyRules{
+			Rule: PresidentRuleNone,
+		},
+		Presets: Presets{
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+		},
+	})
+}
+
+// Profile1830 is the 1830 engine: 2D grid market, full capitalization at 60%,
+// 20% president certificate, 6-value par menu, no close cells.
+func Profile1830() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "1830",
+		Market: MarketRules{
+			Type:                  MarketGrid,
+			Layout:                "1830-grid",
+			DividendRule:          DividendRuleSimpleUp,
+			WithholdSpaces:        1,
+			SaleMode:              SaleModePerShare, // 1 row down per share sold
+			SaleDropPerShare:      1,
+			SaleDropPerBlock:      0,
+			EndOfSRSoldOutSpaces:  1,
+			SoldOutDirection:      MoveUp,
+			PoolShareDropSpaces:   0, // 1830: no pool drop at SR end
+			PoolDropsAtSREnd:      false,
+			MinPar:                67,
+			MaxPar:                100,
+			ParPrices:             ParPrices1830(),
+			NoSaleFirstSR:         true,
+			NoRebuySameSR:         true,
+			PoolShareLimitPercent: 50,
+		},
+		Float: FloatRules{
+			Mode:           FloatFull,
+			Percent:        60,
+			AutoFloatOnBuy: true,
+		},
+		Certs: CertRules{
+			Rule:                CertRuleTable,
+			Table:               map[int]int{2: 28, 3: 20, 4: 16, 5: 13, 6: 11},
+			PrivatesCount:       true,
+			PresidentCertShares: 2,
+		},
+		Presidency: PresidencyRules{
+			Rule:                         PresidentRulePres20,
+			CertPercent:                  20,
+			TransferRule:                 "strict-exceed",
+			MaxOwnershipPercent:          60,
+			MaxOwnershipTwoPlayerPercent: 60,
+		},
+		LoansEnabled:       false,
+		MAEnabled:          false,
+		LiquidationEnabled: false,
+		ShortsEnabled:      false,
+		PhasesEnabled:      true,
+		Presets: Presets{
+			Bank:             12000,
+			StartingCash:     map[int]int{2: 1200, 3: 800, 4: 600, 5: 480, 6: 400},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+			InitialPhase:     2,
+		},
+		Currency: "$",
+	})
+}
+
+// Profile1846 is the 1846 engine: single-row market, 20% incremental float,
+// corps-in-play certificate table, reverse-order private draft.
+func Profile1846() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "1846",
+		Market: MarketRules{
+			Type:                      MarketLinear,
+			Layout:                    "1846-row-31",
+			DividendRule:              DividendRule1846Tiers,
+			WithholdSpaces:            1,
+			SaleMode:                  SaleModePresidentBlock,
+			SaleDropPerShare:          0,
+			SaleDropPerBlock:          1, // president's block: 1 left total
+			SaleMovesOnlyForPresident: true,
+			EndOfSRSoldOutSpaces:      1,
+			SoldOutDirection:          MoveRight,
+			PoolShareDropSpaces:       -1,
+			PoolDropDirection:         MoveLeft,
+			PoolDropsAtSREnd:          true,
+			PriceOrderAtSREnd:         true,
+			MinPar:                    40,
+			MaxPar:                    150,
+			ParPrices:                 ParPrices1846(),
+			MustSellInBlocks:          true,
+			PresidentSellAnytime:      true,
+			OthersRequireOperated:     true,
+		},
+		Float: FloatRules{
+			Mode:           FloatIncremental,
+			Percent:        20, // buying the president certificate floats the company
+			AutoFloatOnBuy: true,
+		},
+		Certs: CertRules{
+			Rule: CertRuleCorps,
+			ByCorps: map[int]map[int]int{
+				2: {5: 19, 4: 16},
+				3: {5: 14, 4: 11},
+				4: {6: 12, 5: 10, 4: 8},
+				5: {7: 11, 6: 10, 5: 8, 4: 6},
+			},
+			PrivatesCount:       true,
+			PresidentCertShares: 2,
+		},
+		Presidency: PresidencyRules{
+			Rule:                         PresidentRulePres20,
+			CertPercent:                  20,
+			TransferRule:                 "strict-exceed",
+			MaxOwnershipPercent:          60,
+			MaxOwnershipTwoPlayerPercent: 70,
+		},
+		LoansEnabled:       false,
+		MAEnabled:          false,
+		LiquidationEnabled: false,
+		ShortsEnabled:      false,
+		DraftEnabled:       true,
+		PhasesEnabled:      true,
+		PrivateClosePhase:  3, // Phase III closes the privates (MAIL exception)
+		Presets: Presets{
+			BankByPlayers:    map[int]int{2: 7000, 3: 6500, 4: 7500, 5: 9000},
+			StartingCash:     map[int]int{2: 600, 3: 400, 4: 400, 5: 400},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+			InitialPhase:     1,
+		},
+		Currency: "$",
+	})
+}
+
+// Profile1889 is the 1889 Shikkoku engine (Phase G): 2D grid, full
+// capitalization at 50%, 20% president certificate, one sale bundle per
+// corporation per turn, ¥ currency.
+func Profile1889() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "1889 Shikkoku",
+		Market: MarketRules{
+			Type:                       MarketGrid,
+			Layout:                     "1889-grid",
+			DividendRule:               DividendRuleSimpleUp,
+			WithholdSpaces:             1,
+			SaleMode:                   SaleModePerShare,
+			SaleDropPerShare:           1,
+			EndOfSRSoldOutSpaces:       1,
+			SoldOutDirection:           MoveUp,
+			PoolShareDropSpaces:        0, // 1889: no pool drop at SR end
+			PoolDropsAtSREnd:           false,
+			MinPar:                     65,
+			MaxPar:                     100,
+			ParPrices:                  ParPrices1889(),
+			NoSaleFirstSR:              true,
+			MustSellInBlocks:           true,
+			PoolShareLimitPercent:      50,
+			PresidentCertParMultiplier: 2,
+		},
+		Float: FloatRules{
+			Mode:           FloatFull,
+			Percent:        50, // 1889 float_percent 50 (1830 uses 60)
+			AutoFloatOnBuy: true,
+		},
+		Certs: CertRules{
+			Rule:                CertRuleTable,
+			Table:               map[int]int{2: 25, 3: 19, 4: 14, 5: 12, 6: 11},
+			PrivatesCount:       true,
+			PresidentCertShares: 2,
+		},
+		Presidency: PresidencyRules{
+			Rule:                         PresidentRulePres20,
+			CertPercent:                  20,
+			TransferRule:                 "strict-exceed",
+			MaxOwnershipPercent:          60,
+			MaxOwnershipTwoPlayerPercent: 60,
+		},
+		LoansEnabled:       false,
+		MAEnabled:          false,
+		LiquidationEnabled: false,
+		ShortsEnabled:      false,
+		PhasesEnabled:      true,
+		PrivateClosePhase:  5,               // first 5-train closes the privates…
+		PrivateCloseExempt: []string{"UTF"}, // …except the Uno-Takamatsu Ferry
+		Presets: Presets{
+			Bank:             7000,
+			StartingCash:     map[int]int{2: 420, 3: 420, 4: 420, 5: 390, 6: 390},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+			InitialPhase:     2,
+		},
+		Currency: "¥",
+	})
+}
+
+// withPalette attaches the variant's canonical color table.
+func withPalette(p RulesProfile) RulesProfile {
+	p.Colors = variantPalettes[p.Variant]
+	return p
+}
+
+// rulesProfileRegistry is keyed by the exact variant names used by the color
+// palette / `variant` command.
+var rulesProfileRegistry = map[string]RulesProfile{
+	"18USA":         Profile18USA(),
+	"1830":          Profile1830(),
+	"1846":          Profile1846(),
+	"1889 Shikkoku": Profile1889(),
+	"18Mex":         profileTracker("18Mex"),
+	"1849":          profileTracker("1849"),
+	"1862":          profileTracker("1862"),
+}
+
+// ProfileFor resolves the rules profile of a variant. Unknown variants get the
+// tracker-mode default so imports and forward-compatible saves never fail.
+func ProfileFor(variant string) RulesProfile {
+	if profile, ok := rulesProfileRegistry[variant]; ok {
+		return profile
+	}
+	return profileTracker(variant)
+}
+
+// IssueInitialShares places a newly par'd corporation's shares at the
+// variant's IPO source: the 1830 escrow (IPOOwner) or the 1846 company
+// treasury. 18USA issues its shares into the bank pool at the explicit float.
+func (s *State) IssueInitialShares(comp *entity.Company) {
+	if comp == nil {
+		return
+	}
+	switch {
+	case s.Rules().Market.Type == MarketGrid:
+		s.AddShares(IPOOwner, comp.Name, comp.ShareSize)
+	case s.Rules().Market.Layout == "1846-row-31":
+		s.AddShares(comp.Name, comp.Name, comp.ShareSize)
+	}
+}
+
+// CanonicalVariantName resolves a user-typed variant name case-insensitively
+// and returns the exact registry spelling.
+func CanonicalVariantName(name string) (string, bool) {
+	for variant := range variantPalettes {
+		if strings.EqualFold(variant, name) {
+			return variant, true
+		}
+	}
+	return "", false
+}
+
+// RegisterRulesProfile installs (or replaces) a variant profile. Used by tests
+// for synthetic profiles and available for future variants.
+func RegisterRulesProfile(variant string, profile RulesProfile) {
+	profile.Variant = variant
+	if profile.Colors == nil {
+		profile.Colors = variantPalettes[variant]
+	}
+	rulesProfileRegistry[variant] = profile
+}
+
+// VariantProfiles returns the whole registry (for diagnostics/tests).
+func VariantProfiles() map[string]RulesProfile {
+	out := make(map[string]RulesProfile, len(rulesProfileRegistry))
+	for name, profile := range rulesProfileRegistry {
+		out[name] = profile
+	}
+	return out
+}

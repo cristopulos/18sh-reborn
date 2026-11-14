@@ -211,6 +211,62 @@ export function getDefaultColors(): CompanyColorEntry {
   return { ...defaultColors };
 }
 
+/** Minimal shape needed to resolve a company's display colors. */
+export interface CompanyColorInput {
+  color?: string;
+  textColor?: string;
+}
+
+function normalizeHex(value: string): string {
+  return value.trim().replace(/^#?/, '#');
+}
+
+function isUsableHex(value: unknown): value is string {
+  return typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(normalizeHex(value));
+}
+
+/**
+ * Pick a readable text color for a background hex (WCAG-ish luminance).
+ * Dark ink matches the palette's '#3D3D3D', light ink is white.
+ */
+export function contrastText(backgroundHex: string): string {
+  if (!isUsableHex(backgroundHex)) return defaultColors.text;
+  let hex = normalizeHex(backgroundHex).slice(1);
+  if (hex.length === 3) {
+    hex = hex.split('').map((c) => c + c).join('');
+  }
+  const r = parseInt(hex.slice(0, 2), 16) / 255;
+  const g = parseInt(hex.slice(2, 4), 16) / 255;
+  const b = parseInt(hex.slice(4, 6), 16) / 255;
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance > 0.6 ? '#3D3D3D' : '#FFFFFF';
+}
+
+/**
+ * Resolve a company's display colors.
+ *
+ * The backend now assigns colors from the variant rules profile and broadcasts
+ * them on the company (`color` / `textColor`); those win when present. Old
+ * payloads omit both, so the local variant palette remains the fallback.
+ */
+export function resolveCompanyColors(
+  variant: string,
+  companyName: string,
+  company?: CompanyColorInput | null
+): CompanyColorEntry {
+  const fallback = getCompanyColor(variant, companyName) ?? defaultColors;
+  const rawBackground = company?.color;
+  const rawText = company?.textColor;
+  const hasBackground = isUsableHex(rawBackground);
+  const background = hasBackground ? normalizeHex(rawBackground) : fallback.background;
+  const text = isUsableHex(rawText)
+    ? normalizeHex(rawText)
+    : hasBackground
+      ? contrastText(background)
+      : fallback.text;
+  return { background, text };
+}
+
 /**
  * Check if a game variant has color mappings defined.
  * @param variant - The game variant to check

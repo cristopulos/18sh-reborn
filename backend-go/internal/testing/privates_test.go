@@ -43,7 +43,7 @@ func Test18USAPrivates(t *stdtesting.T) {
 
 	// Spot-check verbatim names from the rulebook extraction.
 	spot := map[string]string{
-		"P1": "Lehigh Coal Mine Co.",
+		"P1":  "Lehigh Coal Mine Co.",
 		"P10": "Carnegie Steel Company",
 		"P17": "Great Northern Railway",
 		"P24": "Anaconda Copper",
@@ -69,8 +69,9 @@ func Test18USAPrivates(t *stdtesting.T) {
 
 // TestUnknownVariantHasNoPrivates verifies the silent 1830 fallback is gone.
 func TestUnknownVariantHasNoPrivates(t *stdtesting.T) {
-	if privates := variants.GetPrivateCompanies("1846"); len(privates) != 0 {
-		t.Errorf("1846 should have no privates, got %d", len(privates))
+	// 1846 has its own 12-primate draft set since Phase F3.
+	if privates := variants.GetPrivateCompanies("1846"); len(privates) != 12 {
+		t.Errorf("1846 should have 12 privates, got %d", len(privates))
 	}
 	if privates := variants.GetPrivateCompanies("made-up"); len(privates) != 0 {
 		t.Errorf("unknown variant should have no privates, got %d", len(privates))

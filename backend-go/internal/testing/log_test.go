@@ -1,8 +1,8 @@
 package testing_test
 
 import (
-	stdtesting "testing"
 	"strings"
+	stdtesting "testing"
 
 	"18sh-backend/internal/application"
 	"18sh-backend/internal/domain/game"
@@ -15,7 +15,7 @@ import (
 func TestLogAppendedPerCommandType(t *stdtesting.T) {
 	tc := testing.NewContext(t)
 	tc.Execute("banksize 12000")
-	tc.Execute("variant 1846")
+	tc.Execute("variant 18Mex")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("PRR float 0 10")
@@ -139,7 +139,7 @@ func TestLogRingCap(t *stdtesting.T) {
 // TestLogSurvivesSaveLoad verifies the log is persisted in the game JSON.
 func TestLogSurvivesSaveLoad(t *stdtesting.T) {
 	repo := persistence.NewRepository(t.TempDir())
-	svc := application.NewGameService("loggame", "1846", repo)
+	svc := application.NewGameService("loggame", "18Mex", repo)
 
 	execute := func(s string) {
 		cmd, err := game.ParseCommand(s)

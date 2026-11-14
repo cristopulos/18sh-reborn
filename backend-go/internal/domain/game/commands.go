@@ -35,6 +35,8 @@ const (
 	CmdConvert        CommandType = "convert"
 	CmdMerge          CommandType = "merge"
 	CmdTransferShares CommandType = "transfer_shares"
+	CmdSetPhase       CommandType = "set_phase" // bookkeeping-only phase (1830/1846)
+	CmdDraft          CommandType = "draft"     // 1846 private-company draft pick
 	// Auction commands
 	CmdSetOrder        CommandType = "set_order"
 	CmdStartAuction    CommandType = "start_auction"

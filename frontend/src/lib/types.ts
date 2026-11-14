@@ -7,6 +7,132 @@ export type RoundingMethod = 'default' | 'up' | '1837';
 
 export type Currency = '$' | '£' | '€' | '¥';
 
+// --- Phase F: per-variant ruleset display ---------------------------------
+// Every field below is optional on the wire: old payloads (tracker mode) omit
+// them entirely and must keep rendering exactly as before.
+
+/** '' / 'none' = tracker mode (no stock market at all). */
+export type MarketType = '' | 'none' | 'linear' | 'grid';
+
+export type FloatMode = '' | 'none' | 'full' | 'incremental';
+
+/**
+ * Database tokens: the planned summary sends '18usa' | '1830' | '1846'; the Go
+ * engine's summary sends compact rule tokens ('none' | 'table' | 'fixed 6' | 'corps').
+ * The UI prefers `RulesProfile.variant` and falls back to these tokens.
+ */
+export type CertRule =
+  | 'none'
+  | '18usa'
+  | '1830'
+  | '1846'
+  | 'table'
+  | 'fixed'
+  | 'corps'
+  | (string & {});
+
+/** '60-security' | '20-cert' planned; '60%-secure' | 'president-20' from the engine. */
+export type PresidentRule = 'none' | '60-security' | '20-cert' | '60%-secure' | 'president-20' | (string & {});
+
+/**
+ * '' = plain cell; the rest drive the cell tint in MarketPanel.
+ *
+ * Zones arrive as free-form strings. Both the long names and the engine's
+ * one-letter tokens are accepted ('e' = endgame, 'i' = ignore first sale);
+ * anything unrecognised renders neutral so future zone types are safe.
+ */
+export type MarketZone =
+  | ''
+  | 'par'
+  | 'safe'
+  | 'close'
+  | 'liquidation'
+  | 'acquisition'
+  | 'endgame'
+  | 'ignore-one-sale'
+  | 'e'
+  | 'i'
+  | (string & {});
+
+/** One printed cell of the stock market. */
+export interface MarketCell {
+  value: number;
+  zone: MarketZone;
+}
+
+/** Resolved market layout: linear markets are a single row, 1830/1846 grids use several. */
+export interface MarketLayout {
+  rows: MarketCell[][];
+}
+
+/** Resolved ruleset summary, broadcast per game. */
+export interface RulesProfile {
+  /** Variant name (present in the engine summary; lets the UI disambiguate cert tokens). */
+  variant?: string;
+  /** '' / 'none' means the game has no stock market (tracker mode). */
+  marketType: MarketType;
+  /** Layout identifier broadcast by the engine summary (not cell data). */
+  marketLayout?: string;
+  floatMode: FloatMode;
+  certRule: CertRule;
+  presidentRule: PresidentRule;
+  /** Enabled optional rules, e.g. ['loans','ma','liquidation','draft']. */
+  features: string[];
+  /**
+   * Per-variant currency symbol (e.g. '$', '¥'). When present the market prints
+   * prices as a suffix (100¥, 340£); when absent the cells stay plain numbers.
+   */
+  currency?: string;
+  /** Preset hints from the engine summary (unused by the display for now). */
+  bankSize?: number;
+  startingCash?: Record<number, number>;
+  defaultShareSize?: number;
+  shareSizes?: number[];
+}
+
+/** 1846 private draft: remaining privates plus who took the others. */
+export interface DraftPrivate {
+  id: string;
+  name: string;
+  face: number;
+  income: number;
+}
+
+export interface DraftState {
+  available: DraftPrivate[];
+  /** private id → player name */
+  takenBy: Record<string, string>;
+}
+
+/**
+ * Raw private-company card as broadcast inside the engine's `draft` state
+ * (Phase F3). Shape mirrors backend PrivateCompany; every field is optional
+ * because the frontend only displays what is present.
+ */
+export interface DraftPrivateCard {
+  name?: string;
+  fullName?: string;
+  faceValue?: number;
+  revenue?: number;
+  owner?: string;
+  soldFor?: number;
+  treasury?: number;
+  closed?: boolean;
+}
+
+/** Live draft state from the engine (`State.draft`). */
+export interface DraftProgressState {
+  active?: boolean;
+  order?: string[];
+  turnIndex?: number;
+  deck?: DraftPrivateCard[];
+  visible?: DraftPrivateCard[];
+  passes?: number;
+  lastCard?: string;
+  lastCardPrice?: number;
+  cycle?: number;
+}
+
 export interface Player {
   name: string;
   cash: number;
@@ -39,8 +165,14 @@ export interface Company {
   status?: CompanyStatus;
   /** Index into the 18USA market row (−1 = not on market). Optional — old payloads omit it. */
   marketPos?: number;
+  /** Row/column on a grid market (1830/1846). Takes precedence over `marketPos` when present. */
+  marketCell?: { row: number; col: number };
   /** IPO par price (0 = unset). Optional — old payloads omit it. */
   par?: number;
+  /** Variant-assigned background color (hex) from the rules profile. Optional — old payloads omit it. */
+  color?: string;
+  /** Text color that pairs with `color`. Optional — old payloads omit it. */
+  textColor?: string;
 }
 
 export interface Share {
@@ -121,6 +253,14 @@ export interface GameState {
   gameOver?: boolean;
   /** Final net worth per player name; only present when gameOver. Optional. */
   finalScores?: Record<string, number>;
+  /** Resolved per-variant ruleset summary. Optional — old payloads omit it (tracker mode). */
+  rulesProfile?: RulesProfile;
+  /** Resolved stock-market layout (single row for linear markets). Optional — omitted without a market. */
+  marketLayout?: MarketLayout;
+  /** Private-draft state (1846). Optional — present only while a draft is on. */
+  draftState?: DraftState;
+  /** Engine draft state (1846, Phase F3): visible/deck cards while the draft runs. Optional. */
+  draft?: DraftProgressState;
   roundingMethod: RoundingMethod;
   companyCredits: boolean;
   sharesToBank: boolean;

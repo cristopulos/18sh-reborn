@@ -20,15 +20,15 @@ func TestMarketLayout(t *stdtesting.T) {
 		liq   bool
 		acq   bool
 	}{
-		{0, 0, false, false, true, false},  // 0l
-		{1, 0, false, false, false, true},  // 0a
-		{3, 0, false, false, false, true},  // 0a
+		{0, 0, false, false, true, false}, // 0l
+		{1, 0, false, false, false, true}, // 0a
+		{3, 0, false, false, false, true}, // 0a
 		{4, 42, false, false, false, false},
-		{8, 50, true, false, false, false},  // lowest par
-		{9, 53, false, true, false, false},  // safe marker, NOT par-able
-		{15, 74, false, true, false, false}, // safe marker
-		{25, 120, false, true, false, false},// safe marker
-		{35, 200, true, false, false, false},// highest par
+		{8, 50, true, false, false, false},   // lowest par
+		{9, 53, false, true, false, false},   // safe marker, NOT par-able
+		{15, 74, false, true, false, false},  // safe marker
+		{25, 120, false, true, false, false}, // safe marker
+		{35, 200, true, false, false, false}, // highest par
 		{36, 210, false, false, false, false},
 		{69, 800, false, false, false, false},
 	}
@@ -45,9 +45,9 @@ func TestMarketLayout(t *stdtesting.T) {
 // par-able cell.
 func TestSnapPar(t *stdtesting.T) {
 	cases := []struct {
-		in   int
-		col  int
-		par  int
+		in  int
+		col int
+		par int
 	}{
 		{100, 21, 100},
 		{50, 8, 50},
@@ -72,15 +72,15 @@ func TestDividendMovementTiers(t *stdtesting.T) {
 		price  int
 		want   int
 	}{
-		{0, 100, -1},   // withheld → 1 left
-		{49, 100, 0},   // <50% → no movement
-		{50, 100, 1},   // ≥0.5× → 1 right
+		{0, 100, -1}, // withheld → 1 left
+		{49, 100, 0}, // <50% → no movement
+		{50, 100, 1}, // ≥0.5× → 1 right
 		{99, 100, 1},
-		{100, 100, 2},  // ≥1× → 2 right
+		{100, 100, 2}, // ≥1× → 2 right
 		{149, 100, 2},
-		{150, 100, 3},  // ≥1.5× → 3 right
+		{150, 100, 3}, // ≥1.5× → 3 right
 		{199, 100, 3},
-		{200, 100, 4},  // ≥2× → 4 right
+		{200, 100, 4}, // ≥2× → 4 right
 		// acquisition zone: price treated as $40
 		{20, 40, 1},
 		{40, 40, 2},

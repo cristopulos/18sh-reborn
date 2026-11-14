@@ -20,7 +20,19 @@ type GameService struct {
 
 // NewGameService creates a new game service
 func NewGameService(gameName string, gameVariant string, repo *persistence.Repository) *GameService {
+	if canonical, ok := game.CanonicalVariantName(gameVariant); ok {
+		gameVariant = canonical
+	}
 	state := game.NewState(gameName, gameVariant)
+	// F2/F3 presets: a fixed-bank variant (1830/1889) applies its bank size at
+	// creation. Player-count banks (1846) are applied when the roster locks.
+	if bank := state.Rules().Presets.Bank; bank > 0 {
+		state.BankSize = bank
+	}
+	// Phase G: the profile's currency symbol drives the broadcast currency.
+	if currency := state.Rules().Currency; currency != "" {
+		state.Currency = game.Currency(currency)
+	}
 	history := game.NewHistory(0)
 	history.Push(state)
 
@@ -51,6 +63,12 @@ func LoadGame(gameName string, repo *persistence.Repository) (*GameService, erro
 // GetState returns the current game state
 func (gs *GameService) GetState() *game.State {
 	return gs.state
+}
+
+// rules returns the resolved rules profile of the current variant. All
+// variant-specific gates go through here instead of variant-name checks.
+func (gs *GameService) rules() game.RulesProfile {
+	return gs.state.Rules()
 }
 
 // Save persists the current state
@@ -188,6 +206,10 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.toggleCredits(cmd.Params)
 	case game.CmdSetVariant:
 		return gs.setVariant(cmd.Params)
+	case game.CmdSetPhase:
+		return gs.setPhase(cmd.Params)
+	case game.CmdDraft:
+		return gs.draftPick(cmd.Params)
 	case game.CmdUndo:
 		return gs.Undo()
 	// Auction commands
@@ -302,30 +324,44 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 
 	if _, exists := gs.state.Companies[name]; exists {
 		// Market variants: the company record was created by `par`.
-		if gs.state.MarketActive() {
+		if gs.rules().Market.Active() {
 			return gs.floatCompanyMarket(name, cash, shareSize)
 		}
 		return game.NewResult(false, fmt.Sprintf("Company %s already exists", name), false)
 	}
 
-	if gs.state.MarketActive() {
+	if gs.rules().Market.Active() {
 		return game.NewResult(false, fmt.Sprintf("%s must set a par first (use: %s par <amount>)", name, name), false)
 	}
 
 	company := entity.NewCompany(name, cash, shareSize)
+	gs.state.AssignVariantColor(company) // F1: canonical ticker colors
 	gs.state.AddCompany(company)
+
+	// F1: floating a company is a game action — the variant freezes here.
+	lockEffects := gs.lockRoster()
 
 	// Set treasury shares based on SharesToBank setting
 	if !gs.state.SharesToBank {
 		gs.state.AddShares(name, name, shareSize)
-		return game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d shares to treasury)", name, cash, shareSize), true)
+		res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d shares to treasury)", name, cash, shareSize), true)
+		res.Effects = append(res.Effects, lockEffects...)
+		return res
 	}
 
-	return game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d shares to bank)", name, cash, shareSize), true)
+	res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d shares to bank)", name, cash, shareSize), true)
+	res.Effects = append(res.Effects, lockEffects...)
+	return res
 }
 
-// floatCompanyMarket finalizes an 18USA IPO float: no arbitrary creation cash,
-// all shares go to the bank pool and are sold incrementally at/below par.
+// floatCompanyMarket finalizes a market-variant float. The behavior is
+// profile-driven:
+//   - 1830 (full capitalization): the company must already have 60% sold; the
+//     treasury receives shareSize × par in one go.
+//   - 1846 (incremental, auto-float): the company floats when the president
+//     certificate (20%) has been bought; the treasury only holds what was paid.
+//   - 18USA (incremental, explicit): all shares go to the bank pool and buying
+//     them `from <CO>` capitalizes the company at par.
 func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *game.Result {
 	comp := gs.state.Companies[name]
 	if comp.Status == game.CompanyStatusLiquidated {
@@ -346,15 +382,35 @@ func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *gam
 		return game.NewResult(false, fmt.Sprintf("%s must set a par first (use: %s par <amount>)", name, name), false)
 	}
 	if cash != 0 {
-		return game.NewResult(false, fmt.Sprintf("18USA float: %s is capitalized incrementally — no float cash (shares bought from %s pay it at par)", name, name), false)
+		return game.NewResult(false, fmt.Sprintf("%s float: market variants are capitalized from share sales — no float cash", name), false)
 	}
 	if shareSize > 0 && shareSize != comp.ShareSize {
 		comp.ShareSize = shareSize
 	}
-	comp.Floated = true
+	gs.state.AssignVariantColor(comp) // F1: canonical ticker colors
 
-	// All shares start in the bank pool (the IPO); buying them `from <CO>`
-	// capitalizes the company at par.
+	rules := gs.rules()
+	switch rules.Float.Mode {
+	case game.FloatFull:
+		res := gs.floatFullCapitalization(comp)
+		if res.Success {
+			res.Effects = append(res.Effects, gs.lockRoster()...)
+		}
+		return res
+	case game.FloatIncremental:
+		if rules.Float.AutoFloatOnBuy {
+			// 1846: already-floated state is handled above; reaching this
+			// point means the president certificate has not been bought yet.
+			threshold := floatThreshold(comp.ShareSize, rules.Float.Percent)
+			return game.NewResult(false, fmt.Sprintf(
+				"%s floats automatically when its president certificate is bought (%d of %d shares, %d%% held)",
+				name, threshold, comp.ShareSize, rules.Float.Percent), false)
+		}
+	}
+
+	// 18USA: all shares start in the bank pool (the IPO); buying them
+	// `from <CO>` capitalizes the company at par.
+	comp.Floated = true
 	gs.state.AddShares(game.PoolOwner, name, comp.ShareSize)
 
 	res := game.NewResult(true, fmt.Sprintf("%s floated at par $%d (%d shares in the pool, capitalized incrementally)", name, comp.Par, comp.ShareSize), true)
@@ -385,14 +441,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
 	price := getInt(params, "price")
-	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for treasury
+	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for treasury/IPO
 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
 
-	// E1: trading starts the game → freeze the roster and its cert limit.
+	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
 	lockEffects := gs.lockRoster()
 
 	// Check if buying from treasury when source is specified
@@ -402,14 +458,11 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 
 	// Validate available shares based on source
 	if source == company {
-		// Buying from the company: treasury (legacy) or its IPO shares in
-		// the pool (market variants).
-		treasuryShares := gs.state.GetSharesHeld(company, company)
-		if gs.state.MarketActive() {
-			treasuryShares = gs.state.GetPoolShares(company)
-		}
-		if count > treasuryShares {
-			return game.NewResult(false, fmt.Sprintf("Only %d %s treasury shares available", treasuryShares, company), false)
+		// F2/F3: the IPO source is variant-specific (1830 escrow, 1846 company
+		// treasury, 18USA bank pool, tracker company treasury).
+		available := gs.ipoSharesHeld(company)
+		if count > available {
+			return game.NewResult(false, fmt.Sprintf("Only %d %s IPO/treasury share(s) available", available, company), false)
 		}
 	} else {
 		// Buying from bank - check available shares
@@ -432,14 +485,11 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
 	}
 
-	// E1: certificate limit (players only; companies are not cert-limited).
-	if buyerIsPlayer && gs.state.CertLimit > 0 {
-		current := gs.state.GetCertCount(buyer)
-		after := gs.state.CertCountAfter(buyer, company, count)
-		if after > gs.state.CertLimit {
-			return game.NewResult(false, fmt.Sprintf(
-				"%s would hold %d certificates (currently %d, limit %d for %d players)",
-				buyer, after, current, gs.state.CertLimit, gs.state.PlayerCount), false)
+	// F2: profile-driven certificate and ownership limits (18USA / 1830 /
+	// 1846). 1830 o/b market cells exempt the buyer.
+	if buyerIsPlayer {
+		if msg := gs.checkPurchaseLimits(buyer, company, count); msg != "" {
+			return game.NewResult(false, msg, false)
 		}
 	}
 
@@ -457,47 +507,87 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
+	// The purchase that reaches the float threshold is still a pre-float
+	// purchase (1830 escrow), so capture the float state before it changes.
+	floatedAtPurchase := comp.Floated
+
 	gs.state.AddShares(buyer, company, count)
 
 	// Presidency: the first qualifying buyer takes a vacant seat.
 	presEffects := gs.assignPresident(company, buyer)
 	presEffects = append(presEffects, gs.refreshCompanyHoldings(company)...)
 
-	if source == company {
-		if gs.state.MarketActive() {
-			// Market variants: IPO shares sit in the bank pool; buying them
-			// capitalizes the company at par (incremental capitalization).
-			gs.state.AddShares(game.PoolOwner, company, -count)
+	// F2/F3: auto-float on the purchase that reaches the float percentage.
+	floatEffects := gs.maybeAutoFloat(company)
+
+	rules := gs.rules()
+	var res *game.Result
+	switch {
+	case source == company && rules.Market.Type == game.MarketGrid:
+		// Grid variants (1830, 1889): shares come from the IPO escrow at par. Before the float the
+		// payments accumulate in escrow; after the float they go straight to
+		// the company treasury at the market price.
+		gs.state.AddShares(game.IPOOwner, company, -count)
+		switch {
+		case floatedAtPurchase:
+			comp.AdjustCash(totalCost)
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s treasury +$%d)", buyer, count, company, price, company, totalCost), true)
+		case !comp.Floated:
 			credit := totalCost
 			if comp.Par > 0 {
 				credit = comp.Par * count
 			}
-			comp.AdjustCash(credit)
-			res := game.NewResult(true, fmt.Sprintf("%s buys %d %s from IPO @ $%d (%s capitalized $%d)", buyer, count, company, price, company, credit), true)
-			res.Actor = buyer
-			res.Effects = append(res.Effects, lockEffects...)
-			res.Effects = append(res.Effects, presEffects...)
-			return res
+			comp.Escrow += credit
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s escrow +$%d, released at float)", buyer, count, company, price, company, credit), true)
+		default:
+			// This purchase triggered the float: the payment is subsumed by
+			// the 10×par treasury credited at the float.
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d and floats %s (full capitalization)", buyer, count, company, price, company), true)
 		}
+
+	case source == company && rules.Market.Layout == "1846-row-31":
+		// 1846: shares come from the company at par; the money goes to the
+		// company (incremental capitalization).
+		gs.state.AddShares(company, company, -count)
+		credit := totalCost
+		if comp.Par > 0 {
+			credit = comp.Par * count
+		}
+		comp.AdjustCash(credit)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from %s @ $%d (%s capitalized $%d)", buyer, count, company, company, price, company, credit), true)
+
+	case source == company && rules.Market.Active():
+		// 18USA: IPO shares sit in the bank pool; buying them capitalizes
+		// the company at par (incremental capitalization).
+		gs.state.AddShares(game.PoolOwner, company, -count)
+		credit := totalCost
+		if comp.Par > 0 {
+			credit = comp.Par * count
+		}
+		comp.AdjustCash(credit)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from IPO @ $%d (%s capitalized $%d)", buyer, count, company, price, company, credit), true)
+
+	case source == company:
 		// Remove shares from company treasury and credit company with the payment
 		gs.state.AddShares(company, company, -count)
 		comp.AdjustCash(totalCost)
-		res := game.NewResult(true, fmt.Sprintf("%s buys %d %s from treasury @ $%d", buyer, count, company, price), true)
-		res.Actor = buyer
-		res.Effects = append(res.Effects, lockEffects...)
-		res.Effects = append(res.Effects, presEffects...)
-		return res
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from treasury @ $%d", buyer, count, company, price), true)
+
+	default:
+		// Buying from the bank: pooled shares (if any) are the source records.
+		if fromPool := min(gs.state.GetPoolShares(company), count); fromPool > 0 {
+			gs.state.AddShares(game.PoolOwner, company, -fromPool)
+		}
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s @ $%d", buyer, count, company, price), true)
 	}
 
-	// Buying from the bank: pooled shares (if any) are the source records.
-	if fromPool := min(gs.state.GetPoolShares(company), count); fromPool > 0 {
-		gs.state.AddShares(game.PoolOwner, company, -fromPool)
-	}
-
-	res := game.NewResult(true, fmt.Sprintf("%s buys %d %s @ $%d", buyer, count, company, price), true)
 	res.Actor = buyer
 	res.Effects = append(res.Effects, lockEffects...)
 	res.Effects = append(res.Effects, presEffects...)
+	res.Effects = append(res.Effects, floatEffects...)
+	if len(floatEffects) > 0 {
+		res.Message += " | " + strings.Join(floatEffects, " | ")
+	}
 	return res
 }
 
@@ -507,15 +597,18 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	count := getInt(params, "count")
 	price := getInt(params, "price")
 
+	comp, exists := gs.state.Companies[company]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
 	// Use company's current value if no price specified
 	if price == 0 {
-		if comp, exists := gs.state.Companies[company]; exists {
-			price = comp.Value
-		}
+		price = comp.Value
 	}
 
 	// U1: 2-share corporation shares are unsellable.
-	if comp, exists := gs.state.Companies[company]; exists && comp.ShareSize == 2 {
+	if comp.ShareSize == 2 {
 		return game.NewResult(false, fmt.Sprintf("%s is a 2-share corporation — its shares are unsellable (convert or merge instead)", company), false)
 	}
 
@@ -523,6 +616,14 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	if owned < count {
 		return game.NewResult(false, fmt.Sprintf("%s only has %d %s shares", seller, owned, company), false)
 	}
+
+	// F2/F3: profile-driven selling restrictions (1830 SR1/pool cap,
+	// 1846 sale blocks/SELL_AFTER).
+	if msg := gs.checkSaleRestrictions(seller, company, count); msg != "" {
+		return game.NewResult(false, msg, false)
+	}
+
+	sellerWasPresident := comp.President == seller
 
 	totalRevenue := price * count
 	if player, exists := gs.state.Players[seller]; exists {
@@ -535,15 +636,20 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 
 	// Market variants: sold shares land in the bank pool (they remain
 	// buyable from the bank and drive the end-of-SR price drop).
-	if gs.state.MarketActive() {
+	if gs.rules().Market.Active() {
 		gs.state.AddShares(game.PoolOwner, company, count)
+		// Remember the sale for the per-SR restrictions.
+		gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
 	}
 
-	// Presidency can change hands when the president drops below 60%.
+	// Presidency can change hands when the president drops below the
+	// variant's security threshold (18USA 60%, 1830/1846 strict majority).
 	holdEffects := gs.refreshCompanyHoldings(company)
 
 	res := game.NewResult(true, fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price), true)
 	res.Actor = seller
+	// F2/F3: sale-driven price movement (1830 per share, 1846 president block).
+	gs.applySaleMarketMovement(comp, count, sellerWasPresident, res)
 	if len(holdEffects) > 0 {
 		res.Message += " | " + strings.Join(holdEffects, " | ")
 		res.Effects = append(res.Effects, holdEffects...)
@@ -564,8 +670,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	var details []string
 	var perShare int
 
-	// Half dividends are split per the stored rounding method.
-	companyShare, shareAmount := splitHalf(totalAmount, gs.state.RoundingMethod)
+	// Half dividends are split per the variant (1846 has its own retained
+	// formula) or the stored rounding method for the other variants.
+	companyShare, shareAmount := gs.splitHalfDividend(totalAmount)
 
 	// Deduct total dividend amount from company
 	comp.AdjustCash(-totalAmount)
@@ -636,8 +743,8 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		return res
 
 	case "half", "halfdividend", "halfdiv":
-		// Half dividend - split per the rounding method, rest distributed
-		companyShare, shareAmount := splitHalf(amount, gs.state.RoundingMethod)
+		// Half dividend - split per the variant, rest distributed
+		companyShare, shareAmount := gs.splitHalfDividend(amount)
 		comp.AdjustCash(companyShare)
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, gs.distributeDividends(company, shareAmount)...)
@@ -651,23 +758,35 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 	}
 }
 
+// splitHalfDividend splits a half dividend per the variant: 1846 retains
+// floor(revenue/2 / 10) × 10; all other variants use the stored rounding method.
+func (gs *GameService) splitHalfDividend(amount int) (companyShare, shareAmount int) {
+	if gs.rules().Market.DividendRule == game.DividendRule1846Tiers {
+		return game.HalfDividend1846(amount)
+	}
+	return splitHalf(amount, gs.state.RoundingMethod)
+}
+
 // applyDividendMovement moves a market-active company's share price after a
-// dividend decision (18USA tiers) and appends the movement to the result.
+// dividend decision and appends the movement to the result. The movement comes
+// from the profile (18USA tiers, 1830 pay/withhold, 1846 five-tier table).
 func (gs *GameService) applyDividendMovement(comp *entity.Company, payout int, res *game.Result) {
-	if !gs.state.MarketActive() || comp.MarketPos == game.NotOnMarket {
+	rules := gs.rules()
+	ops := rules.Ops()
+	if !ops.Valid() || comp.MarketPos == game.NotOnMarket {
 		return
 	}
 	price := comp.Value
-	if game.MarketCellAt(comp.MarketPos).Acquisition {
+	if rules.Market.DividendRule == game.DividendRuleUSATiers && game.MarketCellAt(comp.MarketPos).Acquisition {
 		price = game.AcquisitionPrice
 	}
-	spaces := game.DividendMovement(payout, price)
-	if spaces == 0 {
+	newPos := rules.DividendPosition(comp.MarketPos, payout, price)
+	if newPos == comp.MarketPos {
 		return
 	}
 	oldValue := comp.Value
-	comp.MarketPos = game.MoveIndex(comp.MarketPos, spaces)
-	comp.Value = game.MarketCellValue(comp.MarketPos)
+	gs.setMarketPos(comp, newPos)
+	comp.Value = ops.Price(newPos)
 	line := fmt.Sprintf("%s price $%d → $%d", comp.Name, oldValue, comp.Value)
 	res.Message += " | " + line
 	res.Effects = append(res.Effects, line)
@@ -743,7 +862,7 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 	}
 
 	// When the market is active the price is derived from the market position.
-	if gs.state.MarketActive() && comp.MarketPos != game.NotOnMarket {
+	if gs.rules().Market.Active() && comp.MarketPos != game.NotOnMarket {
 		return game.NewResult(false, fmt.Sprintf("%s is on the stock market — its value is derived from the market position (use dividends, par, or pool sales to move it)", company), false)
 	}
 
@@ -751,18 +870,26 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 	return game.NewResult(true, fmt.Sprintf("%s value set to $%d", company, value), true)
 }
 
-// setPar sets a company's IPO par price (18USA market variants only).
-// The par is capped at $200 and snapped DOWN to the nearest par-able cell.
+// setPar sets a company's IPO par price on a market variant.
+//
+// 18USA snaps the requested price DOWN to the nearest par-able cell (max $200);
+// 1830 and 1846 have a discrete par menu and reject other prices.
 func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	amount := getInt(params, "amount")
 
-	if !gs.state.MarketActive() {
-		return game.NewResult(false, "par is only available in market variants (18USA)", false)
+	rules := gs.rules()
+	ops := rules.Ops()
+	if !ops.Valid() {
+		return game.NewResult(false, "par is only available in market variants (18USA, 1830, 1846)", false)
 	}
 
-	if amount < game.MinParPrice {
-		return game.NewResult(false, fmt.Sprintf("Par must be at least $%d", game.MinParPrice), false)
+	minPar := rules.Market.MinPar
+	if minPar <= 0 {
+		minPar = game.MinParPrice
+	}
+	if amount < minPar {
+		return game.NewResult(false, fmt.Sprintf("Par must be at least $%d", minPar), false)
 	}
 
 	// Optional par-issuer: the player opening the IPO becomes president.
@@ -773,17 +900,42 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		}
 	}
 
-	idx, par := game.SnapPar(amount)
+	idx, par, ok := ops.SnapPar(amount)
+	if !ok {
+		return game.NewResult(false, fmt.Sprintf("%s par must be one of %s", rules.Variant,
+			formatParMenu(rules.Market.ParPrices)), false)
+	}
+
+	// 1889: opening a corporation means buying the 20% president certificate
+	// for 2 × par, so the par menu is filtered by the issuer's cash.
+	if mult := rules.Market.PresidentCertParMultiplier; mult > 0 && president != "" {
+		if issuer := gs.state.Players[president]; issuer != nil && issuer.Cash < mult*par {
+			return game.NewResult(false, fmt.Sprintf(
+				"%s needs $%d to open %s at par $%d (president certificate = %d × par)",
+				president, mult*par, company, par, mult), false)
+		}
+	}
+
+	// F1: setting a par is a game action — freeze the variant (the roster lock
+	// stays tied to trading so the roster can still be completed).
+	gs.state.LockVariant()
 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
-		// Paring a not-yet-floated company creates its record (floated later).
-		comp = entity.NewCompany(company, 0, 10)
+		// Paring a not-yet-floated company creates its record (floated later)
+		// and issues its initial shares to the variant's IPO source.
+		shareSize := rules.Presets.DefaultShareSize
+		if shareSize <= 0 {
+			shareSize = 10
+		}
+		comp = entity.NewCompany(company, 0, shareSize)
 		gs.state.AddCompany(comp)
+		gs.state.IssueInitialShares(comp)
 	}
-	comp.MarketPos = idx
+	gs.setMarketPos(comp, idx)
 	comp.Par = par
 	comp.Value = par
+	gs.state.AssignVariantColor(comp) // F1: canonical ticker colors
 
 	if president != "" {
 		comp.President = president
@@ -797,13 +949,25 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	return res
 }
 
+// formatParMenu renders the legal par values of a discrete par menu.
+func formatParMenu(prices []int) string {
+	if len(prices) == 0 {
+		return "the market par cells"
+	}
+	parts := make([]string, 0, len(prices))
+	for _, price := range prices {
+		parts = append(parts, fmt.Sprintf("$%d", price))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // takeLoan issues loans to a corporation (18USA): $100 each, capped by the
 // share count and the shared pool; each loan moves the price 2 left.
 func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
 
-	if !gs.state.MarketActive() {
+	if !gs.rules().LoansEnabled {
 		return game.NewResult(false, "Loans are only available in 18USA", false)
 	}
 
@@ -846,7 +1010,7 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
 
-	if !gs.state.MarketActive() {
+	if !gs.rules().LoansEnabled {
 		return game.NewResult(false, "Loans are only available in 18USA", false)
 	}
 
@@ -884,7 +1048,7 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 
-	if !gs.state.MarketActive() {
+	if !gs.rules().LoansEnabled {
 		return game.NewResult(false, "Interest is only charged in 18USA", false)
 	}
 
@@ -939,12 +1103,20 @@ func (gs *GameService) refreshInterest() []string {
 
 // moveMarketPrice moves a company's market position and returns a log line.
 func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string, bool) {
-	if !gs.state.MarketActive() || comp.MarketPos == game.NotOnMarket || spaces == 0 {
+	ops := gs.rules().Ops()
+	if !ops.Valid() || comp.MarketPos == game.NotOnMarket || spaces == 0 {
 		return "", false
 	}
 	old := comp.Value
-	comp.MarketPos = game.MoveIndex(comp.MarketPos, spaces)
-	comp.Value = game.MarketCellValue(comp.MarketPos)
+	if spaces > 0 {
+		gs.setMarketPos(comp, ops.Right(comp.MarketPos, spaces))
+	} else {
+		gs.setMarketPos(comp, ops.Left(comp.MarketPos, -spaces))
+	}
+	comp.Value = ops.Price(comp.MarketPos)
+	if comp.Value == old {
+		return "", false
+	}
 	return fmt.Sprintf("%s price $%d → $%d", comp.Name, old, comp.Value), true
 }
 
@@ -957,7 +1129,7 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 
-	if !gs.state.MarketActive() {
+	if !gs.rules().LiquidationEnabled {
 		return game.NewResult(false, "Liquidation status is only available in 18USA", false)
 	}
 
@@ -983,7 +1155,7 @@ func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Resul
 func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 
-	if !gs.state.MarketActive() {
+	if !gs.rules().LiquidationEnabled {
 		return game.NewResult(false, "Liquidation is only available in 18USA", false)
 	}
 
@@ -1386,6 +1558,16 @@ func (gs *GameService) setIncome(params map[string]interface{}) *game.Result {
 
 func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	roundType := game.RoundType(strings.ToUpper(getString(params, "round")))
+
+	// Phase G: an `e` market cell ends the game at the end of the current OR
+	// set for `current_or`-style variants.
+	if gs.state.EndgameTriggered && gs.rules().EndgameTiming == "current_or" {
+		line, effects := gs.finishGame("endgame market cell")
+		res := game.NewResult(true, line, true)
+		res.Effects = effects
+		return res
+	}
+
 	lockEffects := gs.lockRoster()
 
 	switch roundType {
@@ -1401,7 +1583,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 
 		// E4: interest is charged at the start of each OR.
 		var interestEffects []string
-		if gs.state.MarketActive() {
+		if gs.rules().LoansEnabled {
 			interestEffects = gs.refreshInterest()
 		}
 
@@ -1431,8 +1613,9 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		res := game.NewResult(true, msg, true)
 		res.Effects = append(res.Effects, lockEffects...)
 
-		// Market variants: end-of-SR price adjustments (18USA rules).
-		if gs.state.MarketActive() {
+		// F2/F3: profile-driven end-of-SR market adjustments.
+		if rules := gs.rules(); rules.Market.Active() &&
+			(rules.Market.PoolDropsAtSREnd || rules.Market.EndOfSRSoldOutSpaces != 0) {
 			effects := gs.endOfStockRound()
 			if len(effects) > 0 {
 				res.Effects = effects
@@ -1444,7 +1627,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	case game.RoundMA:
 		// M&A round (18USA): conversions, mergers and friendly sales. The
 		// round/or counters are deliberately untouched.
-		if !gs.state.MarketActive() {
+		if !gs.rules().MAEnabled {
 			return game.NewResult(false, "M&A rounds are only available in 18USA", false)
 		}
 		gs.state.Round = game.RoundMA
@@ -1459,57 +1642,18 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		}
 		return res
 
+	case game.RoundDraft:
+		// Private-company draft (1846). The stock/OR counters are untouched.
+		res := gs.startDraftRound()
+		if res.Success {
+			lockEffects := gs.lockRoster()
+			res.Effects = append(res.Effects, lockEffects...)
+		}
+		return res
+
 	default:
-		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR or MA)", roundType), false)
+		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR, MA or draft)", roundType), false)
 	}
-}
-
-// endOfStockRound applies the 18USA end-of-SR market adjustments to every
-// floated company on the market: sold-out corps move 1 right, then each share
-// sitting in the bank pool moves the price 2 left (floored at liquidation).
-func (gs *GameService) endOfStockRound() []string {
-	var effects []string
-
-	// Deterministic order for log output.
-	names := make([]string, 0, len(gs.state.Companies))
-	for name := range gs.state.Companies {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	for _, name := range names {
-		comp := gs.state.Companies[name]
-		if comp.MarketPos == game.NotOnMarket {
-			continue
-		}
-		startPos := comp.MarketPos
-
-		// 1. Sold out (player positive holdings ≥ 100%): 1 right.
-		playerHeld := 0
-		for _, sh := range gs.state.Shares {
-			if sh.Company == name && sh.Count > 0 && sh.Owner != game.PoolOwner {
-				if _, isPlayer := gs.state.Players[sh.Owner]; isPlayer {
-					playerHeld += sh.Count
-				}
-			}
-		}
-		if playerHeld >= comp.ShareSize {
-			comp.MarketPos = game.MoveIndex(comp.MarketPos, 1)
-			effects = append(effects, fmt.Sprintf("%s sold out → $%d", name, game.MarketCellValue(comp.MarketPos)))
-		}
-
-		// 2. Pool drop: 2 left per share in the bank pool.
-		if pool := gs.state.GetPoolShares(name); pool > 0 {
-			before := comp.MarketPos
-			comp.MarketPos = game.MoveIndex(comp.MarketPos, -2*pool)
-			effects = append(effects, fmt.Sprintf("%s %d pool share(s): $%d → $%d", name, pool, game.MarketCellValue(before), game.MarketCellValue(comp.MarketPos)))
-		}
-
-		if comp.MarketPos != startPos {
-			comp.Value = game.MarketCellValue(comp.MarketPos)
-		}
-	}
-	return effects
 }
 
 func (gs *GameService) payIncome() string {
@@ -1711,13 +1855,48 @@ func (gs *GameService) toggleCredits(params map[string]interface{}) *game.Result
 func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 	variant := getString(params, "variant")
 
-	// Validate variant exists
-	if !game.HasVariantColors(variant) {
-		return game.NewResult(false, fmt.Sprintf("Unknown variant: %s (valid: 1846, 18USA, 18Mex, 1849, 1862, 1830, 1889 Shikkoku)", variant), false)
+	// F1: the ruleset freezes at the first game action. Before that the
+	// variant can still be chosen freely (new games / imports).
+	if gs.state.VariantLocked {
+		return game.NewResult(false, "variant is locked after the first game action", false)
 	}
 
+	// Validate the variant and use its exact spelling (case-insensitive,
+	// multi-word names such as "1889 Shikkoku" included).
+	canonical, ok := game.CanonicalVariantName(variant)
+	if !ok {
+		return game.NewResult(false, fmt.Sprintf("Unknown variant: %s (valid: 1830, 1846, 18USA, 1889 Shikkoku, 18Mex, 1849, 1862)", variant), false)
+	}
+	variant = canonical
+
 	gs.state.GameVariant = variant
-	return game.NewResult(true, fmt.Sprintf("Variant set to: %s", variant), true)
+	gs.state.RefreshRulesProfile()
+	// F2/F3: before the first action the phase still follows the variant's
+	// starting phase (the tracker has no phase-advancing triggers without
+	// trains, so this is bookkeeping only).
+	gs.state.Phase = gs.rules().Presets.InitialPhase
+	if currency := gs.rules().Currency; currency != "" {
+		gs.state.Currency = game.Currency(currency)
+	}
+
+	// Canonical colors follow the variant: re-stamp every company whose
+	// ticker is in the newly selected palette (legacy games included).
+	recolored := 0
+	for _, comp := range gs.state.Companies {
+		if gs.state.AssignVariantColor(comp) {
+			recolored++
+		}
+	}
+
+	msg := fmt.Sprintf("Variant set to: %s", variant)
+	// F2/F3 preset: apply the variant's fixed bank size when none was chosen.
+	if bank := gs.applyBankPreset(len(gs.state.Players)); bank > 0 {
+		msg += fmt.Sprintf(" (bank $%d preset)", bank)
+	}
+	if recolored > 0 {
+		msg += fmt.Sprintf(" (%d company color(s) updated)", recolored)
+	}
+	return game.NewResult(true, msg, true)
 }
 
 // assignPresident gives a vacant presidency to the first qualifying buyer.
@@ -1732,7 +1911,7 @@ func (gs *GameService) assignPresident(company, buyer string) []string {
 		return nil
 	}
 	held := gs.state.GetSharesHeld(buyer, company)
-	if !gs.state.MarketActive() {
+	if !gs.rules().Market.Active() {
 		threshold := comp.ShareSize / 5
 		if threshold < 1 {
 			threshold = 1
@@ -1776,13 +1955,21 @@ func (gs *GameService) refreshCompanyHoldings(company string) []string {
 	return effects
 }
 
-// lockRoster freezes the player count at game start (E1) and returns a log
-// effect line when the lock is taken now.
+// lockRoster freezes the variant and player count at game start (E1/F1) and
+// returns log effect lines for the roster lock (the variant lock is silent —
+// it is observable through the state's rules profile).
 func (gs *GameService) lockRoster() []string {
+	gs.state.LockVariant()
 	if !gs.state.LockPlayerCount() {
 		return nil
 	}
-	return []string{fmt.Sprintf("Players locked at %d — cert limit %d", gs.state.PlayerCount, gs.state.CertLimit)}
+	gs.state.RefreshCertLimit()
+	line := fmt.Sprintf("Players locked at %d — cert limit %d", gs.state.PlayerCount, gs.state.CertLimit)
+	// F3 preset: the 1846 bank depends on the player count.
+	if bank := gs.applyBankPreset(gs.state.PlayerCount); bank > 0 {
+		line += fmt.Sprintf(", bank $%d", bank)
+	}
+	return []string{line}
 }
 
 // Helper functions
@@ -1858,8 +2045,14 @@ func (gs *GameService) startAuction(params map[string]interface{}) *game.Result 
 		return game.NewResult(false, "Auction already in progress", false)
 	}
 
-	// Load private companies based on variant
-	privates := variants.GetPrivateCompanies(gs.state.GameVariant)
+	// F3: 1846 uses the private draft, not the 1830 zipper auction.
+	if gs.rules().DraftEnabled {
+		return game.NewResult(false, "1846 uses the private-company draft (use: next draft)", false)
+	}
+
+	// Load private companies based on variant (1889 composition depends on
+	// the roster size: 2p drops SIR/UTF, 3p drops UTF).
+	privates := variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
 
 	// Variants without privates cannot run the private auction (no silent
 	// 1830 fallback).
@@ -2095,6 +2288,10 @@ func (gs *GameService) bidPrivate(params map[string]interface{}) *game.Result {
 }
 
 func (gs *GameService) passAuction(params map[string]interface{}) *game.Result {
+	// F3: during an 1846 draft `pass` lowers the last private's price.
+	if gs.state.Draft != nil && gs.state.Draft.Active {
+		return gs.draftPass(getString(params, "player"))
+	}
 	if gs.state.Auction == nil {
 		return game.NewResult(false, "No auction in progress", false)
 	}
