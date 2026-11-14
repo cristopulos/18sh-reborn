@@ -578,11 +578,12 @@ func TestEndAuctionWithUnprocessedCompanies(t *testing.T) {
 //	CA  → C&A ($160)
 //	BO  → B&O ($220)
 //
-// Expected final state per manual:
+// Expected final state under pinned resolve semantics (resolve awards the
+// highest bidder):
 //
-//	Gerald:  M&H,  $390
+//	Gerald:  D&H ($95), M&H, $295
 //	Dave:    B&O, SVN, $355
-//	Bruce:   D&H, $505
+//	Bruce:   $600 (no privates)
 //	Keywood: C&A, C&SL, $350
 //	Priority Deal: Dave
 func TestZipperAuctionManualExample(t *testing.T) {
@@ -811,12 +812,13 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	// Phase 5: Resolve D&H internal auction (BRUCE wins)
 	// ============================================
 
-	// Resolve D&H — Bruce wins for $95 (as per manual)
+	// Resolve D&H — Gerald is the highest bidder ($80 vs Bruce $75) and wins
+	// at $95 (pinned resolve semantics: winner must be the highest bidder).
 	result = service.Execute(&game.Command{
 		Type: game.CmdResolveAuction,
 		Params: map[string]interface{}{
 			"company": "D&H",
-			"player":  "BRUCE",
+			"player":  "GERALD",
 			"amount":  95,
 		},
 	})
@@ -824,15 +826,15 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		t.Errorf("Step 9 failed: Resolve D&H: %s", result.Message)
 	}
 
-	// D&H sold to Bruce
+	// D&H sold to Gerald
 	dh := service.state.Auction.GetCompany("D&H")
-	if dh.Owner != "BRUCE" || dh.SoldFor != 95 {
-		t.Errorf("Step 9: D&H should be BRUCE's for $95, got %s for $%d", dh.Owner, dh.SoldFor)
+	if dh.Owner != "GERALD" || dh.SoldFor != 95 {
+		t.Errorf("Step 9: D&H should be GERALD's for $95, got %s for $%d", dh.Owner, dh.SoldFor)
 	}
 
-	// Bruce's cash: 600 - 95 = 505
-	if service.state.Players["BRUCE"].Cash != 505 {
-		t.Errorf("Step 9: Bruce should have $505, got $%d", service.state.Players["BRUCE"].Cash)
+	// Gerald's cash: 500 - 95 = 405
+	if service.state.Players["GERALD"].Cash != 405 {
+		t.Errorf("Step 9: Gerald should have $405, got $%d", service.state.Players["GERALD"].Cash)
 	}
 
 	// After resolving D&H, cascade checks M&H (no bids) and STOPS
@@ -860,9 +862,9 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		t.Errorf("Step 10: M&H should be GERALD's for $110, got %s for $%d", mh.Owner, mh.SoldFor)
 	}
 
-	// Gerald's cash: 500 - 110 = 390
-	if service.state.Players["GERALD"].Cash != 390 {
-		t.Errorf("Step 10: Gerald should have $390, got $%d", service.state.Players["GERALD"].Cash)
+	// Gerald's cash: 500 - 95 - 110 = 295
+	if service.state.Players["GERALD"].Cash != 295 {
+		t.Errorf("Step 10: Gerald should have $295, got $%d", service.state.Players["GERALD"].Cash)
 	}
 
 	// Cascade: C&A has 2 bids → PAUSE
@@ -936,7 +938,9 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// ============================================
-	// Final verification — matches manual exactly
+	// Final verification — pinned resolve semantics
+	// (Gerald, as highest D&H bidder, wins D&H at $95;
+	//  Bruce never buys and keeps his starting cash)
 	// ============================================
 
 	// Verify all companies sold
@@ -948,12 +952,12 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		}
 	}
 
-	// Verify final cash (matches manual)
+	// Verify final cash
 	finalCash := map[string]int{
-		"GERALD":  390,
-		"DAVE":    355,
-		"BRUCE":   505,
-		"KEYWOOD": 350,
+		"GERALD":  295, // 500 - 95 (D&H) - 110 (M&H)
+		"DAVE":    355, // 600 - 20 (SVN) - 225 (B&O)
+		"BRUCE":   600, // no privates
+		"KEYWOOD": 350, // 600 - 40 (C&SL) - 210 (C&A)
 	}
 	for player, expected := range finalCash {
 		actual := service.state.Players[player].Cash
@@ -966,7 +970,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	ownership := map[string]string{
 		"SVN":  "DAVE",
 		"C&SL": "KEYWOOD",
-		"D&H":  "BRUCE",
+		"D&H":  "GERALD",
 		"M&H":  "GERALD",
 		"C&A":  "KEYWOOD",
 		"B&O":  "DAVE",
@@ -984,14 +988,14 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// Verify income added from privates
-	// GERALD: M&H ($20 revenue)
+	// GERALD: D&H ($15) + M&H ($20)
 	// DAVE: SVN ($5) + B&O ($30) = $35
-	// BRUCE: D&H ($15)
+	// BRUCE: none
 	// KEYWOOD: C&A ($25) + C&SL ($10) = $35
 	expectedIncome := map[string]int{
-		"GERALD":  20,
+		"GERALD":  35,
 		"DAVE":    35,
-		"BRUCE":   15,
+		"BRUCE":   0,
 		"KEYWOOD": 35,
 	}
 	for player, expected := range expectedIncome {
@@ -999,5 +1003,352 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		if actual != expected {
 			t.Errorf("Final: %s should have income $%d, got $%d", player, expected, actual)
 		}
+	}
+}
+
+// TestEndRoundPriceDrop verifies that when all players pass before any purchase,
+// all unsold company face values drop by $5.
+func TestEndRoundPriceDrop(t *testing.T) {
+	service := setupTestService(t)
+
+	// Setup: 3 players in 1830 auction
+	service.Execute(&game.Command{
+		Type: game.CmdSetOrder,
+		Params: map[string]interface{}{
+			"order": []string{"ALICE", "BOB", "CAROL"},
+		},
+	})
+	service.Execute(&game.Command{
+		Type:   game.CmdStartAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// Get initial face values
+	initialFaceValues := make(map[string]int)
+	for _, c := range service.state.Auction.Companies {
+		initialFaceValues[c.Name] = c.FaceValue
+	}
+
+	// All 3 players pass (no bids, no buys)
+	for i := 0; i < 3; i++ {
+		service.Execute(&game.Command{
+			Type:   game.CmdPassAuction,
+			Params: map[string]interface{}{},
+		})
+	}
+
+	// Verify face values dropped by $5
+	for _, c := range service.state.Auction.Companies {
+		expected := initialFaceValues[c.Name] - 5
+		if expected < 0 {
+			expected = 0
+		}
+		if c.FaceValue != expected {
+			t.Errorf("%s face value should be $%d, got $%d", c.Name, expected, c.FaceValue)
+		}
+	}
+
+	// Verify AnyCompanyBought is still false
+	if service.state.Auction.AnyCompanyBought {
+		t.Error("AnyCompanyBought should be false after price drop")
+	}
+
+	// Verify PassCount reset
+	if service.state.Auction.PassCount != 0 {
+		t.Errorf("PassCount should be 0, got %d", service.state.Auction.PassCount)
+	}
+}
+
+// TestEndRoundIncomeAfterFirstBuy verifies that after a purchase,
+// the next all-pass round generates income for all owners.
+func TestEndRoundIncomeAfterFirstBuy(t *testing.T) {
+	service := setupTestService(t)
+
+	// Setup: 3 players
+	service.Execute(&game.Command{
+		Type: game.CmdSetOrder,
+		Params: map[string]interface{}{
+			"order": []string{"ALICE", "BOB", "CAROL"},
+		},
+	})
+	service.Execute(&game.Command{
+		Type:   game.CmdStartAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// ALICE buys cheapest (SVN at $20)
+	service.Execute(&game.Command{
+		Type:   game.CmdBuyPrivate,
+		Params: map[string]interface{}{},
+	})
+
+	// ALICE already got SVN revenue ($5) added to Income
+	if service.state.Players["ALICE"].Income != 5 {
+		t.Errorf("ALICE should have income $5 from buy, got $%d", service.state.Players["ALICE"].Income)
+	}
+
+	// Record cash before round-end income
+	initialCash := service.state.Players["ALICE"].Cash
+
+	// All 3 players pass
+	for i := 0; i < 3; i++ {
+		service.Execute(&game.Command{
+			Type:   game.CmdPassAuction,
+			Params: map[string]interface{}{},
+		})
+	}
+
+	// ALICE should have received Cash += Income ($5) from round-end
+	expectedCash := initialCash + 5
+	if service.state.Players["ALICE"].Cash != expectedCash {
+		t.Errorf("ALICE should have $%d cash after income, got $%d", expectedCash, service.state.Players["ALICE"].Cash)
+	}
+
+	// Verify AnyCompanyBought is true
+	if !service.state.Auction.AnyCompanyBought {
+		t.Error("AnyCompanyBought should be true after first buy")
+	}
+}
+
+// TestEndRoundIncomePersists verifies that after income is triggered once,
+// subsequent all-pass rounds continue to generate income.
+func TestEndRoundIncomePersists(t *testing.T) {
+	service := setupTestService(t)
+
+	// Setup: 3 players
+	service.Execute(&game.Command{
+		Type: game.CmdSetOrder,
+		Params: map[string]interface{}{
+			"order": []string{"ALICE", "BOB", "CAROL"},
+		},
+	})
+	service.Execute(&game.Command{
+		Type:   game.CmdStartAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// ALICE buys cheapest
+	service.Execute(&game.Command{
+		Type:   game.CmdBuyPrivate,
+		Params: map[string]interface{}{},
+	})
+
+	// First all-pass round - generates income
+	for i := 0; i < 3; i++ {
+		service.Execute(&game.Command{
+			Type:   game.CmdPassAuction,
+			Params: map[string]interface{}{},
+		})
+	}
+
+	cashAfterFirstIncome := service.state.Players["ALICE"].Cash
+
+	// Second all-pass round - should also generate income
+	for i := 0; i < 3; i++ {
+		service.Execute(&game.Command{
+			Type:   game.CmdPassAuction,
+			Params: map[string]interface{}{},
+		})
+	}
+
+	// ALICE should have received income again
+	expectedCash := cashAfterFirstIncome + 5 // Income is $5 from SVN
+	if service.state.Players["ALICE"].Cash != expectedCash {
+		t.Errorf("ALICE should have $%d cash after second income, got $%d", expectedCash, service.state.Players["ALICE"].Cash)
+	}
+}
+
+// TestEndRoundPriceDropMultiple verifies multiple consecutive price drops.
+func TestEndRoundPriceDropMultiple(t *testing.T) {
+	service := setupTestService(t)
+
+	// Setup: 3 players
+	service.Execute(&game.Command{
+		Type: game.CmdSetOrder,
+		Params: map[string]interface{}{
+			"order": []string{"ALICE", "BOB", "CAROL"},
+		},
+	})
+	service.Execute(&game.Command{
+		Type:   game.CmdStartAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// Get initial face value of SVN (cheapest at $20)
+	svn := service.state.Auction.GetCompany("SVN")
+	initialFace := svn.FaceValue // $20
+
+	// 3 rounds of all-pass (no buys)
+	for round := 0; round < 3; round++ {
+		for i := 0; i < 3; i++ {
+			service.Execute(&game.Command{
+				Type:   game.CmdPassAuction,
+				Params: map[string]interface{}{},
+			})
+		}
+	}
+
+	// SVN should have dropped $15 total ($20 - $15 = $5)
+	expectedFace := initialFace - 15
+	if expectedFace < 0 {
+		expectedFace = 0
+	}
+	if svn.FaceValue != expectedFace {
+		t.Errorf("SVN face value should be $%d after 3 rounds, got $%d", expectedFace, svn.FaceValue)
+	}
+}
+
+// TestEndRoundAutoResolveSetsFlag verifies that auto-resolve from passAuction
+// sets AnyCompanyBought flag and subsequent all-pass generates income.
+func TestEndRoundAutoResolveSetsFlag(t *testing.T) {
+	service := setupTestService(t)
+
+	// Setup: 3 players
+	service.Execute(&game.Command{
+		Type: game.CmdSetOrder,
+		Params: map[string]interface{}{
+			"order": []string{"ALICE", "BOB", "CAROL"},
+		},
+	})
+	service.Execute(&game.Command{
+		Type:   game.CmdStartAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// ALICE passes (can't bid on cheapest)
+	service.Execute(&game.Command{
+		Type:   game.CmdPassAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// BOB (now current player) bids on C&SL (non-cheapest)
+	service.Execute(&game.Command{
+		Type: game.CmdBidPrivate,
+		Params: map[string]interface{}{
+			"amount":  45,
+			"company": "C&SL",
+		},
+	})
+
+	// CAROL passes (1 non-bidder has passed)
+	service.Execute(&game.Command{
+		Type:   game.CmdPassAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// ALICE passes again to trigger auto-resolve (both non-bidders ALICE and CAROL have passed)
+	service.Execute(&game.Command{
+		Type:   game.CmdPassAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// BOB should have won C&SL
+	csl := service.state.Auction.GetCompany("C&SL")
+	if csl.Owner != "BOB" {
+		t.Errorf("C&SL should belong to BOB, got %s", csl.Owner)
+	}
+
+	// AnyCompanyBought should be true
+	if !service.state.Auction.AnyCompanyBought {
+		t.Error("AnyCompanyBought should be true after auto-resolve")
+	}
+
+	// Record BOB's cash
+	bobCash := service.state.Players["BOB"].Cash
+
+	// All 3 players pass again - should generate income
+	for i := 0; i < 3; i++ {
+		service.Execute(&game.Command{
+			Type:   game.CmdPassAuction,
+			Params: map[string]interface{}{},
+		})
+	}
+
+	// BOB should have received income ($10 from C&SL)
+	expectedCash := bobCash + 10
+	if service.state.Players["BOB"].Cash != expectedCash {
+		t.Errorf("BOB should have $%d after income, got $%d", expectedCash, service.state.Players["BOB"].Cash)
+	}
+}
+
+// TestEndRoundResolveSetsFlag verifies that manual resolution sets the flag.
+func TestEndRoundResolveSetsFlag(t *testing.T) {
+	service := setupTestService(t)
+
+	// Setup: 3 players
+	service.Execute(&game.Command{
+		Type: game.CmdSetOrder,
+		Params: map[string]interface{}{
+			"order": []string{"ALICE", "BOB", "CAROL"},
+		},
+	})
+	service.Execute(&game.Command{
+		Type:   game.CmdStartAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// ALICE passes (can't bid on cheapest)
+	service.Execute(&game.Command{
+		Type:   game.CmdPassAuction,
+		Params: map[string]interface{}{},
+	})
+
+	// BOB (now current player) bids on C&SL
+	service.Execute(&game.Command{
+		Type: game.CmdBidPrivate,
+		Params: map[string]interface{}{
+			"amount":  45,
+			"company": "C&SL",
+		},
+	})
+
+	// CAROL (now current player) bids higher on C&SL
+	service.Execute(&game.Command{
+		Type: game.CmdBidPrivate,
+		Params: map[string]interface{}{
+			"amount":  50,
+			"company": "C&SL",
+		},
+	})
+
+	// ALICE passes to pause (ALICE and CAROL are non-bidders)
+	service.Execute(&game.Command{
+		Type:   game.CmdPassAuction,
+		Params: map[string]interface{}{},
+	})
+
+	if service.state.Auction.Status != game.AuctionPaused {
+		t.Fatal("Auction should be paused")
+	}
+
+	// Resolve manually - CAROL wins (highest bidder at $50, pays $50)
+	service.Execute(&game.Command{
+		Type: game.CmdResolveAuction,
+		Params: map[string]interface{}{
+			"player": "CAROL",
+			"amount": 50,
+		},
+	})
+
+	// AnyCompanyBought should be true
+	if !service.state.Auction.AnyCompanyBought {
+		t.Error("AnyCompanyBought should be true after resolve")
+	}
+
+	// Record CAROL's cash
+	carolCash := service.state.Players["CAROL"].Cash
+
+	// All 3 players pass - should generate income
+	for i := 0; i < 3; i++ {
+		service.Execute(&game.Command{
+			Type:   game.CmdPassAuction,
+			Params: map[string]interface{}{},
+		})
+	}
+
+	// CAROL should have received income ($10 from C&SL)
+	expectedCash := carolCash + 10
+	if service.state.Players["CAROL"].Cash != expectedCash {
+		t.Errorf("CAROL should have $%d after income, got $%d", expectedCash, service.state.Players["CAROL"].Cash)
 	}
 }

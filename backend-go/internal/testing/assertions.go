@@ -47,6 +47,46 @@ func (a *Assertions) PlayerShares(playerName, companyName string, expected int) 
 	return a
 }
 
+// CompanyShares asserts the number of shares a COMPANY holds of another (or its own) company — used for treasury-share checks.
+func (a *Assertions) CompanyShares(companyName, companyNameHeld string, expected int) *Assertions {
+	actual := a.context.state.GetSharesHeld(companyName, companyNameHeld)
+	if actual != expected {
+		a.fail(fmt.Sprintf("company.%s.shares.%s", companyName, companyNameHeld), expected, actual)
+	}
+	return a
+}
+
+// PlayerShorts asserts the number of open shorts a player has in a company.
+func (a *Assertions) PlayerShorts(playerName, companyName string, expected int) *Assertions {
+	actual := a.context.state.GetShortCountFor(playerName, companyName)
+	if actual != expected {
+		a.fail(fmt.Sprintf("player.%s.shorts.%s", playerName, companyName), expected, actual)
+	}
+	return a
+}
+
+// TotalShorts asserts the total number of open shorts in a company.
+func (a *Assertions) TotalShorts(companyName string, expected int) *Assertions {
+	actual := a.context.state.GetShortCount(companyName)
+	if actual != expected {
+		a.fail(fmt.Sprintf("company.%s.total_shorts", companyName), expected, actual)
+	}
+	return a
+}
+
+// CompanyOperated asserts a company's operated flag.
+func (a *Assertions) CompanyOperated(name string, expected bool) *Assertions {
+	company, exists := a.context.state.Companies[name]
+	if !exists {
+		a.fail(fmt.Sprintf("company.%s.operated", name), expected, "company not found")
+		return a
+	}
+	if company.Operated != expected {
+		a.fail(fmt.Sprintf("company.%s.operated", name), expected, company.Operated)
+	}
+	return a
+}
+
 // CompanyCash asserts a company's cash amount.
 func (a *Assertions) CompanyCash(name string, expected int) *Assertions {
 	company, exists := a.context.state.Companies[name]
@@ -168,6 +208,141 @@ func (a *Assertions) Round(expected game.RoundType) *Assertions {
 func (a *Assertions) RoundNumber(expected int) *Assertions {
 	if a.context.state.RoundNumber != expected {
 		a.fail("round.number", expected, a.context.state.RoundNumber)
+	}
+	return a
+}
+
+// ORNumber asserts the current operating round number.
+func (a *Assertions) ORNumber(expected int) *Assertions {
+	if a.context.state.ORNumber != expected {
+		a.fail("round.orNumber", expected, a.context.state.ORNumber)
+	}
+	return a
+}
+
+// CertCount asserts a player's certificate count (E1).
+func (a *Assertions) CertCount(playerName string, expected int) *Assertions {
+	actual := a.context.state.GetCertCount(playerName)
+	if actual != expected {
+		a.fail(fmt.Sprintf("player.%s.certs", playerName), expected, actual)
+	}
+	return a
+}
+
+// CertLimit asserts the game's certificate limit.
+func (a *Assertions) CertLimit(expected int) *Assertions {
+	if a.context.state.CertLimit != expected {
+		a.fail("certLimit", expected, a.context.state.CertLimit)
+	}
+	return a
+}
+
+// PlayerCount asserts the locked player count.
+func (a *Assertions) PlayerCount(expected int) *Assertions {
+	if a.context.state.PlayerCount != expected {
+		a.fail("playerCount", expected, a.context.state.PlayerCount)
+	}
+	return a
+}
+
+// President asserts a company's president.
+func (a *Assertions) President(companyName, expected string) *Assertions {
+	company, exists := a.context.state.Companies[companyName]
+	if !exists {
+		a.fail(fmt.Sprintf("company.%s.president", companyName), expected, "company not found")
+		return a
+	}
+	if company.President != expected {
+		a.fail(fmt.Sprintf("company.%s.president", companyName), expected, company.President)
+	}
+	return a
+}
+
+// CompanyLoans asserts a company's outstanding loan count.
+func (a *Assertions) CompanyLoans(companyName string, expected int) *Assertions {
+	company, exists := a.context.state.Companies[companyName]
+	if !exists {
+		a.fail(fmt.Sprintf("company.%s.loans", companyName), expected, "company not found")
+		return a
+	}
+	if company.Loans != expected {
+		a.fail(fmt.Sprintf("company.%s.loans", companyName), expected, company.Loans)
+	}
+	return a
+}
+
+// CompanyInterestDue asserts a company's interest due for the current OR.
+func (a *Assertions) CompanyInterestDue(companyName string, expected int) *Assertions {
+	company, exists := a.context.state.Companies[companyName]
+	if !exists {
+		a.fail(fmt.Sprintf("company.%s.interestDue", companyName), expected, "company not found")
+		return a
+	}
+	if company.InterestDue != expected {
+		a.fail(fmt.Sprintf("company.%s.interestDue", companyName), expected, company.InterestDue)
+	}
+	return a
+}
+
+// LoansTaken asserts the shared loan pool draw-down.
+func (a *Assertions) LoansTaken(expected int) *Assertions {
+	if a.context.state.LoansTaken != expected {
+		a.fail("loansTaken", expected, a.context.state.LoansTaken)
+	}
+	return a
+}
+
+// InterestRate asserts the current loan interest rate.
+func (a *Assertions) InterestRate(expected int) *Assertions {
+	if a.context.state.InterestRate != expected {
+		a.fail("interestRate", expected, a.context.state.InterestRate)
+	}
+	return a
+}
+
+// GameOver asserts the game-over flag.
+func (a *Assertions) GameOver(expected bool) *Assertions {
+	if a.context.state.GameOver != expected {
+		a.fail("gameOver", expected, a.context.state.GameOver)
+	}
+	return a
+}
+
+// FinalScore asserts a player's final score.
+func (a *Assertions) FinalScore(playerName string, expected int) *Assertions {
+	actual, exists := a.context.state.FinalScores[playerName]
+	if !exists {
+		a.fail(fmt.Sprintf("finalScores.%s", playerName), expected, "player not scored")
+		return a
+	}
+	if actual != expected {
+		a.fail(fmt.Sprintf("finalScores.%s", playerName), expected, actual)
+	}
+	return a
+}
+
+// CompanyStatus asserts a company's status marker ("" / RED / LIQUIDATED).
+func (a *Assertions) CompanyStatus(companyName, expected string) *Assertions {
+	company, exists := a.context.state.Companies[companyName]
+	if !exists {
+		a.fail(fmt.Sprintf("company.%s.status", companyName), expected, "company not found")
+		return a
+	}
+	if company.Status != expected {
+		a.fail(fmt.Sprintf("company.%s.status", companyName), expected, company.Status)
+	}
+	return a
+}
+
+// Secure asserts a company's presidency security flag.
+func (a *Assertions) Secure(companyName string, expected bool) *Assertions {
+	company, exists := a.context.state.Companies[companyName]
+	if !exists {
+		a.fail(fmt.Sprintf("company.%s.secure", companyName), expected, "company not found")
+		return a
+	}
+	if company.Secure != expected {
+		a.fail(fmt.Sprintf("company.%s.secure", companyName), expected, company.Secure)
 	}
 	return a
 }

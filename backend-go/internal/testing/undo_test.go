@@ -120,15 +120,17 @@ func TestUndoShort(t *stdtesting.T) {
 	tc.Execute("PRR float 0 10")
 	tc.Execute("PRR value 100")
 
+	tc.Execute("PRR revenue 10 keep") // mark as operated
+
 	tc.Execute("Alice short 3 PRR @100")
 	tc.Assert().
 		PlayerCash("ALICE", 900). // 600 + 300 from short
-		PlayerShares("ALICE", "PRR", -3)
+		PlayerShorts("ALICE", "PRR", 3)
 
 	tc.Execute("undo")
 	tc.Assert().
 		PlayerCash("ALICE", 600).
-		PlayerShares("ALICE", "PRR", 0)
+		PlayerShorts("ALICE", "PRR", 0)
 }
 
 func TestUndoTransfer(t *stdtesting.T) {

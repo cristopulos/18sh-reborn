@@ -52,6 +52,31 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		}
+	case "merge":
+		// merge <A> + <B> or merge <A> <B>
+		if len(parts) == 4 && parts[2] == "+" {
+			return &Command{
+				Type: CmdMerge,
+				Params: map[string]interface{}{
+					"absorbed": parts[1],
+					"survivor": parts[3],
+				},
+			}
+		}
+		if len(parts) == 3 {
+			return &Command{
+				Type: CmdMerge,
+				Params: map[string]interface{}{
+					"absorbed": parts[1],
+					"survivor": parts[2],
+				},
+			}
+		}
+	case "end_game", "endgame":
+		return &Command{
+			Type:   CmdEndGame,
+			Params: map[string]interface{}{},
+		}
 	case "banksize":
 		if len(parts) >= 2 {
 			return &Command{
@@ -218,6 +243,21 @@ func ParseCommandParts(parts []string) *Command {
 					},
 				}
 			}
+		case "par":
+			// 18USA IPO: <company> par <amount> [president]
+			if len(parts) >= 3 {
+				cmd := &Command{
+					Type: CmdSetPar,
+					Params: map[string]interface{}{
+						"company": entity,
+						"amount":  atoi(parts[2]),
+					},
+				}
+				if len(parts) >= 4 {
+					cmd.Params["president"] = parts[3]
+				}
+				return cmd
+			}
 		case "cash", "c":
 			if len(parts) >= 3 {
 				return &Command{
@@ -304,6 +344,73 @@ func ParseCommandParts(parts []string) *Command {
 						"company": company,
 						"count":   count,
 						"price":   price,
+					},
+				}
+			}
+		case "loan":
+			// <company> loan <n>
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdLoan,
+					Params: map[string]interface{}{
+						"company": entity,
+						"count":   atoi(parts[2]),
+					},
+				}
+			}
+		case "repay":
+			// <company> repay <n>
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdRepay,
+					Params: map[string]interface{}{
+						"company": entity,
+						"count":   atoi(parts[2]),
+					},
+				}
+			}
+		case "interest":
+			// <company> interest — pay the interest due this OR
+			return &Command{
+				Type: CmdInterest,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "red":
+			// <company> red — manually flag a corporation as RED (liquidation)
+			return &Command{
+				Type: CmdMarkRed,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "liquidate":
+			// <company> liquidate
+			return &Command{
+				Type: CmdLiquidate,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "convert":
+			// <company> convert — 2→5 or 5→10 share conversion (M&A round)
+			return &Command{
+				Type: CmdConvert,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "transfer":
+			// <player> transfer <n> <company> to <player2> — friendly sale (M&A)
+			if len(parts) >= 6 && strings.ToLower(parts[4]) == "to" {
+				return &Command{
+					Type: CmdTransferShares,
+					Params: map[string]interface{}{
+						"from":    entity,
+						"count":   atoi(parts[2]),
+						"company": parts[3],
+						"to":      parts[5],
 					},
 				}
 			}

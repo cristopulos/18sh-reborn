@@ -18,8 +18,9 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// 1. Set up the bank with sufficient funds
 	tc.Execute("banksize 12000")
 
-	// 2. Set game variant for company colors
-	tc.Execute("variant 18USA")
+	// 2. Set game variant for company colors (1846 keeps legacy float/value
+	// semantics so this session exercises the non-market code path)
+	tc.Execute("variant 1846")
 
 	// 3-5. Create three players with generous starting cash
 	tc.Execute("player Alice 1000")
@@ -94,8 +95,12 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// PHASE 3: FIRST OPERATING ROUND - Revenue Generation (Commands 21-30)
 	// ============================================================================
 
-	// 21. Advance to Operating Round 1
+	// 21. Advance to Operating Round 1 (SR1 → OR1)
 	tc.Execute("next OR")
+	tc.Assert().
+		Round("OR").
+		RoundNumber(1).
+		ORNumber(1)
 
 	// 22-24. Set company operating incomes
 	tc.Execute("CO income 20")
@@ -134,8 +139,12 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// PHASE 4: SECOND STOCK ROUND - New Companies and Trading (Commands 31-38)
 	// ============================================================================
 
-	// 31. Advance to Stock Round 2
+	// 31. Advance to Stock Round 2 (OR2 → SR2, OR counter resets)
 	tc.Execute("next SR")
+	tc.Assert().
+		Round("SR").
+		RoundNumber(2).
+		ORNumber(1)
 
 	// 32-33. Float Missouri Pacific Railway
 	tc.Execute("MPR float 380")
@@ -168,8 +177,17 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// PHASE 5: SECOND OPERATING ROUND - Advanced Operations (Commands 39-48)
 	// ============================================================================
 
-	// 39. Advance to OR 2
+	// 39. Advance to OR 2 (first OR of SR2; incomes set in OR1 pay out exactly once here)
 	tc.Execute("next OR")
+	tc.Assert().
+		Round("OR").
+		RoundNumber(2).
+		ORNumber(1).
+		// Income paid once per OR transition: Alice 245+50, Bob 658+50,
+		// Charlie 45+50 (dividends and Bob's CO sale already included)
+		PlayerCash("ALICE", 295).
+		PlayerCash("BOB", 708).
+		PlayerCash("CHARLIE", 95)
 
 	// 40-42. Update share prices based on performance
 	tc.Execute("CO value 120")
@@ -206,15 +224,15 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// PHASE 6: ADVANCED OPERATIONS - Splits, Shorts, and Corrections (Commands 49-56)
 	// ============================================================================
 
-	// 49. MPR splits shares from 10 to 20 (stock dividend)
-	tc.Execute("MPR split 20")
-
-	// 50. ATSF share price rises
-	tc.Execute("ATSF value 150")
-
-	// 51. Bob shorts 2 MPR shares (bearish on MPR)
+	// 49. Bob shorts 2 MPR shares (bearish on MPR; MPR is operated and still 10-share)
 	// Bob receives 2 * $100 = $200 from short sale
 	tc.Execute("Bob short 2 MPR @100")
+
+	// 50. MPR splits shares from 10 to 20 (stock dividend)
+	tc.Execute("MPR split 20")
+
+	// 51. ATSF share price rises
+	tc.Execute("ATSF value 150")
 
 	// 52. Alice buys more MPR at higher price ($120)
 	// Alice currently has $200 - $200 (from buying 2 MPR) + income/dividends...
@@ -235,7 +253,8 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// Verify advanced operations
 	tc.Assert().
 		CompanyShareSize("MPR", 20).
-		CompanyValue("ATSF", 150)
+		CompanyValue("ATSF", 150).
+		PlayerShorts("BOB", "MPR", 2)
 
 	// ============================================================================
 	// PHASE 7: FINAL VERIFICATION - Cleanup and Variant Change (Commands 57-60)
@@ -250,8 +269,9 @@ func TestOrganicGameFlow(t *stdtesting.T) {
 	// 59. ATSF splits to 20 shares
 	tc.Execute("ATSF split 20")
 
-	// 60. Change variant to 1846 (testing variant switching)
-	tc.Execute("variant 1846")
+	// 60. Change variant to 18USA (testing variant switching; the market only
+	// affects companies that have been par'd, so existing state is untouched)
+	tc.Execute("variant 18USA")
 
 	// Final state verification
 	tc.Assert().

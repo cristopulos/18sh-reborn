@@ -8,10 +8,10 @@ import (
 
 // TestAuctionBasicFlow tests the basic zipper auction flow from the 1830 manual
 func TestAuctionBasicFlow(t *stdtesting.T) {
-	t.Skip("TODO: Rewrite - cascade behavior has changed per 1830 rules")
 	tc := testing.NewContext(t)
 
 	// Set up 4 players as in the manual example
+	tc.Execute("variant 1830")
 	tc.Execute("player Gerald 600")
 	tc.Execute("player Dave 600")
 	tc.Execute("player Bruce 600")
@@ -45,13 +45,14 @@ func TestAuctionBasicFlow(t *stdtesting.T) {
 	tc.Execute("bid 75 D&H")
 	tc.Assert().BidderCash("BRUCE", 75)
 
-	// Keywood bids $170 on C&A (tied with Gerald)
+	// Keywood bids $170 on C&A (outbids Gerald)
 	tc.Execute("bid 170 C&A")
 	tc.Assert().BidderCash("KEYWOOD", 170)
 
-	// Coming back to Gerald, bids $80 on D&H (outbids Bruce)
+	// Coming back to Gerald, bids $80 on D&H (outbids Bruce).
+	// Gerald's C&A commitment stays (resolved later or returned at resolve time).
 	tc.Execute("bid 80 D&H")
-	tc.Assert().BidderCash("GERALD", 80) // Only D&H bid, C&A was outbid by Keywood
+	tc.Assert().BidderCash("GERALD", 165+80)
 
 	// ============================================================================
 	// PHASE 2: Dave buys SVN, triggering cascade
@@ -89,7 +90,7 @@ func TestAuctionBasicFlow(t *stdtesting.T) {
 	// D&H has multiple bids (Bruce $75, Gerald $80) - auction PAUSED
 	tc.Assert().AuctionStatus("paused")
 
-	// Resolve D&H - Gerald wins at $95
+	// Resolve D&H - Gerald is the highest bidder ($80 vs Bruce $75) and wins at $95
 	tc.Execute("resolve GERALD 95")
 
 	// Verify D&H resolved to Gerald
@@ -101,6 +102,9 @@ func TestAuctionBasicFlow(t *stdtesting.T) {
 	// Verify Bruce got his bid back after being outbid
 	tc.Assert().BidderCash("BRUCE", 0)
 
+	// Gerald's C&A bid commitment is also returned by the resolve
+	tc.Assert().BidderCash("GERALD", 165)
+
 	// Auction still active, C&A has Keywood's $170 bid
 	tc.Assert().AuctionStatus("active")
 }
@@ -110,6 +114,7 @@ func TestAuctionCascadeWithMultipleBids(t *stdtesting.T) {
 	tc := testing.NewContext(t)
 
 	// Set up 2 players (so turn cycles back to Alice after Bob bids)
+	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("set_order ALICE BOB")
@@ -143,15 +148,56 @@ func TestAuctionCascadeWithMultipleBids(t *stdtesting.T) {
 		PlayerCash("BOB", 1000-75)
 }
 
-// TestAuctionInternalAuction tests the internal auction mechanism for multiple bids
+// TestAuctionInternalAuction tests the paused multi-bid auction and the
+// pinned resolve semantics: winner must be the highest bidder and the amount
+// must be at least the highest bid.
 func TestAuctionInternalAuction(t *stdtesting.T) {
-	t.Skip("TODO: Rewrite to match 1830 rules - bids cannot tie, must be $5 increments")
+	tc := testing.NewContext(t)
+
+	tc.Execute("variant 1830")
+	tc.Execute("player Alice 1000")
+	tc.Execute("player Bob 1000")
+	tc.Execute("set_order ALICE BOB")
+	tc.Execute("start_auction")
+
+	// Alice bids $45 on C&SL ($40 face + 5)
+	tc.Execute("bid 45 C&SL")
+	// Bob outbids with $50
+	tc.Execute("bid 50 C&SL")
+
+	// Alice passes — with 2 players (both bidders) the auction pauses
+	tc.Execute("pass")
+	tc.Assert().AuctionStatus("paused")
+
+	// Resolving for the non-highest bidder must fail
+	if tc.ExecuteSilent("resolve ALICE 60") {
+		t.Error("resolve must fail for a non-highest bidder")
+	}
+	// Resolving below the highest bid must fail
+	if tc.ExecuteSilent("resolve BOB 45") {
+		t.Error("resolve must fail below the highest bid")
+	}
+	tc.Assert().
+		AuctionStatus("paused").
+		PrivateOwner("C&SL", "")
+
+	// Correct resolution: Bob is the highest bidder at $50, pays $55
+	tc.Execute("resolve BOB 55")
+	tc.Assert().
+		AuctionStatus("active").
+		PrivateOwner("C&SL", "BOB").
+		PrivateSoldFor("C&SL", 55).
+		PlayerCash("BOB", 1000-55).
+		PlayerCash("ALICE", 1000). // Alice's committed cash returned
+		BidderCash("ALICE", 0).
+		BidderCash("BOB", 0)
 }
 
 // TestAuctionCannotBidOnCheapest tests that bidding on cheapest is blocked
 func TestAuctionCannotBidOnCheapest(t *stdtesting.T) {
 	tc := testing.NewContext(t)
 
+	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("set_order ALICE")
 	tc.Execute("start_auction")
@@ -167,6 +213,7 @@ func TestAuctionCannotBidOnCheapest(t *stdtesting.T) {
 func TestAuctionMustBuyCheapest(t *stdtesting.T) {
 	tc := testing.NewContext(t)
 
+	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("set_order ALICE BOB")
@@ -187,6 +234,7 @@ func TestAuctionMustBuyCheapest(t *stdtesting.T) {
 func TestAuctionPassCountReset(t *stdtesting.T) {
 	tc := testing.NewContext(t)
 
+	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("player Carol 1000")
@@ -212,6 +260,7 @@ func TestAuctionPassCountReset(t *stdtesting.T) {
 func TestAuctionEndPriorityDeal(t *stdtesting.T) {
 	tc := testing.NewContext(t)
 
+	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("set_order ALICE BOB")
@@ -288,14 +337,74 @@ func TestAuctionMinimumBid(t *stdtesting.T) {
 	tc.Execute("bid 175 C&A")
 }
 
-// TestAuctionCommittedCash tests that cash is properly committed
+// TestAuctionCommittedCash tests that bid commitments are tracked separately
+// from cash and settled on resolve.
 func TestAuctionCommittedCash(t *stdtesting.T) {
-	t.Skip("TODO: Rewrite - committed cash tracking has changed")
+	tc := testing.NewContext(t)
+
+	tc.Execute("variant 1830")
+	tc.Execute("player Alice 1000")
+	tc.Execute("player Bob 1000")
+	tc.Execute("set_order ALICE BOB")
+	tc.Execute("start_auction")
+
+	// Alice commits $45 on C&SL — cash is NOT deducted yet
+	tc.Execute("bid 45 C&SL")
+	tc.Assert().
+		BidderCash("ALICE", 45).
+		PlayerCash("ALICE", 1000)
+
+	// Bob outbids with $50 — still no cash deduction
+	tc.Execute("bid 50 C&SL")
+	tc.Assert().
+		BidderCash("BOB", 50).
+		PlayerCash("BOB", 1000)
+
+	// Alice passes → pause
+	tc.Execute("pass")
+	tc.Assert().AuctionStatus("paused")
+
+	// Resolve to Bob (highest bidder) at $55: only Bob's cash is deducted
+	tc.Execute("resolve BOB 55")
+	tc.Assert().
+		PlayerCash("BOB", 1000-55).
+		PlayerCash("ALICE", 1000).
+		BidderCash("ALICE", 0).
+		BidderCash("BOB", 0)
 }
 
-// TestAuctionCashReturnedOnOutbid tests cash returned when outbid
+// TestAuctionCashReturnedOnOutbid tests that a player who is outbid has their
+// committed cash returned when the auction resolves.
 func TestAuctionCashReturnedOnOutbid(t *stdtesting.T) {
-	t.Skip("TODO: Rewrite to use correct 1830 bidding rules")
+	tc := testing.NewContext(t)
+
+	tc.Execute("variant 1830")
+	tc.Execute("player Alice 1000")
+	tc.Execute("player Bob 1000")
+	tc.Execute("set_order ALICE BOB")
+	tc.Execute("start_auction")
+
+	// Alice commits $45
+	tc.Execute("bid 45 C&SL")
+	tc.Assert().BidderCash("ALICE", 45)
+
+	// Bob outbids with $50 — Alice's cash is untouched but still committed
+	tc.Execute("bid 50 C&SL")
+	tc.Assert().
+		PlayerCash("ALICE", 1000).
+		BidderCash("ALICE", 45)
+
+	// Alice passes → pause → Bob (highest bidder) resolves
+	tc.Execute("pass")
+	tc.Assert().AuctionStatus("paused")
+
+	tc.Execute("resolve BOB 50")
+	tc.Assert().
+		PrivateOwner("C&SL", "BOB").
+		PrivateSoldFor("C&SL", 50).
+		// Alice fully released: cash never left, commitment cleared
+		PlayerCash("ALICE", 1000).
+		BidderCash("ALICE", 0)
 }
 
 // TestAuctionFullGameFromManual replicates the full example from the 1830 manual
@@ -443,7 +552,56 @@ func TestAuctionNoTurnOrderFails(t *stdtesting.T) {
 	}
 }
 
-// TestAuctionResolveCommand tests manual resolve command
+// TestAuctionResolveCommand tests the resolve command's validation rules:
+// the winner must be the highest bidder, the amount must be at least the
+// highest bid, and resolve only works on a paused auction.
 func TestAuctionResolveCommand(t *stdtesting.T) {
-	t.Skip("TODO: Rewrite to use correct cascade behavior")
+	tc := testing.NewContext(t)
+
+	tc.Execute("variant 1830")
+	tc.Execute("player Alice 1000")
+	tc.Execute("player Bob 1000")
+	tc.Execute("player Carol 1000")
+	tc.Execute("set_order ALICE BOB CAROL")
+	tc.Execute("start_auction")
+
+	// Resolve without an auction pause must fail
+	if tc.ExecuteSilent("resolve ALICE 50") {
+		t.Error("resolve must fail when no auction is paused")
+	}
+
+	// Build a multi-bid situation on C&SL: Alice 45, Bob 50
+	tc.Execute("bid 45 C&SL")
+	tc.Execute("bid 50 C&SL")
+
+	// Carol passes twice: with 3 players, 1 non-bidder must pass for the
+	// pause trigger (bidderCount 2 → threshold 1)
+	tc.Execute("pass")
+	tc.Assert().AuctionStatus("paused")
+
+	// Non-highest bidder rejected
+	if tc.ExecuteSilent("resolve ALICE 100") {
+		t.Error("resolve must award only the highest bidder")
+	}
+	// Amount below the highest bid rejected
+	if tc.ExecuteSilent("resolve BOB 49") {
+		t.Error("resolve must reject amounts below the highest bid")
+	}
+	// Unknown bidder rejected
+	if tc.ExecuteSilent("resolve CAROL 100") {
+		t.Error("resolve must reject players who did not bid")
+	}
+	tc.Assert().
+		AuctionStatus("paused").
+		PrivateOwner("C&SL", "")
+
+	// Valid resolution: Bob (highest at $50) wins at $50
+	tc.Execute("resolve BOB 50")
+	tc.Assert().
+		AuctionStatus("active").
+		PrivateOwner("C&SL", "BOB").
+		PrivateSoldFor("C&SL", 50).
+		PlayerCash("BOB", 1000-50).
+		PlayerCash("ALICE", 1000).
+		PlayerCash("CAROL", 1000)
 }

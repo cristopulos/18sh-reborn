@@ -1,0 +1,202 @@
+package testing_test
+
+import (
+	stdtesting "testing"
+	"strings"
+
+	"18sh-backend/internal/application"
+	"18sh-backend/internal/domain/game"
+	"18sh-backend/internal/infrastructure/persistence"
+	"18sh-backend/internal/testing"
+)
+
+// TestLogAppendedPerCommandType verifies entries are appended for each major
+// command family with round context, actor, summary and effects.
+func TestLogAppendedPerCommandType(t *stdtesting.T) {
+	tc := testing.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("variant 1846")
+	tc.Execute("player Alice 1000")
+	tc.Execute("player Bob 1000")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR value 100")
+	tc.Execute("Alice buys 5 PRR @100 from PRR")
+	tc.Execute("PRR revenue 100 dividend")
+	tc.Execute("Bob short 1 PRR @100") // legacy save content
+	tc.Execute("Alice give 50 to Bob")
+	tc.Execute("next OR")
+	tc.Execute("next SR")
+
+	log := tc.State().Log
+	if len(log) != 12 {
+		t.Fatalf("expected 12 log entries, got %d", len(log))
+	}
+
+	type expectation struct {
+		cmd    string
+		round  string
+		actor  string
+		hasSub string
+	}
+	expectations := []expectation{
+		{"set_bank_size", "SR", "", "Bank size set"},
+		{"set_variant", "SR", "", "Variant set"},
+		{"add_player", "SR", "ALICE", "Player ALICE created"},
+		{"add_player", "SR", "BOB", "Player BOB created"},
+		{"add_company", "SR", "PRR", "PRR floated"},
+		{"set_value", "SR", "PRR", "PRR value set"},
+		{"buy_shares", "SR", "ALICE", "ALICE buys 5 PRR"},
+		{"pay_revenue", "SR", "PRR", "PRR generates $100 revenue"},
+		{"short_shares", "SR", "BOB", "BOB shorts 1 PRR"},
+		{"transfer_cash", "SR", "ALICE", "ALICE gives $50 to BOB"},
+		{"next_round", "OR", "", "Next OR 1"},
+		{"next_round", "SR", "", "Next SR 2"},
+	}
+
+	for i, exp := range expectations {
+		e := log[i]
+		if e.Command != exp.cmd {
+			t.Errorf("entry %d: command %q, want %q", i, e.Command, exp.cmd)
+		}
+		if e.Round != exp.round {
+			t.Errorf("entry %d: round %q, want %q", i, e.Round, exp.round)
+		}
+		if e.Actor != exp.actor {
+			t.Errorf("entry %d: actor %q, want %q", i, e.Actor, exp.actor)
+		}
+		if exp.hasSub != "" && !contains(e.Summary, exp.hasSub) {
+			t.Errorf("entry %d: summary %q missing %q", i, e.Summary, exp.hasSub)
+		}
+		if e.Seq != i+1 {
+			t.Errorf("entry %d: seq %d, want %d", i, e.Seq, i+1)
+		}
+		if e.Time == "" {
+			t.Errorf("entry %d: missing timestamp", i)
+		}
+	}
+
+	// Round context on the next OR entry must reflect the post-transition state.
+	if log[10].ORNumber != 1 || log[10].RoundNumber != 1 {
+		t.Errorf("next OR entry round context: got ORNumber=%d RoundNumber=%d", log[10].ORNumber, log[10].RoundNumber)
+	}
+	// SR transition entry: round number advanced, OR reset.
+	if log[11].RoundNumber != 2 || log[11].ORNumber != 1 {
+		t.Errorf("next SR entry round context: got ORNumber=%d RoundNumber=%d", log[11].ORNumber, log[11].RoundNumber)
+	}
+}
+
+// TestLogIncomeEffects verifies income payouts are logged as effects of the
+// OR transition entry.
+func TestLogIncomeEffects(t *stdtesting.T) {
+	tc := testing.NewContext(t)
+	tc.Execute("player Alice 600")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("Alice income 50")
+	tc.Execute("PRR income 25")
+	tc.Execute("next OR")
+
+	var found bool
+	for _, e := range tc.State().Log {
+		if e.Command == "next_round" {
+			found = true
+			if len(e.Effects) != 2 {
+				t.Fatalf("expected 2 income effects, got %v", e.Effects)
+			}
+			if !contains(e.Effects[0], "ALICE +$50") || !contains(e.Effects[1], "PRR +$25") {
+				t.Errorf("unexpected income effects: %v", e.Effects)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("no next_round log entry found")
+	}
+}
+
+// TestLogRingCap verifies the log keeps only the last 500 entries.
+func TestLogRingCap(t *stdtesting.T) {
+	tc := testing.NewContext(t)
+	tc.Execute("player Alice 1000")
+
+	for i := 0; i < 600; i++ {
+		tc.Execute("Alice cash +1")
+	}
+
+	log := tc.State().Log
+	if len(log) != game.LogCap {
+		t.Fatalf("expected log capped at %d, got %d", game.LogCap, len(log))
+	}
+
+	// First kept entry must be the 102nd command (601 total - 500 cap).
+	if log[0].Seq != 102 {
+		t.Errorf("expected first kept entry seq 102, got %d", log[0].Seq)
+	}
+	if last := log[len(log)-1]; last.Seq != 601 {
+		t.Errorf("expected last entry seq 601, got %d", last.Seq)
+	}
+}
+
+// TestLogSurvivesSaveLoad verifies the log is persisted in the game JSON.
+func TestLogSurvivesSaveLoad(t *stdtesting.T) {
+	repo := persistence.NewRepository(t.TempDir())
+	svc := application.NewGameService("loggame", "1846", repo)
+
+	execute := func(s string) {
+		cmd, err := game.ParseCommand(s)
+		if err != nil || cmd == nil {
+			t.Fatalf("failed to parse command: %s", s)
+		}
+		if r := svc.Execute(cmd); !r.Success {
+			t.Fatalf("command %q failed: %s", s, r.Message)
+		}
+	}
+	execute("player Alice 600")
+	execute("PRR float 0 10")
+	execute("PRR value 100")
+	execute("Alice buys 2 PRR @100 from PRR")
+
+	if err := svc.Save(); err != nil {
+		t.Fatalf("save failed: %v", err)
+	}
+
+	loaded, err := application.LoadGame("loggame", repo)
+	if err != nil {
+		t.Fatalf("load failed: %v", err)
+	}
+
+	if len(loaded.GetState().Log) != 4 {
+		t.Fatalf("expected 4 log entries after load, got %d", len(loaded.GetState().Log))
+	}
+	if last := loaded.GetState().Log[3]; last.Command != "buy_shares" || !contains(last.Summary, "ALICE buys 2 PRR") {
+		t.Errorf("unexpected last entry: %+v", last)
+	}
+}
+
+// TestLogUndoAppendsButDoesNotRewind verifies undo keeps the full history and
+// appends its own entry instead of rewinding the log.
+func TestLogUndoAppendsButDoesNotRewind(t *stdtesting.T) {
+	tc := testing.NewContext(t)
+	tc.Execute("player Alice 1000")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Execute("undo")
+
+	log := tc.State().Log
+	if len(log) != 4 {
+		t.Fatalf("expected 4 log entries after undo (no rewind), got %d", len(log))
+	}
+	if last := log[3]; last.Command != "undo" {
+		t.Errorf("expected undo log entry, got %q", last.Command)
+	}
+	// The undone command must still be in the log.
+	if log[2].Command != "buy_shares" {
+		t.Errorf("undone command should remain in log, got %q", log[2].Command)
+	}
+
+	// State was actually reverted.
+	tc.Assert().PlayerShares("ALICE", "PRR", 0)
+}
+
+func contains(s, sub string) bool {
+	return strings.Contains(s, sub)
+}

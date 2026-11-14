@@ -46,6 +46,9 @@ func (r *Repository) Load(gameName string) (*game.State, error) {
 		return nil, err
 	}
 
+	// Apply migrations for saves created before newer fields existed.
+	state.Migrate()
+
 	return &state, nil
 }
 

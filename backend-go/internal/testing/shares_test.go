@@ -44,12 +44,16 @@ func TestShortShares(t *stdtesting.T) {
 	tc.Execute("player Alice 600")
 	tc.Execute("PRR float 0 10")
 	tc.Execute("PRR value 100")
+	tc.Execute("PRR revenue 10 keep") // mark as operated
 
 	tc.Execute("Alice short 1 PRR @100")
 
 	tc.Assert().
 		PlayerCash("ALICE", 700).
-		PlayerShares("ALICE", "PRR", -1)
+		PlayerShares("ALICE", "PRR", 0). // shares are never negative now
+		PlayerShorts("ALICE", "PRR", 1).
+		TotalShorts("PRR", 1).
+		AvailableShares("PRR", 0) // shorting must not inflate availability
 }
 
 func TestTransferCash(t *stdtesting.T) {

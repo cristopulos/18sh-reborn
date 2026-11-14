@@ -13,10 +13,11 @@ var PlayerColorPalette = []string{
 
 // Player represents a player in the game
 type Player struct {
-	Name   string `json:"name"`
-	Cash   int    `json:"cash"`
-	Income int    `json:"income"`
-	Color  string `json:"color"` // Assigned color from palette (hex)
+	Name     string `json:"name"`
+	Cash     int    `json:"cash"`
+	Income   int    `json:"income"`
+	Color    string `json:"color"`    // Assigned color from palette (hex)
+	Bankrupt bool   `json:"bankrupt"` // Liquidation left the player unable to cover a deficit
 }
 
 // NewPlayer creates a new player with initial cash
@@ -42,9 +43,10 @@ func (p *Player) SetIncome(amount int) {
 // Clone creates a deep copy of the player
 func (p *Player) Clone() *Player {
 	return &Player{
-		Name:   p.Name,
-		Cash:   p.Cash,
-		Income: p.Income,
-		Color:  p.Color,
+		Name:     p.Name,
+		Cash:     p.Cash,
+		Income:   p.Income,
+		Color:    p.Color,
+		Bankrupt: p.Bankrupt,
 	}
 }

@@ -25,32 +25,51 @@ const colors1846: Record<string, CompanyColorEntry> = {
 };
 
 // 18USA - softer palette
+// Official tickers (Phase A2, U14): ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP,
+// NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP.
+// Must stay in sync with backend-go/internal/domain/game/company_colors.go!
 const colors18USA: Record<string, CompanyColorEntry> = {
+  // Official tickers (hex pairs carried over from their legacy "R"-suffix counterparts)
+  ATSF: { background: '#4A5A75', text: '#FFFFFF' },
+  'B&O': { background: '#5A7A8A', text: '#FFFFFF' },
   'C&O': { background: '#4A5D7A', text: '#E6D96B' },
-  CO: { background: '#4A5D7A', text: '#E6D96B' },
-  C_O: { background: '#4A5D7A', text: '#E6D96B' },
+  DRG: { background: '#B06A5A', text: '#FFFFFF' },
+  GN: { background: '#4A5D7A', text: '#3D3D3D' },     // was GNR
+  IC: { background: '#6A7A5A', text: '#FFFFFF' },     // was ICR
+  KCS: { background: '#C06A6A', text: '#FFFFFF' },    // was KCSR
+  // MILW has no legacy counterpart; matches the backend lane's choice (company_colors.go).
+  MILW: { background: '#C08A5A', text: '#3D3D3D' },
+  MKT: { background: '#5A8A5C', text: '#FFFFFF' },    // was MKTR
+  MP: { background: '#6A5A7A', text: '#FFFFFF' },     // was MPR
+  NYC: { background: '#3D4852', text: '#FFFFFF' },
+  'N&W': { background: '#5A4A4A', text: '#FFFFFF' },  // was NWR
+  NP: { background: '#3D4852', text: '#FFFFFF' },     // was NPR
+  PRR: { background: '#A8B88A', text: '#3D3D3D' },
+  SP: { background: '#5A8A5C', text: '#3D3D3D' },     // was SPR
+  SR: { background: '#5A8A5C', text: '#FFFFFF' },
+  SLSF: { background: '#B55A5A', text: '#FFFFFF' },   // was SLSFR
+  TP: { background: '#8A5A6A', text: '#FFFFFF' },     // was TPR
+  UP: { background: '#5A8A5C', text: '#3D3D3D' },     // was UPR
+  WP: { background: '#6A4A4A', text: '#FFFFFF' },     // was WPR
+
+  // Legacy aliases so existing saved games still colorize
+  CO: { background: '#4A5D7A', text: '#E6D96B' },     // → C&O
+  C_O: { background: '#4A5D7A', text: '#E6D96B' },    // → C&O
+  BO: { background: '#5A7A8A', text: '#FFFFFF' },     // → B&O
+  B_O: { background: '#5A7A8A', text: '#FFFFFF' },    // → B&O
+  PR: { background: '#A8B88A', text: '#3D3D3D' },     // → PRR
   GNR: { background: '#4A5D7A', text: '#3D3D3D' },
   MKTR: { background: '#5A8A5C', text: '#FFFFFF' },
   SPR: { background: '#5A8A5C', text: '#3D3D3D' },
   MPR: { background: '#6A5A7A', text: '#FFFFFF' },
-  ATSF: { background: '#4A5A75', text: '#FFFFFF' },
   SLSFR: { background: '#B55A5A', text: '#FFFFFF' },
   WPR: { background: '#6A4A4A', text: '#FFFFFF' },
   KCSR: { background: '#C06A6A', text: '#FFFFFF' },
   TPR: { background: '#8A5A6A', text: '#FFFFFF' },
-  SR: { background: '#5A8A5C', text: '#FFFFFF' },
   UPR: { background: '#5A8A5C', text: '#3D3D3D' },
   NPR: { background: '#3D4852', text: '#FFFFFF' },
-  TMR: { background: '#8A8A7A', text: '#3D3D3D' },
-  DRG: { background: '#B06A5A', text: '#FFFFFF' },
   NWR: { background: '#5A4A4A', text: '#FFFFFF' },
-  PR: { background: '#A8B88A', text: '#3D3D3D' },
-  PRR: { background: '#A8B88A', text: '#3D3D3D' },
   ICR: { background: '#6A7A5A', text: '#FFFFFF' },
-  NYC: { background: '#3D4852', text: '#FFFFFF' },
-  'B&O': { background: '#5A7A8A', text: '#FFFFFF' },
-  BO: { background: '#5A7A8A', text: '#FFFFFF' },
-  B_O: { background: '#5A7A8A', text: '#FFFFFF' },
 };
 
 // 18Mex - softer palette

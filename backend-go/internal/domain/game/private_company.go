@@ -7,7 +7,8 @@ import (
 
 // PrivateCompany represents a private company available in the auction
 type PrivateCompany struct {
-	Name      string `json:"name"`
+	Name      string `json:"name"`                // Short ID used in commands (P1…, SVN, C&SL, …)
+	FullName  string `json:"fullName"`            // Official display name (empty for 1830 privates)
 	FaceValue int    `json:"faceValue"`
 	Revenue   int    `json:"revenue"`
 	Owner     string `json:"owner"`   // "" if unsold
@@ -32,29 +33,31 @@ type Bid struct {
 
 // AuctionState represents the complete auction state
 type AuctionState struct {
-	Active        bool              `json:"active"`
-	Companies     []*PrivateCompany `json:"companies"`
-	CurrentOffer  string            `json:"currentOffer"` // Name of currently offered company
-	Bids          map[string][]Bid  `json:"bids"`         // company name -> bids
-	BidderCash    map[string]int    `json:"bidderCash"`   // player name -> committed cash
-	TurnIndex     int               `json:"turnIndex"`    // Index in State.TurnOrder
-	Status        AuctionStatus     `json:"status"`
-	StatusMessage string            `json:"statusMessage"`
-	LastBuyer     string            `json:"lastBuyer"` // For setting Priority Deal at end
-	PassCount     int               `json:"passCount"` // Consecutive passes (resets on bid/buy)
+	Active           bool              `json:"active"`
+	Companies        []*PrivateCompany `json:"companies"`
+	CurrentOffer     string            `json:"currentOffer"` // Name of currently offered company
+	Bids             map[string][]Bid  `json:"bids"`         // company name -> bids
+	BidderCash       map[string]int    `json:"bidderCash"`   // player name -> committed cash
+	TurnIndex        int               `json:"turnIndex"`    // Index in State.TurnOrder
+	Status           AuctionStatus     `json:"status"`
+	StatusMessage    string            `json:"statusMessage"`
+	LastBuyer        string            `json:"lastBuyer"`        // For setting Priority Deal at end
+	PassCount        int               `json:"passCount"`        // Consecutive passes (resets on bid/buy)
+	AnyCompanyBought bool              `json:"anyCompanyBought"` // True once any private is bought in this auction
 }
 
 // NewAuctionState creates a new auction state with the given private companies
 func NewAuctionState(companies []*PrivateCompany) *AuctionState {
 	return &AuctionState{
-		Active:     true,
-		Companies:  companies,
-		Bids:       make(map[string][]Bid),
-		BidderCash: make(map[string]int),
-		TurnIndex:  0,
-		Status:     AuctionActive,
-		LastBuyer:  "",
-		PassCount:  0,
+		Active:           true,
+		Companies:        companies,
+		Bids:             make(map[string][]Bid),
+		BidderCash:       make(map[string]int),
+		TurnIndex:        0,
+		Status:           AuctionActive,
+		LastBuyer:        "",
+		PassCount:        0,
+		AnyCompanyBought: false,
 	}
 }
 
@@ -263,10 +266,10 @@ func (a *AuctionState) GetAllUnsoldCompaniesSorted() []*PrivateCompany {
 	return unsold
 }
 
-// AreAllCompaniesProcessed checks if all companies have been sold or skipped
+// AreAllCompaniesProcessed checks if all companies have been sold
 func (a *AuctionState) AreAllCompaniesProcessed() bool {
 	for _, c := range a.Companies {
-		if c.Owner == "" && c.SoldFor == 0 {
+		if c.Owner == "" {
 			return false
 		}
 	}
@@ -290,6 +293,26 @@ func (a *AuctionState) AdvanceTurn(turnOrder []string) {
 func (a *AuctionState) ResetPassCount() {
 	// Pass count is tracked in the game service level, not in AuctionState
 	// This is a placeholder for the concept
+}
+
+// EndRound evaluates what happens when all players have passed consecutively.
+// action: "income" if any private was bought in the auction, "price_drop" otherwise.
+// message: a human-readable description of what happened.
+func (a *AuctionState) EndRound() (action string, message string) {
+	if a.AnyCompanyBought {
+		return "income", "All privates generate income for owners!"
+	}
+	// No purchase yet — drop unsold prices
+	for _, c := range a.Companies {
+		if c.Owner == "" {
+			if c.FaceValue > 5 {
+				c.FaceValue -= 5
+			} else {
+				c.FaceValue = 0
+			}
+		}
+	}
+	return "price_drop", "All unsold privates drop by $5!"
 }
 
 // formatInt is a helper to format int as string

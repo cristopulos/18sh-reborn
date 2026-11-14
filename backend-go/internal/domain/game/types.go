@@ -7,6 +7,7 @@ type RoundType string
 const (
 	RoundSR RoundType = "SR" // Stock Round
 	RoundOR RoundType = "OR" // Operating Round
+	RoundMA RoundType = "MA" // M&A round (18USA conversions/mergers; counters untouched)
 )
 
 // RoundingMethod represents the dividend rounding method

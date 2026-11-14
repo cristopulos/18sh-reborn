@@ -39,18 +39,18 @@ func TestRevenueCommandDividend(t *stdtesting.T) {
 	// PRR generates $100 revenue with dividend decision:
 	// - Company earns $100: $800 -> $900
 	// - Company pays $100 dividend: $900 -> $800
-	// - Company receives $20 for its 2 treasury shares: $800 -> $820
+	// - Treasury shares (2) receive no payout; the company keeps their cut.
 	// $100 total = $10 per share (10 total shares)
-	// Alice (5): $50, Bob (3): $30, Company (2 treasury): $20
+	// Alice (5): $50, Bob (3): $30
 	tc.Execute("PRR revenue 100 dividend")
 
 	// Alice: 600 - 500 + 50 = 150
 	// Bob: 600 - 300 + 30 = 330
-	// Company: 800 + 100 - 100 + 20 = 820
+	// Company: 800 + 100 - 100 = 800
 	tc.Assert().
 		PlayerCash("ALICE", 150).
 		PlayerCash("BOB", 330).
-		CompanyCash("PRR", 820).
+		CompanyCash("PRR", 800).
 		CompanyLastRevenue("PRR", 100)
 }
 
@@ -86,14 +86,15 @@ func TestRevenueCommandHalf(t *stdtesting.T) {
 	// PRR generates $100 revenue with half decision:
 	// - $50 kept by company
 	// - $50 distributed to shareholders ($5 per share for 10 shares)
-	// Alice (5 shares): $25, Company (5 treasury shares): $25
+	// Alice (5 shares): $25. Treasury shares (5) receive no payout —
+	// the company keeps their cut.
 	tc.Execute("PRR revenue 100 half")
 
 	// Alice: 600 - 500 + 25 = 125
-	// Company: 500 + 50 + 25 = 575 (500 from sale + 50 kept + 25 dividends)
+	// Company: 500 + 50 = 550
 	tc.Assert().
 		PlayerCash("ALICE", 125).
-		CompanyCash("PRR", 575).
+		CompanyCash("PRR", 550).
 		CompanyLastRevenue("PRR", 100)
 }
 

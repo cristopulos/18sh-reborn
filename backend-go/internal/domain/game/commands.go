@@ -24,6 +24,17 @@ const (
 	CmdSetSharesToBank CommandType = "set_shares_to_bank"
 	CmdUndo            CommandType = "undo"
 	CmdSetVariant      CommandType = "set_variant"
+	CmdSetPar          CommandType = "set_par" // 18USA IPO: CO par <amount>
+	// Phase E engine commands (18USA)
+	CmdLoan           CommandType = "loan"
+	CmdRepay          CommandType = "repay"
+	CmdInterest       CommandType = "interest"
+	CmdMarkRed        CommandType = "mark_red"
+	CmdLiquidate      CommandType = "liquidate"
+	CmdEndGame        CommandType = "end_game"
+	CmdConvert        CommandType = "convert"
+	CmdMerge          CommandType = "merge"
+	CmdTransferShares CommandType = "transfer_shares"
 	// Auction commands
 	CmdSetOrder        CommandType = "set_order"
 	CmdStartAuction    CommandType = "start_auction"
@@ -44,6 +55,8 @@ type Result struct {
 	Success      bool
 	Message      string
 	StateChanged bool
+	Effects      []string // Optional per-command effect lines for the event log
+	Actor        string   // Optional acting player/company override for the event log
 }
 
 func NewResult(success bool, message string, changed bool) *Result {

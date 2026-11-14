@@ -8,7 +8,16 @@ type Company struct {
 	Value       int    `json:"value"`     // Share price
 	ShareSize   int    `json:"shareSize"` // 5 or 10 typically
 	Income      int    `json:"income"`
-	LastRevenue int    `json:"lastRevenue"` // Last revenue generated (for frontend display)
+	LastRevenue int    `json:"lastRevenue"`           // Last revenue generated (for frontend display)
+	Operated    bool   `json:"operated"`              // True once the company has run its first operating turn (18USA short prerequisite)
+	Floated     bool   `json:"floated"`               // True once the IPO float has been completed
+	MarketPos   int    `json:"marketPos"`             // Index into the market row; NotOnMarket (-1) if not on the market
+	Par         int    `json:"par"`                   // IPO par price (0 = unset)
+	President   string `json:"president,omitempty"`   // President (player) of the corporation; "" = vacant
+	Secure      bool   `json:"secure,omitempty"`      // President holds ≥60% of the shares (U6)
+	Loans       int    `json:"loans"`                 // Outstanding loans (18USA, $100 each)
+	InterestDue int    `json:"interestDue,omitempty"` // Interest owed for the current OR (set at OR start)
+	Status      string `json:"status,omitempty"`      // "", "RED", "LIQUIDATED"
 }
 
 // NewCompany creates a new company
@@ -22,6 +31,7 @@ func NewCompany(name string, cash, shareSize int) *Company {
 		Value:     0,
 		ShareSize: shareSize,
 		Income:    0,
+		MarketPos: -1, // not on the stock market until par'd (18USA)
 	}
 }
 
@@ -56,5 +66,14 @@ func (c *Company) Clone() *Company {
 		ShareSize:   c.ShareSize,
 		Income:      c.Income,
 		LastRevenue: c.LastRevenue,
+		Operated:    c.Operated,
+		Floated:     c.Floated,
+		MarketPos:   c.MarketPos,
+		Par:         c.Par,
+		President:   c.President,
+		Secure:      c.Secure,
+		Loans:       c.Loans,
+		InterestDue: c.InterestDue,
+		Status:      c.Status,
 	}
 }
