@@ -1,4 +1,5 @@
 import { test, expect } from '../fixtures/test';
+import { mockGamesList, mockWebSocketState, fullMockState } from '../fixtures/mock-state';
 
 test.describe('Game Selector', () => {
   test.beforeEach(async ({ cleanupGames }) => {
@@ -18,8 +19,11 @@ test.describe('Game Selector', () => {
     await expect(gameSelector.loadButton).toBeVisible();
   });
 
-  // NOTE: This test is flaky due to WebSocket timing issues in test environment
-  test.skip('should show "no games" message when no saved games exist', async ({ gameSelector }) => {
+  // The games list is mocked at the socket level, so the empty-list rendering
+  // is deterministic instead of depending on real backend timing.
+  test('should show "no games" message when no saved games exist', async ({ page, gameSelector }) => {
+    await mockGamesList(page, []);
+
     await gameSelector.goto();
     await gameSelector.waitForGamesList();
 
@@ -27,11 +31,10 @@ test.describe('Game Selector', () => {
     await expect(gameSelector.noGamesMessage).toContainText('No saved games found');
   });
 
-  // NOTE: This test requires WebSocket games list which may not load in test environment
-  test.skip('should display list of saved games', async ({ gameSelector, createGame }) => {
-    // Create test games
-    await createGame('TestGame1', 'minimal');
-    await createGame('TestGame2', 'fullGame');
+  // The games list is mocked at the socket level: the selector's list_games
+  // request is answered with a games_list payload.
+  test('should display list of saved games', async ({ page, gameSelector }) => {
+    await mockGamesList(page, ['TestGame1', 'TestGame2']);
 
     await gameSelector.goto();
     await gameSelector.waitForGamesList();
@@ -57,15 +60,29 @@ test.describe('Game Selector', () => {
     await expect(gameSelector.loadButton).toHaveText('Load MyTestGame');
   });
 
-  test('should load game after entering name manually', async ({ gameDisplay, createGame }) => {
-    await createGame('ManualGame', 'minimal');
+  // Manual-name load path end-to-end: type → submit → navigate → render. The
+  // dashboard state comes from the mocked socket (same helper as the phase-e/f
+  // specs), so no game file or backend write is involved.
+  test('should load game after entering name manually', async ({ page, gameSelector, gameDisplay }) => {
+    await mockWebSocketState(page, { ...fullMockState, gameName: 'ManualGame' });
 
-    // Use direct URL navigation instead of form submission (more reliable)
-    await gameDisplay.gotoGame('ManualGame');
+    await gameSelector.goto();
 
-    // Should show game dashboard
+    // Wait for the selector to be hydrated/interactive before typing (the
+    // mocked socket answers instantly, so visibility alone can precede
+    // hydration and swallow the submit click).
+    await gameSelector.waitForGamesList();
+
+    await gameSelector.enterGameName('ManualGame');
+    await expect(gameSelector.gameInput).toHaveValue('ManualGame');
+    await gameSelector.loadButton.click();
+
+    // Form submission must carry the typed name into the URL...
+    await expect(page).toHaveURL(/[?&]game=ManualGame(&|$)/);
+    // ...and the dashboard must render the mocked state.
     await expect(gameDisplay.dashboard).toBeVisible();
     await expect(gameDisplay.gameName).toContainText('ManualGame');
+    await expect(gameDisplay.playersSection).toContainText('Alice');
   });
 
   test('should show error when loading non-existent game', async ({ gameDisplay }) => {

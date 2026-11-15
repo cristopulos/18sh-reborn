@@ -30,10 +30,23 @@
   }
 </script>
 
-<div class="settings-overlay" onclick={onClose}>
-  <div class="settings-panel" onclick={(e) => e.stopPropagation()}>
+<div
+  class="settings-overlay"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="settings-panel-title"
+  tabindex="-1"
+  onclick={(e) => {
+    // Click-outside-to-close: only a direct click on the backdrop itself.
+    if (e.target === e.currentTarget) onClose();
+  }}
+  onkeydown={(e) => {
+    if (e.key === 'Escape') onClose();
+  }}
+>
+  <div class="settings-panel">
     <div class="settings-header">
-      <h3>Game Settings</h3>
+      <h3 id="settings-panel-title">Game Settings</h3>
       <button class="close-btn" onclick={onClose}>×</button>
     </div>
 

@@ -8,7 +8,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const projectRoot = path.resolve(__dirname, '../../..');
-const dataDir = path.join(projectRoot, 'data');
+// Dedicated data directory for e2e runs: the real TUI saves live in
+// ../data — tests must never read or delete those. This must match
+// playwright.config.ts (the backend is started with -data-dir data-e2e).
+const dataDir = path.join(projectRoot, 'data-e2e');
 const backendDir = path.join(projectRoot, 'backend-go');
 
 /**

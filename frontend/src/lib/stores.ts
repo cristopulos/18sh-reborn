@@ -1,7 +1,7 @@
 // stores.ts - Svelte stores for game state
 
 import { writable, derived } from 'svelte/store';
-import type { GameState, PlayerValue, LogEntry } from './types';
+import type { GameState, LogEntry } from './types';
 
 export const gameState = writable<GameState | null>(null);
 export const connectionStatus = writable<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
@@ -92,45 +92,6 @@ function collectShortPositions($state: GameState | null): ShortPosition[] {
   });
 }
 
-export const playerValues = derived(gameState, ($state) => {
-  if (!$state) return [];
-
-  const shortLiability: Record<string, number> = {};
-  for (const s of $state.shorts ?? []) {
-    if (s.count <= 0 || !$state.players?.[s.owner]) continue;
-    const value = $state.companies?.[s.company]?.value ?? 0;
-    shortLiability[s.owner] = (shortLiability[s.owner] ?? 0) + value * s.count;
-  }
-
-  const values: PlayerValue[] = [];
-
-  for (const [name, player] of Object.entries($state.players)) {
-    let shareValue = 0;
-
-    for (const share of $state.shares) {
-      if (share.owner === name) {
-        const company = $state.companies[share.company];
-        if (company) {
-          shareValue += company.value * share.count;
-        }
-      }
-    }
-
-    // Shorts held via the separate `shorts` structure are liabilities; legacy
-    // negative counts inside `shares` already netted out above.
-    shareValue -= shortLiability[name] ?? 0;
-
-    values.push({
-      name,
-      cash: player.cash,
-      shares: shareValue,
-      total: player.cash + shareValue,
-    });
-  }
-
-  return values.sort((a, b) => b.total - a.total);
-});
-
 export const bankRemaining = derived(gameState, ($state) => {
   if (!$state || $state.bankSize === 0) return 0;
 
@@ -154,25 +115,9 @@ export const auctionActive = derived(gameState, ($state) => {
   return $state?.auction?.active ?? false;
 });
 
-export const auctionPaused = derived(gameState, ($state) => {
-  return $state?.auction?.status === 'paused';
-});
-
 export const auctionCurrentPlayer = derived(gameState, ($state) => {
   if (!$state?.auction?.active || !$state.turnOrder?.length) return null;
   return $state.turnOrder[$state.auction.turnIndex] ?? null;
-});
-
-export const auctionPrivateCompanies = derived(gameState, ($state) => {
-  return $state?.auction?.companies ?? [];
-});
-
-export const auctionPendingBids = derived(gameState, ($state) => {
-  return $state?.auction?.bids ?? {};
-});
-
-export const auctionCommittedCash = derived(gameState, ($state) => {
-  return $state?.auction?.bidderCash ?? {};
 });
 
 export const auctionCurrentOffer = derived(gameState, ($state) => {

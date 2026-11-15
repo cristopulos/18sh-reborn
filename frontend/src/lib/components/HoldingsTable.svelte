@@ -1,14 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
-
-  // Convert hex color to rgba background with 15% opacity
-  function getBackgroundColor(hexColor: string): string {
-    // Parse hex color
-    const r = parseInt(hexColor.slice(1, 3), 16);
-    const g = parseInt(hexColor.slice(3, 5), 16);
-    const b = parseInt(hexColor.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, 0.15)`;
-  }
+  import { hexToRgbaBackground } from '../companyColors';
 
   interface PlayerHolding {
     company: string;
@@ -64,7 +56,7 @@
 <div class="holdings-strip">
   {#each playerCards as card}
     {@const playerColor = $gameState?.players[card.name]?.color || '#888888'}
-    {@const bgColor = getBackgroundColor(playerColor)}
+    {@const bgColor = hexToRgbaBackground(playerColor)}
     <div class="player-card" style="border-top: 4px solid {playerColor};">
       <div class="card-header" style="background-color: {bgColor};">
         <h3 style="color: {playerColor};">{card.name}</h3>

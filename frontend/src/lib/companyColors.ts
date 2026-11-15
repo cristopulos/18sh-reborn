@@ -138,15 +138,28 @@ const colors1830: Record<string, CompanyColorEntry> = {
   ERIE: { background: '#E6D96B', text: '#3D3D3D' },
 };
 
-// 1889 Shikkoku - softer palette
+// 1889 Shikkoku - official livery colors.
+// Must stay in sync with backend-go/internal/domain/game/rules_profile.go
+// (variantPalettes["1889 Shikkoku"]).
 const colors1889: Record<string, CompanyColorEntry> = {
-  SAN: { background: '#8A9A6A', text: '#FFFFFF' },
-  IYO: { background: '#D9A06A', text: '#FFFFFF' },
-  TAKA: { background: '#C47888', text: '#FFFFFF' },
-  TER: { background: '#5AA8A8', text: '#FFFFFF' },
-  TKR: { background: '#5A9AC0', text: '#FFFFFF' },
-  AWA: { background: '#4A5A6A', text: '#FFFFFF' },
-  UWA: { background: '#8A7A5A', text: '#FFFFFF' },
+  // Official tickers: AR Awa, IR Iyo, SR Sanuki, KO Takamatsu & Kotohira,
+  // TR Tosa Electric, KU Tosa Kuroshio, UR Uwajima.
+  AR: { background: '#37383A', text: '#FFFFFF' },
+  IR: { background: '#F48221', text: '#3D3D3D' },
+  SR: { background: '#76A042', text: '#FFFFFF' },
+  KO: { background: '#D81E3E', text: '#FFFFFF' },
+  TR: { background: '#00A993', text: '#3D3D3D' },
+  KU: { background: '#0189D1', text: '#FFFFFF' },
+  UR: { background: '#6F533E', text: '#FFFFFF' },
+
+  // Legacy aliases from the pre-promotion palette (old saves).
+  SAN: { background: '#76A042', text: '#FFFFFF' },
+  IYO: { background: '#F48221', text: '#3D3D3D' },
+  TAKA: { background: '#D81E3E', text: '#FFFFFF' },
+  TER: { background: '#00A993', text: '#3D3D3D' },
+  TKR: { background: '#0189D1', text: '#FFFFFF' },
+  AWA: { background: '#37383A', text: '#FFFFFF' },
+  UWA: { background: '#6F533E', text: '#FFFFFF' },
 };
 
 // Export all color maps
@@ -223,6 +236,32 @@ function normalizeHex(value: string): string {
 
 function isUsableHex(value: unknown): value is string {
   return typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(normalizeHex(value));
+}
+
+/** Sane fallback for row/card tinting when a color is missing or malformed. */
+const fallbackTintHex = '#888888';
+
+/**
+ * Convert a hex color into an `rgba(r, g, b, alpha)` background string.
+ *
+ * Validates the hex format first (3- or 6-digit, optional leading '#') and
+ * falls back to a sane default for anything else — the previous inline copies
+ * of this helper produced `rgba(NaN, …)` for non-6-digit values.
+ */
+export function hexToRgbaBackground(hexColor: string | null | undefined, alpha = 0.15): string {
+  const toRgb = (hex: string): [number, number, number] => {
+    let h = hex.slice(1);
+    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+    return [
+      parseInt(h.slice(0, 2), 16),
+      parseInt(h.slice(2, 4), 16),
+      parseInt(h.slice(4, 6), 16),
+    ];
+  };
+
+  const raw = typeof hexColor === 'string' ? normalizeHex(hexColor) : '';
+  const [r, g, b] = toRgb(isUsableHex(raw) ? raw : fallbackTintHex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 /**

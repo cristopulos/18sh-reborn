@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { gameState } from '../stores.js';
-  import { auctionCheapestPrivate, auctionUnsoldPrivates, auctionCurrentPlayer, auctionCurrentOffer, auctionStatusMessage } from '../stores.js';
+  import { gameState, auctionCheapestPrivate, auctionUnsoldPrivates, auctionCurrentPlayer, auctionCurrentOffer, auctionStatusMessage } from '../stores.js';
+
+  // Per-variant currency symbol (defaults to '$' for legacy payloads without one).
+  let currency = $derived($gameState?.currency ?? '$');
 </script>
 
 {#if $gameState?.auction?.active}
@@ -45,16 +47,16 @@
               {/if}
             </div>
             <div class="company-details">
-              <div class="face-value">Face: ${company.faceValue}</div>
+              <div class="face-value">Face: {currency}{company.faceValue}</div>
               {#if company.hasBids}
                 <div class="highest-bid">
-                  Bid: ${company.highestBid} by {company.highestBidder}
+                  Bid: {currency}{company.highestBid} by {company.highestBidder}
                 </div>
               {:else}
                 <div class="no-bids">No bids</div>
               {/if}
               {#if company.revenue > 0}
-                <div class="revenue">Revenue: ${company.revenue}</div>
+                <div class="revenue">Revenue: {currency}{company.revenue}</div>
               {/if}
             </div>
           </div>
@@ -68,7 +70,7 @@
         <div class="cash-list">
           {#each Object.entries($gameState.auction.bidderCash) as [player, cash]}
             {#if cash > 0}
-              <span class="cash-item">{player}: ${cash}</span>
+              <span class="cash-item">{player}: {currency}{cash}</span>
             {/if}
           {/each}
         </div>

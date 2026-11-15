@@ -1,5 +1,25 @@
 import { test, expect } from '../fixtures/test';
-import type { Page } from '@playwright/test';
+import type { GameState } from '../../src/lib/types';
+import { fullMockState, mockWebSocketState, mockGamesList } from '../fixtures/mock-state';
+
+// fullGame-shaped mock states served straight over the mocked socket: same
+// data the real 'fullGame' fixture writes to disk, but deterministic and
+// backend-independent (same pattern as phase-e-display.spec.ts).
+const fullGamePlayersState: GameState = {
+  ...fullMockState,
+  players: {
+    ...fullMockState.players,
+    Charlie: { name: 'Charlie', cash: 400, income: 0, color: '#16a085' },
+  },
+};
+
+const fullGameCompaniesState: GameState = {
+  ...fullMockState,
+  companies: {
+    ...fullMockState.companies,
+    BnO: { name: 'BnO', cash: 1000, value: 100, shareSize: 10, income: 50, lastRevenue: 0 },
+  },
+};
 
 /**
  * Session Flow Test Suite
@@ -54,48 +74,37 @@ test.describe('Session Flow: Initial User Experience', () => {
       expect(isLoadingVisible || isNoGamesVisible).toBeTruthy();
     });
 
+    // The real backend is started by playwright's webServer on :9998, so the
+    // selector's list socket must actually reach 'connected' — asserting the
+    // attribute's presence alone would not prove the connection works.
     test('should connect to backend WebSocket', async ({ page, gameSelector }) => {
       await gameSelector.goto();
 
-      // First verify the connection status element exists
       const connectionStatus = page.locator('.connection-status');
       await expect(connectionStatus).toBeVisible();
 
-      // Wait for connection to reach a final state (connected, disconnected, or error)
-      // The connection may fail in test environment, but we verify the status is shown
-      await expect(connectionStatus).toHaveAttribute('data-status', /connecting|connected|disconnected|error/);
-
-      // Verify status text is shown (any status text indicates the connection logic is working)
-      const statusText = await connectionStatus.textContent();
-      expect(statusText).toMatch(/Connecting|Connected|Disconnected|Error/);
+      // Web-first assertion (retries until the socket opens).
+      await expect(connectionStatus).toHaveAttribute('data-status', 'connected', { timeout: 15000 });
+      await expect(connectionStatus.locator('.status-text')).toHaveText('Connected');
+      await expect(connectionStatus.locator('.status-dot')).toHaveClass(/connected/);
     });
 
+    // Saved-games fetch runs against a mocked socket: the selector's
+    // `list_games` request is answered with a deterministic games_list frame.
     test('should fetch saved games list via WebSocket', async ({ page, gameSelector }) => {
-      // Create test games directly in the data directory
-      const testGame1 = 'WsTestGame1_' + Date.now();
-      const testGame2 = 'WsTestGame2_' + Date.now();
-      
-      // Use page.evaluate to create games via a direct API call or localStorage
-      // For now, we'll create them using the backend directly if possible
-      // Since the test environment may not support this, we'll just verify the connection works
-      
-      await gameSelector.goto();
+      await mockGamesList(page, ['SavedGameA', 'SavedGameB']);
 
-      // Wait for games list area to be ready
+      await gameSelector.goto();
       await gameSelector.waitForGamesList();
 
-      // The games list should be visible (either showing games or "no games" message)
-      const hasGames = await gameSelector.hasGames();
-      const hasNoGamesMessage = await gameSelector.noGamesMessage.isVisible().catch(() => false);
-      
-      // Either state is valid - we're verifying the WebSocket connection works
-      expect(hasGames || hasNoGamesMessage).toBeTruthy();
-      
-      // If games exist, verify they're displayed as buttons
-      if (hasGames) {
-        const gameNames = await gameSelector.getGameNames();
-        expect(gameNames.length).toBeGreaterThan(0);
-      }
+      // Both names from the games_list payload must render, in order.
+      await expect(gameSelector.gameButtons).toHaveCount(2);
+      await expect(gameSelector.gameButtons.nth(0)).toHaveText('SavedGameA');
+      await expect(gameSelector.gameButtons.nth(1)).toHaveText('SavedGameB');
+      expect(await gameSelector.getGameNames()).toEqual(['SavedGameA', 'SavedGameB']);
+
+      // A delivered list must never fall back to the empty state.
+      await expect(gameSelector.noGamesMessage).toHaveCount(0);
     });
 
     test('should handle backend unavailable gracefully', async ({ page }) => {
@@ -114,20 +123,12 @@ test.describe('Session Flow: Initial User Experience', () => {
   // PHASE 2: GAME SELECTION
   // ============================================================================
   test.describe('Phase 2: Game Selection', () => {
-    // NOTE: This test requires WebSocket games list which may not load in test environment
-    test.skip('should display saved games when available', async ({ page, gameSelector, createGame }) => {
-      await createGame('AvailableGame1', 'minimal');
-      await createGame('AvailableGame2', 'fullGame');
-
-      // Small delay to ensure files are written
-      await page.waitForTimeout(100);
+    // Saved games are served by the mocked socket (deterministic order).
+    test('should display saved games when available', async ({ page, gameSelector }) => {
+      await mockGamesList(page, ['AvailableGame1', 'AvailableGame2']);
 
       await gameSelector.goto();
       await gameSelector.waitForGamesList();
-
-      // Debug: Print what games are found
-      const gameNames = await gameSelector.getGameNames();
-      console.log('Games found:', gameNames);
 
       // Verify games appear as clickable buttons
       await expect(gameSelector.gameButtons).toHaveCount(2);
@@ -144,9 +145,9 @@ test.describe('Session Flow: Initial User Experience', () => {
       await expect(gameSelector.noGamesMessage).toContainText('TUI');
     });
 
-    // NOTE: This test requires WebSocket games list which may not load in test environment
-    test.skip('should highlight selected game', async ({ gameSelector, createGame }) => {
-      await createGame('SelectableGame', 'minimal');
+    // Selection highlighting is exercised against the mocked games list.
+    test('should highlight selected game', async ({ page, gameSelector }) => {
+      await mockGamesList(page, ['SelectableGame']);
 
       await gameSelector.goto();
       await gameSelector.waitForGamesList();
@@ -173,9 +174,9 @@ test.describe('Session Flow: Initial User Experience', () => {
       await expect(gameSelector.gameInput).toHaveValue('ManualEntryGame');
     });
 
-    // NOTE: This test requires WebSocket games list which may not load in test environment
-    test.skip('should clear selection when typing manually', async ({ page, gameSelector, createGame }) => {
-      await createGame('InitialSelection', 'minimal');
+    // Selection + manual typing are exercised against the mocked games list.
+    test('should clear selection when typing manually', async ({ page, gameSelector }) => {
+      await mockGamesList(page, ['InitialSelection']);
 
       await gameSelector.goto();
       await gameSelector.waitForGamesList();
@@ -208,25 +209,30 @@ test.describe('Session Flow: Initial User Experience', () => {
       await expect(gameSelector.heading).toHaveText('Select Game');
     });
 
-    test('should submit with Enter key', async ({ gameSelector, gameDisplay, createGame }) => {
-      await createGame('EnterKeyGame', 'minimal');
+    // Enter-key submit: a real `keyboard` press in the selector input must run
+    // the same submit path as the button and navigate to the game view.
+    test('should submit with Enter key', async ({ page, gameSelector, gameDisplay }) => {
+      await mockGamesList(page, ['EnterKeyGame']);
 
       await gameSelector.goto();
+      await gameSelector.waitForGamesList();
 
-      // Type game name (Enter key functionality tested via direct navigation)
+      // The mocked list offers the game, but this test types the name by hand.
       await gameSelector.enterGameName('EnterKeyGame');
-      
-      // Navigate directly to verify the flow works
-      await gameDisplay.gotoGame('EnterKeyGame');
+      await expect(gameSelector.gameInput).toHaveValue('EnterKeyGame');
 
-      // Should navigate to game
-      await expect(gameSelector.page).toHaveURL(/.*game=EnterKeyGame.*/);
+      // Physical Enter key (no direct goto): the selector's keydown handler
+      // must submit and the app must transition to the dashboard.
+      await gameSelector.gameInput.press('Enter');
+
+      await expect(page).toHaveURL(/[?&]game=EnterKeyGame(&|$)/);
+      await expect(page.locator('.game-selector')).toHaveCount(0);
       await expect(gameDisplay.header).toBeVisible();
     });
 
-    // NOTE: This test requires WebSocket games list which may not load in test environment
-    test.skip('should update button text with selection', async ({ gameSelector, createGame }) => {
-      await createGame('ButtonTextGame', 'minimal');
+    // Button label follows the selection against the mocked games list.
+    test('should update button text with selection', async ({ page, gameSelector }) => {
+      await mockGamesList(page, ['ButtonTextGame']);
 
       await gameSelector.goto();
       await gameSelector.waitForGamesList();
@@ -246,39 +252,25 @@ test.describe('Session Flow: Initial User Experience', () => {
   // PHASE 3: GAME DISPLAY
   // ============================================================================
   test.describe('Phase 3: Game Display', () => {
-    test('should navigate to game view on selection', async ({ page, gameSelector, createGame }) => {
-      await createGame('NavigateGame', 'minimal');
+    // Selection → navigation is driven entirely from the rendered list: click
+    // the entry, then submit the form. No direct URL mutation.
+    test('should navigate to game view on selection', async ({ page, gameSelector, gameDisplay }) => {
+      await mockGamesList(page, ['NavTargetGame']);
 
       await gameSelector.goto();
-      
-      // Enter game name
-      await gameSelector.enterGameName('NavigateGame');
-      
-      // Verify the input has the value
-      await expect(gameSelector.gameInput).toHaveValue('NavigateGame');
-      
-      // Trigger navigation directly by modifying the URL
-      console.log('Triggering navigation directly...');
-      await page.evaluate(() => {
-        const url = new URL(window.location.href);
-        url.searchParams.set('game', 'NavigateGame');
-        window.location.href = url.toString();
-      });
-      
-      // Wait for navigation
-      console.log('Waiting for navigation...');
-      await page.waitForURL(/.*game=NavigateGame.*/, { timeout: 10000 });
-      
-      // Check current URL
-      const currentUrl = page.url();
-      console.log('Current URL after navigation:', currentUrl);
+      await gameSelector.waitForGamesList();
 
-      // URL should contain game parameter
-      expect(currentUrl).toContain('game=NavigateGame');
+      // Clicking the rendered list item must select it and fill the form.
+      await gameSelector.selectGameFromList('NavTargetGame');
+      await expect(gameSelector.gameInput).toHaveValue('NavTargetGame');
+      await expect(gameSelector.loadButton).toHaveText('Load NavTargetGame');
 
-      // Game display should be visible
-      await expect(page.locator('.dashboard-header')).toBeVisible({ timeout: 10000 });
-      await expect(page.locator('.game-dashboard')).toBeVisible();
+      // Submitting the populated form navigates to the game view.
+      await gameSelector.loadButton.click();
+
+      await expect(page).toHaveURL(/[?&]game=NavTargetGame(&|$)/);
+      await expect(page.locator('.game-selector')).toHaveCount(0);
+      await expect(gameDisplay.dashboard).toBeVisible();
     });
 
     test('should show game name in header', async ({ gameDisplay, createGame }) => {
@@ -306,42 +298,27 @@ test.describe('Session Flow: Initial User Experience', () => {
       await expect(gameDisplay.connectionStatus).toBeVisible();
     });
 
-    // NOTE: This test requires WebSocket game state which may not load in test environment
-    test.skip('should display player data from state', async ({ page, gameDisplay, createGame }) => {
-      await createGame('PlayerDataGame', 'fullGame');
+    // Player data is delivered by the mocked WebSocket state.
+    test('should display player data from state', async ({ page, gameDisplay }) => {
+      await mockWebSocketState(page, fullGamePlayersState);
 
       // Navigate directly to game
       await gameDisplay.gotoGame('PlayerDataGame');
 
-      await gameDisplay.waitForDashboard();
-      
-      // Wait longer for WebSocket data to arrive
-      console.log('Waiting for WebSocket data...');
-      await page.waitForTimeout(5000);
-      
-      await gameDisplay.waitForContent();
-
-      // Player data from fullGame fixture should be visible in players section
+      // Player data from the mocked state should be visible in players section
       expect(await gameDisplay.playersSectionContains('Alice')).toBe(true);
       expect(await gameDisplay.playersSectionContains('Bob')).toBe(true);
       expect(await gameDisplay.playersSectionContains('Charlie')).toBe(true);
     });
 
-    // NOTE: This test requires WebSocket game state which may not load in test environment
-    test.skip('should display company data from state', async ({ page, gameDisplay, createGame }) => {
-      await createGame('CompanyDataGame', 'fullGame');
+    // Company data is delivered by the mocked WebSocket state.
+    test('should display company data from state', async ({ page, gameDisplay }) => {
+      await mockWebSocketState(page, fullGameCompaniesState);
 
       // Navigate directly to game
       await gameDisplay.gotoGame('CompanyDataGame');
 
-      await gameDisplay.waitForDashboard();
-      
-      // Wait for WebSocket data to arrive
-      await page.waitForTimeout(5000);
-      
-      await gameDisplay.waitForContent();
-
-      // Company data from fullGame fixture should be visible in companies section
+      // Company data from the mocked state should be visible in companies section
       expect(await gameDisplay.companiesSectionContains('BnO')).toBe(true);
       expect(await gameDisplay.companiesSectionContains('PRR')).toBe(true);
     });
@@ -360,10 +337,10 @@ test.describe('Session Flow: Initial User Experience', () => {
           { owner: 'POOL', company: 'TestCorp', count: 5 }
         ],
         bankSize: 12000,
-        currency: '$',
-        round: 'OR',
+        currency: '$' as const,
+        round: 'OR' as const,
         roundNumber: 3,
-        roundingMethod: 'default',
+        roundingMethod: 'default' as const,
         companyCredits: true,
         sharesToBank: false
       };
@@ -410,20 +387,41 @@ test.describe('Session Flow: Initial User Experience', () => {
       await expect(gameSelector.page.locator('.dashboard-header')).toBeVisible();
     });
 
-    // NOTE: This test requires WebSocket games list which may not load in test environment
-    test.skip('complete flow: with saved games', async ({ gameSelector, gameDisplay, createGame }) => {
-      // Setup: Create multiple games
-      await createGame('SavedGame1', 'minimal');
-      await createGame('SavedGame2', 'fullGame');
+    // The whole flow runs against one mocked socket endpoint: it answers
+    // `list_games` while the selector page is open, and pushes the game
+    // state once the URL carries a `game` param (i.e. the dashboard socket).
+    test('complete flow: with saved games', async ({ page, gameSelector, gameDisplay }) => {
+      const savedGames = ['SavedGame1', 'SavedGame2'];
+      const savedGameState: GameState = {
+        ...fullMockState,
+        gameName: 'SavedGame2',
+      };
+
+      await page.routeWebSocket(/\/ws/, (ws) => {
+        const url = new URL(page.url());
+        if (url.searchParams.has('game')) {
+          ws.onMessage(() => {});
+          ws.send(JSON.stringify({ type: 'state', payload: savedGameState }));
+          return;
+        }
+        ws.onMessage((message) => {
+          const raw = typeof message === 'string' ? message : JSON.stringify(message);
+          try {
+            if (JSON.parse(raw).type === 'list_games') {
+              ws.send(JSON.stringify({ type: 'games_list', payload: savedGames }));
+            }
+          } catch {
+            // Ignore client frames we can't parse — only list_games matters.
+          }
+        });
+      });
 
       // User opens app
       await gameSelector.goto();
       await gameSelector.waitForGamesList();
 
       // Sees list of saved games
-      const gameNames = await gameSelector.getGameNames();
-      expect(gameNames).toContain('SavedGame1');
-      expect(gameNames).toContain('SavedGame2');
+      await expect(gameSelector.gameButtons).toHaveCount(2);
 
       // User selects a game from the list
       await gameSelector.selectGameFromList('SavedGame2');
@@ -433,10 +431,8 @@ test.describe('Session Flow: Initial User Experience', () => {
       await gameDisplay.gotoGame('SavedGame2');
 
       // Game display loads with data
-      await gameDisplay.waitForDashboard();
       await expect(gameDisplay.gameName).toContainText('SavedGame2');
-      await gameDisplay.waitForContent();
-      await expect(gameDisplay.playersSection).toContainText('Alice'); // From fullGame
+      await expect(gameDisplay.playersSection).toContainText('Alice');
     });
 
     test('complete flow: URL direct access', async ({ gameDisplay, createGame }) => {
@@ -502,8 +498,13 @@ test.describe('Session Flow: Initial User Experience', () => {
       await expect(gameSelector.page.locator('.dashboard-header')).toBeVisible();
     });
 
-    test('should handle special characters in name', async ({ gameSelector, gameDisplay, createGame }) => {
-      await createGame('Test@#$Game', 'minimal');
+    test('should handle special characters in name', async ({ page, gameSelector, gameDisplay }) => {
+      // The backend sanitizes game names (alphanumerics, space, _ -) and
+      // filters everything else out of games_list, so a real backend list can
+      // never deliver 'Test@#$Game'. The frontend contract — render a listed
+      // name as-is and URL-encode it on navigation — is verified via the
+      // mocked list instead.
+      await mockGamesList(page, ['Test@#$Game']);
 
       await gameSelector.goto();
       await gameSelector.waitForGamesList();

@@ -1,8 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { GameWebSocketClient } from '$lib/websocket';
-  import { gamesList, connectionStatus } from '$lib/stores';
-  
+
   interface Props {
     onSelect: (gameName: string) => void;
     host?: string;
@@ -11,31 +9,83 @@
 
   let { onSelect, host = 'localhost', port = 8080 }: Props = $props();
 
+  type ListStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
+
   let gameName = $state('');
   let error = $state('');
-  let wsClient: GameWebSocketClient | null = null;
   let selectedGame = $state('');
 
+  // The listing socket is private to this component: the global stores
+  // (connectionStatus/errorMessage) must only ever reflect the dashboard
+  // client in +page.svelte, never this list request.
+  let status = $state<ListStatus>('connecting');
+  let games = $state<string[]>([]);
+
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let destroyed = false;
+
+  function scheduleReconnect() {
+    if (destroyed || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectListSocket();
+    }, 3000);
+  }
+
+  function connectListSocket() {
+    if (destroyed) return;
+    // A live or pending socket already serves the list request; opening a
+    // second one would double the list_games traffic per selector mount.
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    status = 'connecting';
+    try {
+      ws = new WebSocket(`ws://${host}:${port}/ws?game=${encodeURIComponent('_list')}`);
+    } catch {
+      status = 'error';
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = () => {
+      status = 'connected';
+      ws?.send(JSON.stringify({ type: 'list_games', payload: null }));
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.type === 'games_list' && Array.isArray(message.payload)) {
+          games = message.payload;
+        }
+      } catch {
+        // Not JSON — the list socket only cares about games_list frames.
+      }
+    };
+
+    ws.onclose = () => {
+      status = 'disconnected';
+      scheduleReconnect();
+    };
+
+    ws.onerror = () => {
+      status = 'error';
+    };
+  }
+
   function submitGame() {
-    console.log('[DEBUG] submitGame called');
     const nameToUse = selectedGame || gameName.trim();
-    console.log('[DEBUG] nameToUse:', nameToUse);
-    console.log('[DEBUG] onSelect function:', onSelect);
     if (!nameToUse) {
       error = 'Please enter or select a game name';
       return;
     }
     error = '';
-    console.log('[DEBUG] GameSelector: calling onSelect with:', nameToUse);
-    if (onSelect) {
-      onSelect(nameToUse);
-    } else {
-      console.error('[DEBUG] onSelect is not defined!');
-    }
+    onSelect(nameToUse);
   }
 
   function handleSubmit(e: Event) {
-    console.log('[DEBUG GameSelector] handleSubmit called');
     e.preventDefault();
     submitGame();
   }
@@ -47,24 +97,25 @@
   }
 
   onMount(() => {
-    // Connect with a dummy game name just to fetch the list
-    wsClient = new GameWebSocketClient(host, port, '_list');
-    wsClient.connect();
-    
-    // Request games list when connected
-    const unsubscribe = connectionStatus.subscribe((status: string) => {
-      if (status === 'connected') {
-        wsClient?.requestGamesList();
-      }
-    });
-
-    return () => {
-      unsubscribe();
-    };
+    connectListSocket();
   });
 
   onDestroy(() => {
-    wsClient?.disconnect();
+    destroyed = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (ws) {
+      // Detach handlers before close so no onclose can arm a reconnect
+      // behind our back after the component is gone.
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.close();
+      ws = null;
+    }
   });
 </script>
 
@@ -74,27 +125,27 @@
     <p class="instructions">
       Select an existing game or enter a game name to connect.
     </p>
-    
-    <div class="connection-status" data-status={$connectionStatus}>
-      <span class="status-dot" class:connected={$connectionStatus === 'connected'} class:connecting={$connectionStatus === 'connecting'} class:error={$connectionStatus === 'error'}></span>
+
+    <div class="connection-status" data-status={status}>
+      <span class="status-dot" class:connected={status === 'connected'} class:connecting={status === 'connecting'} class:error={status === 'error'}></span>
       <span class="status-text">
-        {#if $connectionStatus === 'connecting'}
+        {#if status === 'connecting'}
           Connecting...
-        {:else if $connectionStatus === 'connected'}
+        {:else if status === 'connected'}
           Connected
-        {:else if $connectionStatus === 'error'}
+        {:else if status === 'error'}
           Connection Error
         {:else}
           Disconnected
         {/if}
       </span>
     </div>
-    
-    {#if $gamesList.length > 0}
+
+    {#if games.length > 0}
       <div class="games-list">
         <h3>Saved Games</h3>
         <div class="games-grid">
-          {#each $gamesList as game}
+          {#each games as game}
             <button
               class="game-btn"
               class:selected={selectedGame === game}
@@ -105,7 +156,7 @@
           {/each}
         </div>
       </div>
-    {:else if $connectionStatus === 'connecting'}
+    {:else if status === 'connecting'}
       <div class="loading">Loading saved games...</div>
     {:else}
       <div class="no-games">
@@ -113,7 +164,7 @@
         <p class="hint">Create a game using the TUI first.</p>
       </div>
     {/if}
-    
+
     <div class="form-container">
       <div class="input-group">
         <label for="gameName">Or enter game name:</label>
@@ -126,15 +177,12 @@
           onkeydown={(e) => e.key === 'Enter' && submitGame()}
         />
       </div>
-      
+
       {#if error}
         <div class="error">{error}</div>
       {/if}
-      
-      <button type="button" class="primary" onclick={() => {
-        console.log('[DEBUG] Button onclick triggered');
-        submitGame();
-      }}>
+
+      <button type="button" class="primary" onclick={submitGame}>
         {#if selectedGame}
           Load {selectedGame}
         {:else}

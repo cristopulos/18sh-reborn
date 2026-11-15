@@ -479,3 +479,23 @@ export async function mockWebSocketState(
     });
   });
 }
+
+/**
+ * Mock the games-list handshake used by the GameSelector: the page connects
+ * with a dummy game name and sends `{ type: 'list_games' }`; the mock answers
+ * with a `games_list` payload. No real backend connection is made.
+ */
+export async function mockGamesList(page: Page, games: string[]): Promise<void> {
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    ws.onMessage((message) => {
+      const raw = typeof message === 'string' ? message : JSON.stringify(message);
+      try {
+        if (JSON.parse(raw).type === 'list_games') {
+          ws.send(JSON.stringify({ type: 'games_list', payload: games }));
+        }
+      } catch {
+        // Ignore client frames we can't parse — only list_games matters here.
+      }
+    });
+  });
+}

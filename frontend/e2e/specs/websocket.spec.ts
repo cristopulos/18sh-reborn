@@ -1,4 +1,6 @@
 import { test, expect } from '../fixtures/test';
+import type { GameState } from '../../src/lib/types';
+import { fullMockState, mockWebSocketState, mockGamesList } from '../fixtures/mock-state';
 
 test.describe('WebSocket Connection', () => {
   test.beforeEach(async ({ cleanupGames }) => {
@@ -11,37 +13,30 @@ test.describe('WebSocket Connection', () => {
 
   test('should show connecting status initially', async ({ gameDisplay, createGame }) => {
     await createGame('ConnectTest', 'minimal');
-    
+
     await gameDisplay.gotoGame('ConnectTest');
 
     // Connection status should be visible
     await expect(gameDisplay.connectionStatus).toBeVisible();
   });
 
-  // NOTE: This test requires WebSocket game state which may not load in test environment
-  test.skip('should receive and display game state via WebSocket', async ({ 
-    gameDisplay, 
-    createGame 
-  }) => {
-    await createGame('WsStateGame', 'fullGame');
+  // State delivery is mocked end-to-end through page.routeWebSocket (same
+  // pattern as phase-e-display.spec.ts): no backend data-dir dependency, but
+  // the full client pipeline (socket → client → store → dashboard) is real.
+  test('should receive and display game state via WebSocket', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullMockState);
     await gameDisplay.gotoGame('WsStateGame');
-
-    // Wait for content to load from WebSocket
-    await gameDisplay.waitForContent();
 
     // Verify game data was received
     await expect(gameDisplay.playersSection).toContainText('Alice');
     await expect(gameDisplay.playersSection).toContainText('Bob');
   });
 
-  // NOTE: This test requires WebSocket games list which may not load in test environment
-  test.skip('should display games list via WebSocket request', async ({ 
-    gameSelector, 
-    createGame 
-  }) => {
-    // Create games to be listed
-    await createGame('ListedGame1', 'minimal');
-    await createGame('ListedGame2', 'minimal');
+  // The games list is mocked at the socket level: the selector sends its
+  // `list_games` request and the mock answers with a `games_list` payload,
+  // making the list rendering deterministic without a real backend.
+  test('should display games list via WebSocket request', async ({ page, gameSelector }) => {
+    await mockGamesList(page, ['ListedGame1', 'ListedGame2']);
 
     await gameSelector.goto();
     await gameSelector.waitForGamesList();
@@ -50,33 +45,32 @@ test.describe('WebSocket Connection', () => {
     await expect(gameSelector.gameButtons).toHaveCount(2);
   });
 
-  // NOTE: This test requires WebSocket connection and button clicks which may not work in test environment
-  test.skip('should update when game state changes on backend', async ({ 
-    gameDisplay, 
-    createGame,
-    page 
-  }) => {
-    await createGame('UpdateTestGame', 'minimal');
+  // The state update on "refresh" is served by the mock: the first socket
+  // connection carries the initial state, the reconnection triggered by the
+  // Refresh button carries the update — the same contract the real backend
+  // provides on reconnect, without touching any data files.
+  test('should update when game state changes on backend', async ({ page, gameDisplay }) => {
+    const initialState: GameState = { ...fullMockState, players: { ...fullMockState.players } };
+    const updatedState: GameState = {
+      ...initialState,
+      players: { ...initialState.players, Dave: { name: 'Dave', cash: 500, income: 0, color: '#e67e22' } },
+    };
+
+    let connections = 0;
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      connections += 1;
+      const payload = connections === 1 ? initialState : updatedState;
+      ws.onMessage(() => {});
+      ws.send(JSON.stringify({ type: 'state', payload }));
+    });
+
     await gameDisplay.gotoGame('UpdateTestGame');
 
     // Wait for initial state
-    await gameDisplay.waitForContent();
+    await expect(gameDisplay.playersSection).toContainText('Alice');
 
-    // Modify the game file directly to simulate backend update
-    const fs = await import('fs');
-    const path = await import('path');
-    const dataDir = path.resolve(__dirname, '../../../../data');
-    const gamePath = path.join(dataDir, 'UpdateTestGame.json');
-    
-    const gameData = JSON.parse(fs.readFileSync(gamePath, 'utf8'));
-    gameData.players.Dave = { name: 'Dave', cash: 500, income: 0 };
-    fs.writeFileSync(gamePath, JSON.stringify(gameData, null, 2));
-
-    // Trigger a refresh
+    // Trigger a refresh (forces a reconnect → second mocked connection)
     await gameDisplay.clickRefresh();
-
-    // Wait for reconnection and content to update
-    await gameDisplay.waitForContent();
 
     // The updated data should appear after reconnect
     await expect(gameDisplay.playersSection).toContainText('Dave');

@@ -17,8 +17,8 @@ This feature implements the *zipper* private company auction that is a staple of
    * has **no bids** (unlocking it for the next player),
    * has **multiple bids** (pauses the auction – the resolver must decide a winner).
 5. **Priority Deal** – After every transaction the priority deal (next dealer) is set to the player on the right (clockwise) of the last buyer.
-5. **Resolve** – When an auction pauses due to multiple bids, a resolver calls `resolve <player> <amount>` to decide the winner and the amount. The paid amount is transferred from the player’s cash, the offer company is marked as sold and the cascade continues.
-6. **Force End** – At any point you can abort the auction with `force_end_auction`, which immediately marks the auction as finished and sets the priority deal to the right of the last buyer.
+6. **Resolve** – When an auction pauses due to multiple bids, a resolver calls `resolve <player> <amount>` to decide the winner and the amount. The paid amount is transferred from the player’s cash, the offer company is marked as sold and the cascade continues.
+7. **Force End** – At any point you can abort the auction with `force_end_auction`, which immediately marks the auction as finished and sets the priority deal to the right of the last buyer.
 
 ---
 
@@ -27,7 +27,7 @@ This feature implements the *zipper* private company auction that is a staple of
 |---------|--------|--------------|
 | `set_order` | `set_order <p1> <p2> …` | Sets the clockwise turn order and first priority dealer. |
 | `start_auction` | `start_auction` | Loads the private companies for the current variant and begins the auction. |
-| `buy` | `buy` or `buy <company>` | Buys the cheapest unsold private at face value. If no company name, defaults to the current offer (cheapest). |
+| `buy` | `buy` | Buys the cheapest unsold private at face value (extra arguments are ignored). |
 | `bid` | `bid <amount> <company>` | Places a bid on a specified private (must be >= `FaceValue +5`, increments of 5). |
 | `pass` | `pass` | Passes the current player’s turn. When all non‑bidders have passed and no new bids are placed, the next private is processed automatically. |
 | `resolve` | `resolve <player> <amount>` | Finalises a paused auction, awarding the company to the supplied player if the amount ≥ highest bid. Buys trigger cascade logic after resolution. |

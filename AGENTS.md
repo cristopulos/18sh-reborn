@@ -5,9 +5,10 @@ Quick reference for AI assistants working on this codebase.
 ## Project Structure
 
 **Monorepo with two main packages:**
-- `backend-go/` - Go TUI application + WebSocket server
+- `backend-go/` - Go TUI application + WebSocket server (canonical)
 - `frontend/` - SvelteKit 5 web display (read-only, consumes WebSocket)
-- `backend/` - Node.js legacy (deprecated, ignore for new work)
+
+(The legacy Node.js `backend/` was deleted on 2026-11-15; git history preserves it.)
 
 ## Essential Commands
 
@@ -48,7 +49,7 @@ npm run test:e2e        # Playwright tests
 - `domain/entity/` - Player, Company, Share structs
 - `infrastructure/` - WebSocket hub, JSON persistence, logging
 - `ui/tui/` - Terminal UI (tview framework)
-- `testing/` - Test framework with fluent assertions
+- `testutil/` - Test helpers (fluent assertions)
 
 **Frontend (`frontend/src/lib/`):**
 - `stores.ts` - Svelte 5 runes-based state management
@@ -67,7 +68,7 @@ Commands are parsed in `backend-go/internal/domain/game/parser.go`:
 1. Add `CmdNewCommand` constant in `commands.go`
 2. Add parsing logic in `parser.go` `ParseCommandParts()`
 3. Add handler in `game_service.go` `executeCommand()` switch
-4. Add test in `internal/testing/`
+4. Add test in `internal/application/` (co-located, `package application_test`)
 
 ### Game Variants & Colors
 - 7 variants: 1846, 18USA, 18Mex, 1849, 1862, 1830, 1889 Shikkoku
@@ -83,8 +84,9 @@ Commands are parsed in `backend-go/internal/domain/game/parser.go`:
 
 ### Testing
 ```go
-// Test pattern (from internal/testing/)
-tc := testing.NewContext(t)
+// Test pattern (from internal/testutil/; scenario tests live in
+// internal/application/ next to the code they exercise)
+tc := testutil.NewContext(t)
 tc.Execute("player Alice 600")
 tc.Execute("PRR float 0 10")
 tc.Assert().

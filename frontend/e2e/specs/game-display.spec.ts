@@ -1,4 +1,25 @@
 import { test, expect } from '../fixtures/test';
+import type { GameState } from '../../src/lib/types';
+import { fullMockState, mockWebSocketState } from '../fixtures/mock-state';
+
+// fullGame-shaped mock states served straight over the mocked socket: same
+// data the real 'fullGame' fixture writes to disk, but deterministic and
+// backend-independent (same pattern as phase-e-display.spec.ts).
+const fullGamePlayersState: GameState = {
+  ...fullMockState,
+  players: {
+    ...fullMockState.players,
+    Charlie: { name: 'Charlie', cash: 400, income: 0, color: '#16a085' },
+  },
+};
+
+const fullGameCompaniesState: GameState = {
+  ...fullMockState,
+  companies: {
+    ...fullMockState.companies,
+    BnO: { name: 'BnO', cash: 1000, value: 100, shareSize: 10, income: 50, lastRevenue: 0 },
+  },
+};
 
 test.describe('Game Display', () => {
   test.beforeEach(async ({ cleanupGames }) => {
@@ -21,31 +42,21 @@ test.describe('Game Display', () => {
     await expect(gameDisplay.connectionStatus).toBeVisible();
   });
 
-  // NOTE: This test requires WebSocket game state which may not load in test environment
-  test.skip('should display dashboard sections', async ({ 
-    gameDisplay,
-    createGame 
-  }) => {
-    await createGame('DashboardTestGame', 'fullGame');
+  // Dashboard sections are fed by the mocked WebSocket state.
+  test('should display dashboard sections', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullMockState);
     await gameDisplay.gotoGame('DashboardTestGame');
-
-    // Wait for game state to load before checking sections
-    await gameDisplay.waitForContent();
 
     await expect(gameDisplay.playersSection).toBeVisible();
     await expect(gameDisplay.companiesSection).toBeVisible();
     await expect(gameDisplay.holdingsSection).toBeVisible();
   });
 
-  // NOTE: This test requires WebSocket game state which may not load in test environment
-  test.skip('should display round information', async ({ gameDisplay, createGame }) => {
-    await createGame('RoundTestGame', 'fullGame');
+  // Round information comes from the mocked state (fullMockState is in OR 3).
+  test('should display round information', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullMockState);
     await gameDisplay.gotoGame('RoundTestGame');
 
-    // Wait for game state to load
-    await gameDisplay.waitForContent();
-
-    // Full game starts in OR 2
     await expect(gameDisplay.round).toBeVisible();
     await expect(gameDisplay.round).toContainText('OR');
   });
@@ -58,42 +69,36 @@ test.describe('Game Display', () => {
     await expect(gameDisplay.settingsButton).toBeVisible();
   });
 
-  // NOTE: This test is skipped due to a known issue with Svelte 5 onclick handlers
-  // not working properly in Playwright test environment.
-  test.skip('should open settings panel when settings button clicked', async ({ 
-    gameDisplay, 
-    createGame 
-  }) => {
-    await createGame('SettingsTestGame', 'fullGame');
+  // Svelte 5 onclick handlers work under Playwright; the mocked state keeps
+  // the dashboard rendered so the settings button is clickable. Wait for the
+  // data-driven render (players section only exists after hydration) before
+  // clicking — a click on the SSR shell would be lost.
+  test('should open settings panel when settings button clicked', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullMockState);
     await gameDisplay.gotoGame('SettingsTestGame');
 
+    await expect(gameDisplay.playersSection).toBeVisible();
     await gameDisplay.clickSettings();
 
     await expect(gameDisplay.page.locator('.settings-panel')).toBeVisible();
     await expect(gameDisplay.page.locator('.settings-panel')).toContainText('Game Settings');
   });
 
-  // NOTE: This test requires WebSocket game state which may not load in test environment
-  test.skip('should display player data in Players section', async ({ gameDisplay, createGame }) => {
-    await createGame('PlayerDataGame', 'fullGame');
+  // Player data comes from the mocked state.
+  test('should display player data in Players section', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullGamePlayersState);
     await gameDisplay.gotoGame('PlayerDataGame');
 
-    // Wait for content to load
-    await gameDisplay.waitForContent();
-
-    // Should show player names from the full game in players section
+    // Should show player names from the mocked state in players section
     expect(await gameDisplay.playersSectionContains('Alice')).toBe(true);
     expect(await gameDisplay.playersSectionContains('Bob')).toBe(true);
     expect(await gameDisplay.playersSectionContains('Charlie')).toBe(true);
   });
 
-  // NOTE: This test requires WebSocket game state which may not load in test environment
-  test.skip('should display company data in Companies section', async ({ gameDisplay, createGame }) => {
-    await createGame('CompanyDataGame', 'fullGame');
+  // Company data comes from the mocked state.
+  test('should display company data in Companies section', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullGameCompaniesState);
     await gameDisplay.gotoGame('CompanyDataGame');
-
-    // Wait for content to load
-    await gameDisplay.waitForContent();
 
     // Should show company names in companies section
     expect(await gameDisplay.companiesSectionContains('BnO')).toBe(true);

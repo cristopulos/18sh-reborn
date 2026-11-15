@@ -2,15 +2,7 @@
   import type { Player } from '../types';
   import { bankRemaining, gameState, playerShorts, playerShortLiability, highlightTarget } from '../stores';
   import { certRuleInfo } from '../rulesProfile';
-
-  // Convert hex color to rgba background with 15% opacity
-  function getBackgroundColor(hexColor: string): string {
-    // Parse hex color
-    const r = parseInt(hexColor.slice(1, 3), 16);
-    const g = parseInt(hexColor.slice(3, 5), 16);
-    const b = parseInt(hexColor.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, 0.15)`;
-  }
+  import { hexToRgbaBackground } from '../companyColors';
 
   interface ShortDisplay {
     company: string;
@@ -63,6 +55,14 @@
 
     const result: PlayerDisplay[] = [];
 
+    // (owner|company) pairs already carried by the `shorts` structure, so the
+    // matching legacy negative share counts are not netted in a second time.
+    const legacyCovered = new Set(
+      (state.shorts ?? [])
+        .filter((s) => s.count > 0)
+        .map((s) => `${s.owner}|${s.company}`)
+    );
+
     for (const [name, player] of Object.entries(state.players)) {
       let shareValue = 0;
 
@@ -71,6 +71,15 @@
           const company = state.companies?.[share.company];
           if (company) {
             // Legacy short positions arrive as negative counts and net in here.
+            // Skip a legacy negative count that is also present in `shorts` —
+            // its liability is subtracted below exactly once (same dedupe as
+            // collectShortPositions in stores.ts), otherwise it counts twice.
+            if (
+              (share.count ?? 0) < 0 &&
+              legacyCovered.has(`${share.owner}|${share.company}`)
+            ) {
+              continue;
+            }
             shareValue += company.value * (share.count ?? 0);
           }
         }
@@ -136,7 +145,7 @@
       </thead>
       <tbody>
         {#each players as { name, player, shareValue, total, shorts, shortLiability, certCount, overCertLimit }}
-          {@const bgColor = getBackgroundColor(player.color || '#888888')}
+          {@const bgColor = hexToRgbaBackground(player.color || '#888888')}
           {@const textColor = player.color || '#666666'}
           {@const isHighlighted = highlightedPlayer === name}
           {@const isBankrupt = player.bankrupt === true}

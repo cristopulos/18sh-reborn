@@ -9,12 +9,32 @@ export class GameWebSocketClient {
   private reconnectInterval: number = 3000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private messageQueue: string[] = [];
+  private disposed: boolean = false;
 
   constructor(host: string = 'localhost', port: number = 8080, gameName: string = 'default') {
     this.url = `ws://${host}:${port}/ws?game=${encodeURIComponent(gameName)}`;
   }
 
   connect(): void {
+    // Never open a socket on a disposed client (prevents zombie reconnects
+    // after disconnect/destroy).
+    if (this.disposed) return;
+
+    // Reconnect paths are mutually exclusive: at most one pending timer and
+    // one live socket at a time.
+    if (this.ws) {
+      if (
+        this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING
+      ) {
+        return; // already have a live/pending socket
+      }
+      // Stale socket (CLOSING/CLOSED): detach handlers and replace it.
+      this.detachSocketHandlers();
+      this.ws.close();
+      this.ws = null;
+    }
+
     connectionStatus.set('connecting');
     errorMessage.set('');
 
@@ -22,7 +42,7 @@ export class GameWebSocketClient {
       this.ws = new WebSocket(this.url);
 
       this.ws.onopen = () => {
-        console.log('WebSocket connected');
+        console.debug('WebSocket connected');
         connectionStatus.set('connected');
         errorMessage.set('');
         // Process any queued messages
@@ -33,10 +53,8 @@ export class GameWebSocketClient {
       };
 
       this.ws.onmessage = (event) => {
-        console.log('[WS] Received message:', event.data);
         try {
           const message: WebSocketMessage = JSON.parse(event.data);
-          console.log('[WS] Parsed message type:', message.type);
           this.handleMessage(message);
         } catch (err) {
           console.error('Failed to parse message:', err);
@@ -44,7 +62,10 @@ export class GameWebSocketClient {
       };
 
       this.ws.onclose = (event) => {
-        console.log('WebSocket disconnected:', event.code, event.reason);
+        // A deliberate disconnect() detaches this handler before closing,
+        // so any onclose that still fires must be an unexpected drop.
+        if (this.disposed) return;
+        console.debug('WebSocket disconnected:', event.code, event.reason);
         connectionStatus.set('disconnected');
         this.scheduleReconnect();
       };
@@ -81,22 +102,36 @@ export class GameWebSocketClient {
   }
 
   private scheduleReconnect(): void {
+    if (this.disposed) return;
     if (this.reconnectTimer) return;
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      console.log('Attempting to reconnect...');
+      console.debug('Attempting to reconnect...');
       this.connect();
     }, this.reconnectInterval);
   }
 
+  private detachSocketHandlers(): void {
+    if (!this.ws) return;
+    // Null out handlers BEFORE close() so the socket's onclose cannot fire
+    // and arm a reconnect timer behind our back.
+    this.ws.onopen = null;
+    this.ws.onmessage = null;
+    this.ws.onclose = null;
+    this.ws.onerror = null;
+  }
+
   disconnect(): void {
+    this.disposed = true;
+
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
 
     if (this.ws) {
+      this.detachSocketHandlers();
       this.ws.close();
       this.ws = null;
     }
@@ -105,7 +140,15 @@ export class GameWebSocketClient {
   forceReconnect(): void {
     console.log('Force reconnecting...');
     this.disconnect();
-    setTimeout(() => this.connect(), 100);
+    // disconnect() marks the client disposed so no onclose-driven reconnect
+    // can race us; re-arm for the deliberate reconnect below. Reuse
+    // reconnectTimer so only one pending reconnect can exist at a time.
+    this.disposed = false;
+    if (this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, 100);
   }
 
   send(message: string): void {

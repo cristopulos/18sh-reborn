@@ -9,7 +9,9 @@ const __dirname = path.dirname(__filename);
 // Get the project root (parent of frontend)
 const projectRoot = path.resolve(__dirname, '..');
 const backendDir = path.join(projectRoot, 'backend-go');
-const dataDir = path.join(projectRoot, 'data');
+// Dedicated data directory for e2e runs: the real TUI saves live in
+// ../data — tests must never read or delete those.
+const dataDir = path.join(projectRoot, 'data-e2e');
 
 /**
  * @see https://playwright.dev/docs/test-configuration
@@ -19,15 +21,16 @@ export default defineConfig({
   
   // Run tests sequentially to prevent game file conflicts
   fullyParallel: false,
-  
+
   // Fail the build on CI if you accidentally left test.only in the source code
   forbidOnly: !!process.env.CI,
-  
+
   // Retry on CI only
   retries: process.env.CI ? 2 : 0,
-  
-  // Opt out of parallel tests on CI
-  workers: process.env.CI ? 1 : undefined,
+
+  // Always sequential: spec files share the data-e2e/ dir and each file's
+  // cleanup wipes it — parallel workers race on it (observed flake).
+  workers: 1,
   
   // Reporter to use
   reporter: 'list',

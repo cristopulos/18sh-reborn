@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
-  import { page } from '$app/stores';
+  import { onMount } from 'svelte';
+  import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { GameWebSocketClient } from '../lib/websocket';
-  import { gameState, connectionStatus, errorMessage } from '../lib/stores';
+  import { gameState, connectionStatus } from '../lib/stores';
   import { settings } from '../lib/stores/settings';
   import GameSelector from '../lib/components/GameSelector.svelte';
   import GameDashboard from '../lib/components/GameDashboard.svelte';
@@ -11,23 +11,26 @@
 
   import '../app.css';
 
-  let wsClient: GameWebSocketClient | null = $state(null);
+  // Not $state: only used in event handlers, and writing it inside the
+  // $effect below would re-trigger that effect (it reads gameName etc.).
+  let wsClient: GameWebSocketClient | null = null;
   let showSettings = $state(false);
 
   // Get game name from URL path or query param
-  let gameName = $derived($page.params.game ?? $page.url.searchParams.get('game') ?? '');
-  let wsHost = $derived($page.url.searchParams.get('host') ?? 'localhost');
-  let wsPort = $derived(parseInt($page.url.searchParams.get('port') ?? '8080', 10));
+  let gameName = $derived(page.params.game ?? page.url.searchParams.get('game') ?? '');
+  let wsHost = $derived(page.url.searchParams.get('host') ?? 'localhost');
+  let wsPort = $derived.by(() => {
+    const parsed = parseInt(page.url.searchParams.get('port') ?? '8080', 10);
+    // Empty or malformed ?port= values parse to NaN — fall back to the default.
+    return Number.isNaN(parsed) ? 8080 : parsed;
+  });
   let hasGameParam = $derived(!!gameName);
 
   async function connectToGame(name: string) {
-    console.log('[DEBUG +page] connectToGame called with:', name);
-    
     // Update URL with new game name using SvelteKit navigation
-    const currentUrl = new URL($page.url);
+    const currentUrl = new URL(page.url);
     currentUrl.searchParams.set('game', name);
-    console.log('[DEBUG +page] Navigating to:', currentUrl.toString());
-    
+
     // Use SvelteKit goto for client-side navigation
     await goto(currentUrl.toString(), { replaceState: false });
   }
@@ -39,15 +42,28 @@
   onMount(() => {
     // Initialize settings (applies font size from localStorage)
     settings.init();
-    
-    if (gameName) {
-      wsClient = new GameWebSocketClient(wsHost, wsPort, gameName);
-      wsClient.connect();
-    }
   });
 
-  onDestroy(() => {
-    wsClient?.disconnect();
+  // Re-run whenever the selected game (or ws host/port) changes: on SPA
+  // navigation from the game selector the component is reused, so onMount
+  // would never re-run and no client would be created for the new game.
+  $effect(() => {
+    if (gameName) {
+      // Tear down any previous client before connecting the new one.
+      wsClient?.disconnect();
+      const client = new GameWebSocketClient(wsHost, wsPort, gameName);
+      wsClient = client;
+      client.connect();
+
+      return () => {
+        client.disconnect();
+        if (wsClient === client) wsClient = null;
+      };
+    } else {
+      // Back to the game selector: dispose the client.
+      wsClient?.disconnect();
+      wsClient = null;
+    }
   });
 </script>
 
