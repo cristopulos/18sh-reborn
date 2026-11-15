@@ -1,6 +1,7 @@
 package main
 
 import (
+	"18sh-backend/internal/infrastructure/logger"
 	"18sh-backend/internal/infrastructure/persistence"
 	"18sh-backend/internal/infrastructure/websocket"
 	"flag"
@@ -21,6 +22,13 @@ func main() {
 	flag.IntVar(&port, "p", 8080, "WebSocket server port")
 	flag.StringVar(&dataDir, "data-dir", "./data", "Data directory for game files")
 	flag.Parse()
+
+	// Initialize the file logger. Without this the hub's logger.Printf calls
+	// are silent no-ops in this binary (cmd/tui already does the same). A
+	// failure is non-fatal: keep serving with a stderr warning.
+	if err := logger.Init("./logs"); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: Failed to initialize logger: %v\n", err)
+	}
 
 	// Ensure data directory exists
 	if err := os.MkdirAll(dataDir, 0755); err != nil {

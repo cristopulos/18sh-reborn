@@ -18,13 +18,25 @@ type Message struct {
 	Payload interface{} `json:"payload"`
 }
 
+// broadcastMsg is a message queued for the hub's broadcast loop. gameName
+// scopes delivery: only clients registered for that game receive it. An
+// empty gameName means "fan out to every client" (e.g. the games list).
+type broadcastMsg struct {
+	gameName string
+	data     []byte
+}
+
 // Hub maintains the set of active clients and broadcasts messages
 type Hub struct {
 	clients    map[*Client]bool
-	broadcast  chan []byte
+	broadcast  chan broadcastMsg
 	register   chan *Client
 	unregister chan *Client
-	gameStates map[string]*game.State
+	// gameStates holds serialized state snapshots keyed by game name. The
+	// bytes are produced synchronously by BroadcastState while the TUI
+	// goroutine still owns the *game.State, so the hub goroutine never
+	// marshals a state another goroutine may be mutating.
+	gameStates map[string][]byte
 	repo       *persistence.Repository
 	mu         sync.RWMutex
 }
@@ -41,18 +53,38 @@ var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
 	CheckOrigin: func(r *http.Request) bool {
+		// TODO(deploy): allow-all is fine for this local dev tool, but any
+		// non-local deployment must restrict origins (e.g. compare r.Header
+		// "Origin" against a configured allow-list); otherwise any website
+		// can open a cross-origin WebSocket and drive/inspect games.
 		return true // Allow all origins for development
 	},
 }
 
+// WebSocket timings. Browsers answer protocol-level pings natively, so the
+// ping/pong keepalive needs no client-side support: the frontend's plain
+// WebSocket is kept alive and dead TCP connections are dropped.
+const (
+	// writeWait bounds every individual write so a stalled peer cannot block
+	// the writePump forever (a blocked writePump would also stall the hub's
+	// snapshot queueing for that client).
+	writeWait = 10 * time.Second
+	// pongWait is how long the server tolerates silence from a client. Any
+	// read (including the pong reply) extends it.
+	pongWait = 60 * time.Second
+	// pingPeriod must be shorter than pongWait so the reply always lands
+	// before the deadline expires.
+	pingPeriod = 50 * time.Second
+)
+
 // NewHub creates a new WebSocket hub
 func NewHub(repo *persistence.Repository) *Hub {
 	return &Hub{
-		broadcast:  make(chan []byte),
+		broadcast:  make(chan broadcastMsg),
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		clients:    make(map[*Client]bool),
-		gameStates: make(map[string]*game.State),
+		gameStates: make(map[string][]byte),
 		repo:       repo,
 	}
 }
@@ -62,24 +94,35 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case client := <-h.register:
+			// h.clients is shared with readers; every mutation takes the
+			// write lock.
+			h.mu.Lock()
 			h.clients[client] = true
-			logger.Printf("[HUB] Client registered for game: %s (total clients: %d)", client.gameName, len(h.clients))
+			clientCount := len(h.clients)
+			h.mu.Unlock()
+			logger.Printf("[HUB] Client registered for game: %s (total clients: %d)", client.gameName, clientCount)
 
-			// Try to load game state if not in memory
+			// Serve the latest serialized snapshot for this client's game,
+			// if one exists.
 			h.mu.RLock()
-			state, ok := h.gameStates[client.gameName]
+			snapshot, ok := h.gameStates[client.gameName]
 			h.mu.RUnlock()
 
 			if !ok {
 				logger.Printf("Game %s not in memory, trying to load from disk...", client.gameName)
-				// Try to load from disk
+				// Try to load from disk. The loaded state is fresh and owned
+				// by this goroutine, so marshaling here is safe; the result
+				// is stored as bytes for later clients.
 				if loadedState, err := h.repo.Load(client.gameName); err == nil {
 					logger.Printf("Successfully loaded game %s from disk", client.gameName)
-					h.mu.Lock()
-					h.gameStates[client.gameName] = loadedState
-					h.mu.Unlock()
-					state = loadedState
-					ok = true
+					if data, merr := json.Marshal(Message{Type: "state", Payload: loadedState}); merr == nil {
+						h.mu.Lock()
+						h.gameStates[client.gameName] = data
+						h.mu.Unlock()
+						snapshot, ok = data, true
+					} else {
+						logger.Printf("[HUB] Error marshaling state for game %s: %v", client.gameName, merr)
+					}
 				} else {
 					logger.Printf("Failed to load game %s from disk: %v", client.gameName, err)
 				}
@@ -87,46 +130,54 @@ func (h *Hub) Run() {
 				logger.Printf("Game %s found in memory", client.gameName)
 			}
 
-			// Send current state if available
-			if ok && state != nil {
+			// Send current state if available (already scoped to the
+			// client's own game via the gameStates key). Queueing goes
+			// through trySend so this send can never race with another
+			// goroutine closing client.send.
+			if ok && snapshot != nil {
 				logger.Printf("[HUB] Sending state to client for game: %s", client.gameName)
-				msg := Message{Type: "state", Payload: state}
-				data, err := json.Marshal(msg)
-				if err != nil {
-					logger.Printf("[HUB] Error marshaling state for game %s: %v", client.gameName, err)
+				if h.trySend(client, snapshot) {
+					logger.Printf("[HUB] State queued for client for game: %s", client.gameName)
 				} else {
-					logger.Printf("[HUB] State marshaled successfully, sending %d bytes to client channel", len(data))
-					select {
-					case client.send <- data:
-						logger.Printf("[HUB] State queued for client for game: %s", client.gameName)
-					case <-time.After(5 * time.Second):
-						logger.Printf("[HUB] ERROR: Timeout sending state to client for game: %s", client.gameName)
-					}
+					logger.Printf("[HUB] ERROR: Client unavailable while queueing state for game: %s", client.gameName)
 				}
 			} else {
 				if !ok {
 					logger.Printf("[HUB] No state available for game: %s", client.gameName)
 				} else {
-					logger.Printf("[HUB] State is nil for game: %s", client.gameName)
+					logger.Printf("[HUB] State is empty for game: %s", client.gameName)
 				}
 			}
 
 		case client := <-h.unregister:
-			if _, ok := h.clients[client]; ok {
+			h.mu.Lock()
+			_, known := h.clients[client]
+			if known {
 				delete(h.clients, client)
+			}
+			h.mu.Unlock()
+
+			if known {
 				close(client.send)
-				logger.Printf("[HUB] Client unregistered for game: %s (total clients: %d)", client.gameName, len(h.clients))
+				logger.Printf("[HUB] Client unregistered for game: %s", client.gameName)
 			} else {
 				logger.Printf("[HUB] Attempted to unregister unknown client for game: %s", client.gameName)
 			}
 
 		case message := <-h.broadcast:
+			// Hold the write lock for the whole fan-out: it covers both the
+			// map read and the "slow client" removal below.
+			h.mu.Lock()
 			clientCount := len(h.clients)
-			logger.Printf("[HUB] Broadcasting message to %d clients", clientCount)
+			logger.Printf("[HUB] Broadcasting message (game: %q) to %d clients", message.gameName, clientCount)
 			sentCount := 0
 			for client := range h.clients {
+				// Per-game filter: empty gameName fans out to everyone.
+				if message.gameName != "" && message.gameName != client.gameName {
+					continue
+				}
 				select {
-				case client.send <- message:
+				case client.send <- message.data:
 					sentCount++
 					logger.Printf("[HUB] Message queued for client (game: %s)", client.gameName)
 				default:
@@ -135,21 +186,44 @@ func (h *Hub) Run() {
 					delete(h.clients, client)
 				}
 			}
+			h.mu.Unlock()
 			logger.Printf("[HUB] Message sent to %d/%d clients", sentCount, clientCount)
 		}
 	}
 }
 
-// BroadcastState sends the current game state to all clients
+// trySend queues data for a single client. Every write to client.send that
+// can run concurrently with the hub loop goes through here so the hub mutex
+// serializes it with the unregister and slow-client close paths — a bare
+// `c.send <- data` from readPump could otherwise panic with "send on closed
+// channel" if the hub dropped the client in the meantime.
+//
+// Returns false when the client is already gone or its queue is full; in the
+// full case it is dropped exactly like the broadcast path drops slow clients.
+func (h *Hub) trySend(client *Client, data []byte) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if _, ok := h.clients[client]; !ok {
+		return false
+	}
+	select {
+	case client.send <- data:
+		return true
+	default:
+		logger.Printf("[HUB] Client channel full, closing (game: %s)", client.gameName)
+		close(client.send)
+		delete(h.clients, client)
+		return false
+	}
+}
+
+// BroadcastState sends the current game state to all clients subscribed to
+// the game. The state is marshaled synchronously (the caller — typically
+// the TUI goroutine — owns it at this moment) and the resulting snapshot is
+// stored for late joiners.
 func (h *Hub) BroadcastState(gameName string, state *game.State) {
 	logger.Printf("[BROADCAST] BroadcastState called for game: %s", gameName)
-
-	h.mu.Lock()
-	h.gameStates[gameName] = state
-	clientCount := len(h.clients)
-	h.mu.Unlock()
-
-	logger.Printf("[BROADCAST] Broadcasting to %d clients", clientCount)
 
 	msg := Message{Type: "state", Payload: state}
 	data, err := json.Marshal(msg)
@@ -158,9 +232,16 @@ func (h *Hub) BroadcastState(gameName string, state *game.State) {
 		return
 	}
 
+	h.mu.Lock()
+	h.gameStates[gameName] = data
+	clientCount := len(h.clients)
+	h.mu.Unlock()
+
+	logger.Printf("[BROADCAST] Broadcasting to %d clients", clientCount)
+
 	// Use goroutine to avoid blocking - ensures message is delivered
 	go func() {
-		h.broadcast <- data
+		h.broadcast <- broadcastMsg{gameName: gameName, data: data}
 		logger.Printf("[BROADCAST] State broadcast sent for game: %s", gameName)
 	}()
 }
@@ -180,9 +261,9 @@ func (h *Hub) BroadcastGamesList() {
 		return
 	}
 
-	// Use goroutine to avoid blocking
+	// Use goroutine to avoid blocking. Empty gameName = fan-out to all.
 	go func() {
-		h.broadcast <- data
+		h.broadcast <- broadcastMsg{gameName: "", data: data}
 		logger.Printf("[BROADCAST] Games list broadcast sent")
 	}()
 }
@@ -211,13 +292,14 @@ func (h *Hub) ServeWs(w http.ResponseWriter, r *http.Request) {
 		gameName: gameName,
 	}
 
-	// Start pump goroutines BEFORE registering to ensure they're ready to receive
+	// Start pump goroutines BEFORE registering. The read/write pumps only
+	// need to exist before the register send so an immediate reply is
+	// consumed; the register path queues the snapshot on the buffered (256)
+	// send channel, so no settling delay is needed — writePump may start
+	// draining at any time without losing the message.
 	go client.writePump()
 	go client.readPump()
 	logger.Printf("[SERVE] Pump goroutines started for game: %s", gameName)
-
-	// Give pumps a moment to start
-	time.Sleep(10 * time.Millisecond)
 
 	// Now register the client - this will trigger initial state send
 	client.hub.register <- client
@@ -231,6 +313,14 @@ func (c *Client) readPump() {
 		c.hub.unregister <- c
 		c.conn.Close()
 	}()
+
+	// Keepalive: the client must answer the protocol-level pings sent by
+	// writePump (browsers do this natively). Silence for pongWait tears the
+	// connection down, which frees the hub entry for a dead peer.
+	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	c.conn.SetPongHandler(func(string) error {
+		return c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
 
 	for {
 		_, message, err := c.conn.ReadMessage()
@@ -261,16 +351,16 @@ func (c *Client) handleListGames() {
 	games, err := c.hub.repo.ListGames()
 	if err != nil {
 		logger.Printf("Error listing games: %v", err)
-		// Return error to client
+		// Return error to client through the hub-serialized enqueue path.
 		msg := Message{Type: "error", Payload: err.Error()}
 		data, _ := json.Marshal(msg)
-		c.send <- data
+		c.hub.trySend(c, data)
 		return
 	}
 
 	msg := Message{Type: "games_list", Payload: games}
 	data, _ := json.Marshal(msg)
-	c.send <- data
+	c.hub.trySend(c, data)
 }
 
 func (c *Client) writePump() {
@@ -280,9 +370,14 @@ func (c *Client) writePump() {
 		c.conn.Close()
 	}()
 
+	ticker := time.NewTicker(pingPeriod)
+	defer ticker.Stop()
+
 	for {
 		select {
 		case message, ok := <-c.send:
+			// Bound the write so a stuck peer cannot wedge this goroutine.
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
 				logger.Printf("[WRITE] Client writePump: channel closed for game %s", c.gameName)
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
@@ -295,6 +390,16 @@ func (c *Client) writePump() {
 				return
 			}
 			logger.Printf("[WRITE] Client writePump: message sent successfully to game %s", c.gameName)
+
+		case <-ticker.C:
+			// Protocol-level ping: the browser answers it automatically and
+			// the pong handler in readPump extends the read deadline.
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				logger.Printf("[WRITE] Client writePump: ping error for game %s: %v", c.gameName, err)
+				return
+			}
+			logger.Printf("[WRITE] Client writePump: ping sent to game %s", c.gameName)
 		}
 	}
 }

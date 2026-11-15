@@ -193,16 +193,9 @@ func (a *App) showDeleteConfirm(pages *tview.Pages, list *tview.List, index int,
 	pages.AddPage("confirm", modal, true, true)
 }
 
-// Game variants
-var gameVariants = []string{
-	"1846",
-	"18USA",
-	"18Mex",
-	"1849",
-	"1862",
-	"1830",
-	"1889 Shikkoku",
-}
+// Game variants: derived from the rules-profile registry (the single source of
+// truth for the selectable variants).
+var gameVariants = game.VariantNames()
 
 // showNewGamePrompt prompts for new game name
 func (a *App) showNewGamePrompt(pages *tview.Pages) {
@@ -213,14 +206,20 @@ func (a *App) showNewGamePrompt(pages *tview.Pages) {
 		SetText(defaultName).
 		SetFieldWidth(30)
 
-	// Variant dropdown
+	// Variant dropdown (1846 stays the default selection).
 	variantIndex := 0
+	for i, variant := range gameVariants {
+		if variant == "1846" {
+			variantIndex = i
+			break
+		}
+	}
 	variantDropDown := tview.NewDropDown().
 		SetLabel("Game variant: ").
 		SetOptions(gameVariants, func(option string, index int) {
 			variantIndex = index
 		}).
-		SetCurrentOption(0)
+		SetCurrentOption(variantIndex)
 
 	form := tview.NewForm().
 		AddFormItem(input).
@@ -668,8 +667,12 @@ func (a *App) handleCommand(input string) {
 		a.showColorsModal()
 		return
 	case "variant", "v":
-		a.showVariantSelectorModal()
-		return
+		// Bare "variant" opens the selector; "variant 18USA" falls through to
+		// the parser so the documented direct form works from the TUI too.
+		if len(parts) == 1 {
+			a.showVariantSelectorModal()
+			return
+		}
 	}
 
 	// Build command
@@ -713,49 +716,59 @@ func (a *App) createHelpModal() tview.Primitive {
 	// Use TextView with color tags for proper syntax highlighting
 	// Note: color tags like [aqua] don't consume display space, so alignment is based on visible text only
 	helpText := "[yellow::b]18SH Commands[-:-:-]\n\n" +
-		"[green]PLAYERS[-]\n" +
-		"  [aqua]player[-] [yellow]NAME CASH[-]           Create player ([aqua]p[-])\n" +
-		"  [aqua]remove[-] [yellow]NAME[-]                Remove player\n\n" +
+		"[green]PLAYERS & CASH[-]\n" +
+		"  [aqua]player[-] [yellow]NAME CASH[-]          Create player ([aqua]p[-])\n" +
+		"  [aqua]remove[-] [yellow]NAME[-]               Remove player\n" +
+		"  [yellow]NAME[-] [aqua]cash[-] [yellow]AMOUNT[-]           Adjust cash ([yellow]+/-[-], relative)\n" +
+		"  [yellow]FROM[-] [aqua]give[-] [yellow]AMOUNT[-] [aqua]to[-] [yellow]TO[-]   Transfer cash\n" +
+		"  [yellow]NAME[-] [aqua]income[-] [yellow]AMOUNT[-]         Set OR income ([aqua]i[-])\n\n" +
 		"[green]COMPANIES[-]\n" +
-		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]  Float company (default 10 shares)\n" +
-		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]           Set share price ([aqua]val[-], [aqua]v[-])\n" +
+		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Float company ([aqua]f[-], default 10)\n" +
+		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]PRES[-]]    IPO par (market variants)\n" +
+		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set share price ([aqua]val[-], [aqua]v[-])\n" +
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Increase share size\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n\n" +
-		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]price[-] to company value)\n" +
-		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Buy shares\n" +
-		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]   Sell shares\n" +
-		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-][[yellow]@price[-]]      Short shares\n" +
-		"  [aqua]from[-] [yellow]SOURCE[-]                 Buy from treasury (with buys)\n\n" +
-		"[green]CASH[-]\n" +
-		"  [yellow]NAME[-] [aqua]cash[-] [yellow]AMOUNT[-]           Adjust cash ([yellow]+/-[-])\n" +
-		"  [yellow]FROM[-] [aqua]give[-] [yellow]AMOUNT[-] [aqua]to[-] [yellow]TO[-]  Transfer cash\n\n" +
-		"[green]INCOME[-]\n" +
-		"  [yellow]NAME[-] [aqua]income[-] [yellow]AMOUNT[-]         Set OR income\n\n" +
+		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
+		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
+		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +
+		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-][[yellow]@price[-]]       Short shares (18USA/trackers)\n" +
+		"  [aqua]from[-] [yellow]SOURCE[-]                  Buy from treasury/IPO\n" +
+		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A)\n\n" +
 		"[green]REVENUE[-]\n" +
-		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]   Generate revenue ([aqua]rev[-])\n" +
-		"       [cyan]DEC[-] = keep | dividend ([aqua]d[-]) | half ([aqua]h[-])\n\n" +
-		"[green]DIVIDENDS[-] (legacy commands)\n" +
+		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
+		"       [cyan]DEC[-] = keep | dividend ([aqua]div[-]/[aqua]d[-]) | half ([aqua]halfdividend[-])\n" +
 		"  [yellow]NAME[-] [aqua]dividends[-] [yellow]TOTAL[-]       Pay full dividends\n" +
 		"  [yellow]NAME[-] [aqua]halfdividends[-] [yellow]TOT[-]     Pay half dividends\n\n" +
-		"[green]SETTINGS[-]\n" +
-		"  [aqua]sharestobank[-] [yellow]on|off[-]        Shares to bank/treasury\n" +
-		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
-		"  [aqua]companycredits[-]             Toggle (affects bank calc)\n\n" +
-
-		"[green]AUCTION (Initial Private Sale)[-]\n" +
+		"[green]AUCTION & DRAFT[-] (initial private sale / 1846 draft)\n" +
 		"  [aqua]set_order[-] [yellow]P1 P2 P3[-]          Set player turn order\n" +
 		"  [aqua]start_auction[-]                  Start auction with variant privates\n" +
-		"  [aqua]buy[-]                          Buy cheapest at face value\n" +
-		"  [aqua]bid[-] [yellow]AMT COMPANY[-]            Bid on any private (min face+5)\n" +
+		"  [aqua]buy[-]                          Buy cheapest private at face value\n" +
+		"  [aqua]bid[-] [yellow]AMT COMPANY[-]            Bid on a private (min face+5)\n" +
 		"  [aqua]pass[-]                        Pass your turn\n" +
-		"  [aqua]resolve[-] [yellow]PLAYER AMT[-]          Resolve current internal auction\n" +
+		"  [aqua]resolve[-] [yellow]PLAYER AMT[-]          Resolve paused multi-bid auction\n" +
 		"  [aqua]end_auction[-]                 End auction (all must be sold)\n" +
-		"  [aqua]force_end_auction[-]           Force end auction (any state)\n\n" +
-
-		"[green]OTHER[-]\n" +
-		"  [aqua]undo[-]                       Undo last command\n" +
-		"  [aqua]next[-] [yellow]SR|OR[-]                 Advance round\n" +
-		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n\n" +
+		"  [aqua]force_end_auction[-]           Force end auction (any state)\n" +
+		"  [aqua]next[-] [yellow]draft[-]                  Start the 1846 private draft\n" +
+		"  [yellow]NAME[-] [aqua]draft[-] [yellow]CARD[-]            Draft a visible private\n\n" +
+		"[green]LOANS & LIQUIDATION[-] (18USA)\n" +
+		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans\n" +
+		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans\n" +
+		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest\n" +
+		"  [yellow]NAME[-] [aqua]red[-]                     Flag corporation RED\n" +
+		"  [yellow]NAME[-] [aqua]liquidate[-]               Liquidate a RED corporation\n\n" +
+		"[green]M&A & PHASES[-] (M&A: 18USA)\n" +
+		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 shares\n" +
+		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (also: merge A B)\n" +
+		"  [aqua]phase[-] [yellow]TOKEN[-]                 Record phase (1830/1846/1889)\n" +
+		"       [yellow]TOKEN[-] = [yellow]I-VI[-], [yellow]D[-], or a number\n\n" +
+		"[green]GAME FLOW & SETTINGS[-]\n" +
+		"  [aqua]next[-] [yellow]SR|OR|MA[-]               Advance round\n" +
+		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
+		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
+		"  [aqua]sharestobank[-] [yellow]on|off[-]         Shares to bank/treasury\n" +
+		"  [aqua]companycredits[-]             Toggle (affects bank calc)\n" +
+		"  [aqua]undo[-]                       Undo last command ([aqua]u[-])\n" +
+		"  [aqua]end_game[-]                   Finish game and score\n\n" +
 		"[green]NAVIGATION[-]\n" +
 		"  [yellow]↑[-]/[yellow]↓[-] arrow keys           Recall command history (last 50)\n" +
 		"  [yellow]F1[-] or [yellow]?[-]                  Show/hide help\n" +
@@ -974,10 +987,4 @@ func (a *App) navigateHistory(direction int) bool {
 	cmd := a.commandHistory[a.historyIndex]
 	a.inputField.SetText(cmd)
 	return true
-}
-
-func atoi(s string) int {
-	var n int
-	fmt.Sscanf(s, "%d", &n)
-	return n
 }
