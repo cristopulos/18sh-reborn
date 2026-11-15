@@ -36,7 +36,7 @@ echo "Running all tests..."
 echo ""
 
 # Run all tests
-go test ./internal/testing/... -v
+go test ./... -v
 
 TEST_EXIT_CODE=$?
 

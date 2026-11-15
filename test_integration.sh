@@ -234,10 +234,10 @@ if [ ! -d "$FRONTEND_DIR" ]; then
 fi
 
 # Build backend if needed
-if [ ! -f "$BACKEND_DIR/bin/wsserver" ]; then
+if [ ! -f "$BACKEND_DIR/bin/server" ]; then
     log_info "Building WebSocket server..."
     cd "$BACKEND_DIR"
-    go build -o bin/wsserver cmd/wsserver/main.go
+    go build -o bin/server cmd/server/main.go
 fi
 
 # Kill any existing processes on our ports
@@ -250,7 +250,7 @@ sleep 2
 echo ""
 log_info "Starting WebSocket server..."
 cd "$BACKEND_DIR"
-./bin/wsserver -p $WS_PORT > /tmp/ws_test.log 2>&1 &
+./bin/server -p $WS_PORT > /tmp/ws_test.log 2>&1 &
 WS_PID=$!
 log_info "WebSocket server PID: $WS_PID"
 

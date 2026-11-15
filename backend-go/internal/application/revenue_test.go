@@ -1,0 +1,161 @@
+package application_test
+
+import (
+	"testing"
+
+	"18sh-backend/internal/testutil"
+)
+
+func TestRevenueCommandKeep(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("player Alice 600")
+	tc.Execute("PRR float 500 10")
+	tc.Execute("PRR value 100")
+
+	// PRR generates $150 revenue and keeps it all
+	tc.Execute("PRR revenue 150 keep")
+
+	// Company should have: 500 + 150 = 650
+	// LastRevenue should be: 150
+	tc.Assert().
+		CompanyCash("PRR", 650).
+		CompanyLastRevenue("PRR", 150)
+}
+
+func TestRevenueCommandDividend(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("player Alice 600")
+	tc.Execute("player Bob 600")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR value 100")
+	// Alice buys 5 shares from treasury @ $100 each = $500 to company
+	tc.Execute("Alice buys 5 PRR @100 from PRR")
+	// Bob buys 3 shares from treasury @ $100 each = $300 to company
+	tc.Execute("Bob buys 3 PRR @100 from PRR")
+
+	// PRR has $800 in treasury from share sales
+	// PRR generates $100 revenue with dividend decision:
+	// - Company earns $100: $800 -> $900
+	// - Company pays $100 dividend: $900 -> $800
+	// - Treasury shares (2) receive no payout; the company keeps their cut.
+	// $100 total = $10 per share (10 total shares)
+	// Alice (5): $50, Bob (3): $30
+	tc.Execute("PRR revenue 100 dividend")
+
+	// Alice: 600 - 500 + 50 = 150
+	// Bob: 600 - 300 + 30 = 330
+	// Company: 800 + 100 - 100 = 800
+	tc.Assert().
+		PlayerCash("ALICE", 150).
+		PlayerCash("BOB", 330).
+		CompanyCash("PRR", 800).
+		CompanyLastRevenue("PRR", 100)
+}
+
+func TestRevenueCommandDividendShort(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("player Alice 600")
+	tc.Execute("player Bob 600")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR value 100")
+	tc.Execute("Alice buys 5 PRR @100 from PRR")
+	tc.Execute("Bob buys 3 PRR @100 from PRR")
+
+	// Test short form 'div'
+	tc.Execute("PRR revenue 100 div")
+
+	tc.Assert().
+		PlayerCash("ALICE", 150).
+		PlayerCash("BOB", 330).
+		CompanyLastRevenue("PRR", 100)
+}
+
+func TestRevenueCommandHalf(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("player Alice 600")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR value 100")
+	// Alice buys 5 shares from treasury @ $100 each = $500 to company
+	tc.Execute("Alice buys 5 PRR @100 from PRR")
+
+	// PRR has $500 in treasury
+	// PRR generates $100 revenue with half decision:
+	// - $50 kept by company
+	// - $50 distributed to shareholders ($5 per share for 10 shares)
+	// Alice (5 shares): $25. Treasury shares (5) receive no payout —
+	// the company keeps their cut.
+	tc.Execute("PRR revenue 100 half")
+
+	// Alice: 600 - 500 + 25 = 125
+	// Company: 500 + 50 = 550
+	tc.Assert().
+		PlayerCash("ALICE", 125).
+		CompanyCash("PRR", 550).
+		CompanyLastRevenue("PRR", 100)
+}
+
+func TestRevenueCommandHalfdividend(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("player Alice 600")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR value 100")
+	tc.Execute("Alice buys 5 PRR @100 from PRR")
+
+	// Test full 'halfdividend' form
+	tc.Execute("PRR revenue 100 halfdividend")
+
+	tc.Assert().
+		PlayerCash("ALICE", 125).
+		CompanyLastRevenue("PRR", 100)
+}
+
+func TestRevenueCommandWithRevShortcut(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("PRR float 500 10")
+
+	// Test 'rev' shortcut
+	tc.Execute("PRR rev 200 keep")
+
+	tc.Assert().
+		CompanyCash("PRR", 700).
+		CompanyLastRevenue("PRR", 200)
+}
+
+func TestRevenueUpdatesLastRevenue(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("PRR float 500 10")
+
+	// First revenue
+	tc.Execute("PRR revenue 100 keep")
+	tc.Assert().CompanyLastRevenue("PRR", 100)
+
+	// Second revenue - should update
+	tc.Execute("PRR revenue 150 keep")
+	tc.Assert().CompanyLastRevenue("PRR", 150)
+
+	// Third with different decision
+	tc.Execute("PRR revenue 200 dividend")
+	tc.Assert().CompanyLastRevenue("PRR", 200)
+}
+
+func TestRevenueWithCompanyIncome(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("banksize 12000")
+	tc.Execute("PRR float 500 10")
+	tc.Execute("PRR income 50")
+
+	// Revenue should not affect income field
+	tc.Execute("PRR revenue 100 keep")
+
+	tc.Assert().
+		CompanyCash("PRR", 600).  // 500 + 100
+		CompanyIncome("PRR", 50). // unchanged
+		CompanyLastRevenue("PRR", 100)
+}

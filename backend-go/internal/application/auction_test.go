@@ -1,51 +1,13 @@
-package application
+package application_test
 
 import (
+	"18sh-backend/internal/application"
 	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/infrastructure/persistence"
 	"os"
 	"strings"
 	"testing"
 )
-
-func setupTestService(t *testing.T) *GameService {
-	t.Helper()
-
-	// Create temp directory for test data
-	tmpDir, err := os.MkdirTemp("", "auction-test-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	repo := persistence.NewRepository(tmpDir)
-	service := NewGameService("test-auction", "1830", repo)
-
-	// Add some test players
-	service.Execute(&game.Command{
-		Type: game.CmdAddPlayer,
-		Params: map[string]interface{}{
-			"name": "ALICE",
-			"cash": 500,
-		},
-	})
-	service.Execute(&game.Command{
-		Type: game.CmdAddPlayer,
-		Params: map[string]interface{}{
-			"name": "BOB",
-			"cash": 500,
-		},
-	})
-	service.Execute(&game.Command{
-		Type: game.CmdAddPlayer,
-		Params: map[string]interface{}{
-			"name": "CAROL",
-			"cash": 500,
-		},
-	})
-
-	return service
-}
 
 func TestSetOrder(t *testing.T) {
 	service := setupTestService(t)
@@ -160,7 +122,7 @@ func TestStartAuction(t *testing.T) {
 			if !tt.wantErr && !result.Success {
 				t.Errorf("Expected success but got error: %s", result.Message)
 			}
-			if !tt.wantErr && service.state.Auction == nil {
+			if !tt.wantErr && service.GetState().Auction == nil {
 				t.Error("Expected auction to be created")
 			}
 		})
@@ -183,7 +145,7 @@ func TestBuyPrivate(t *testing.T) {
 	})
 
 	// Get initial cash
-	aliceInitialCash := service.state.Players["ALICE"].Cash
+	aliceInitialCash := service.GetState().Players["ALICE"].Cash
 
 	result := service.Execute(&game.Command{
 		Type:   game.CmdBuyPrivate,
@@ -195,7 +157,7 @@ func TestBuyPrivate(t *testing.T) {
 	}
 
 	// Check cash deducted
-	alice := service.state.Players["ALICE"]
+	alice := service.GetState().Players["ALICE"]
 	expectedCash := aliceInitialCash - 20 // SVN face value is 20
 	if alice.Cash != expectedCash {
 		t.Errorf("Expected ALICE cash %d, got %d", expectedCash, alice.Cash)
@@ -207,7 +169,7 @@ func TestBuyPrivate(t *testing.T) {
 	}
 
 	// Check company marked as sold
-	svn := service.state.Auction.GetCompany("SVN")
+	svn := service.GetState().Auction.GetCompany("SVN")
 	if svn.Owner != "ALICE" {
 		t.Errorf("Expected SVN owner ALICE, got %s", svn.Owner)
 	}
@@ -217,7 +179,7 @@ func TestBuyPrivateInsufficientCash(t *testing.T) {
 	service := setupTestService(t)
 
 	// Give Alice only $10
-	service.state.Players["ALICE"].Cash = 10
+	service.GetState().Players["ALICE"].Cash = 10
 
 	// Setup
 	service.Execute(&game.Command{
@@ -360,7 +322,7 @@ func TestPassAuctionAutoResolve(t *testing.T) {
 		t.Errorf("Expected success but got error: %s", result.Message)
 	}
 
-	csl := service.state.Auction.GetCompany("C&SL")
+	csl := service.GetState().Auction.GetCompany("C&SL")
 	if csl.Owner != "ALICE" {
 		t.Errorf("Expected ALICE to win C&SL, got %s", csl.Owner)
 	}
@@ -416,11 +378,11 @@ func TestPassAuctionPauseOnMultiBid(t *testing.T) {
 		t.Errorf("Expected success but got error: %s", result.Message)
 	}
 
-	if service.state.Auction.Status != game.AuctionPaused {
-		t.Errorf("Expected auction to be paused, got %s", service.state.Auction.Status)
+	if service.GetState().Auction.Status != game.AuctionPaused {
+		t.Errorf("Expected auction to be paused, got %s", service.GetState().Auction.Status)
 	}
 
-	if service.state.Auction.StatusMessage == "" {
+	if service.GetState().Auction.StatusMessage == "" {
 		t.Error("Expected status message for paused auction")
 	}
 }
@@ -463,8 +425,8 @@ func TestResolveAuction(t *testing.T) {
 	})
 
 	// Get cash before resolution
-	bobCashBefore := service.state.Players["BOB"].Cash
-	aliceCashBefore := service.state.Players["ALICE"].Cash
+	bobCashBefore := service.GetState().Players["BOB"].Cash
+	aliceCashBefore := service.GetState().Players["ALICE"].Cash
 
 	// Resolve auction - BOB wins
 	result := service.Execute(&game.Command{
@@ -481,21 +443,21 @@ func TestResolveAuction(t *testing.T) {
 	}
 
 	// Check BOB paid correct amount (50 committed + 5 additional = 55)
-	bob := service.state.Players["BOB"]
+	bob := service.GetState().Players["BOB"]
 	expectedBobCash := bobCashBefore - 55
 	if bob.Cash != expectedBobCash {
 		t.Errorf("Expected BOB cash %d, got %d", expectedBobCash, bob.Cash)
 	}
 
 	// Check ALICE's cash unchanged (cash was never deducted, only tracked in BidderCash)
-	alice := service.state.Players["ALICE"]
+	alice := service.GetState().Players["ALICE"]
 	if alice.Cash != aliceCashBefore {
 		t.Errorf("Expected ALICE cash %d, got %d", aliceCashBefore, alice.Cash)
 	}
 
 	// Check auction resumed
-	if service.state.Auction.Status != game.AuctionActive {
-		t.Errorf("Expected auction to be active, got %s", service.state.Auction.Status)
+	if service.GetState().Auction.Status != game.AuctionActive {
+		t.Errorf("Expected auction to be active, got %s", service.GetState().Auction.Status)
 	}
 }
 
@@ -503,7 +465,7 @@ func TestEndAuction(t *testing.T) {
 	service := setupTestService(t)
 
 	// Give ALICE enough cash to buy all privates (total $620)
-	service.state.Players["ALICE"].Cash = 700
+	service.GetState().Players["ALICE"].Cash = 700
 
 	// Setup with single player so they can buy all companies
 	service.Execute(&game.Command{
@@ -535,8 +497,8 @@ func TestEndAuction(t *testing.T) {
 		t.Errorf("Expected success but got error: %s", result.Message)
 	}
 
-	if service.state.Auction.Status != game.AuctionComplete {
-		t.Errorf("Expected auction status complete, got %s", service.state.Auction.Status)
+	if service.GetState().Auction.Status != game.AuctionComplete {
+		t.Errorf("Expected auction status complete, got %s", service.GetState().Auction.Status)
 	}
 }
 
@@ -595,7 +557,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	repo := persistence.NewRepository(tmpDir)
-	service := NewGameService("manual-test", "1830", repo)
+	service := application.NewGameService("manual-test", "1830", repo)
 
 	// Setup: 4 players with manual's starting cash
 	players := []struct {
@@ -627,8 +589,8 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	})
 
 	// Verify Priority Deal starts with Gerald
-	if service.state.PriorityDeal != "GERALD" {
-		t.Errorf("Expected Priority Deal GERALD, got %s", service.state.PriorityDeal)
+	if service.GetState().PriorityDeal != "GERALD" {
+		t.Errorf("Expected Priority Deal GERALD, got %s", service.GetState().PriorityDeal)
 	}
 
 	// Start auction
@@ -653,7 +615,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	if !result.Success {
 		t.Errorf("Step 1 failed: Gerald bid C&A $165: %s", result.Message)
 	}
-	cnaBids := service.state.Auction.Bids["C&A"]
+	cnaBids := service.GetState().Auction.Bids["C&A"]
 	if len(cnaBids) != 1 || cnaBids[0].Player != "GERALD" || cnaBids[0].Amount != 165 {
 		t.Errorf("Step 1: Expected C&A bid GERALD $165, got %+v", cnaBids)
 	}
@@ -696,7 +658,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	if !result.Success {
 		t.Errorf("Step 4 failed: Keywood bid C&A $170: %s", result.Message)
 	}
-	cnaBids = service.state.Auction.Bids["C&A"]
+	cnaBids = service.GetState().Auction.Bids["C&A"]
 	if len(cnaBids) != 2 {
 		t.Errorf("Step 4: Expected 2 bids on C&A, got %d", len(cnaBids))
 	}
@@ -717,7 +679,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	if !result.Success {
 		t.Errorf("Step 5 failed: Gerald bid D&H $80: %s", result.Message)
 	}
-	dhBids := service.state.Auction.Bids["D&H"]
+	dhBids := service.GetState().Auction.Bids["D&H"]
 	if len(dhBids) != 2 {
 		t.Errorf("Step 5: Expected 2 bids on D&H, got %d", len(dhBids))
 	}
@@ -727,8 +689,8 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	// ============================================
 
 	// Current turn should be Dave
-	if service.state.TurnOrder[service.state.Auction.TurnIndex] != "DAVE" {
-		t.Errorf("Expected DAVE's turn, got %s", service.state.TurnOrder[service.state.Auction.TurnIndex])
+	if service.GetState().TurnOrder[service.GetState().Auction.TurnIndex] != "DAVE" {
+		t.Errorf("Expected DAVE's turn, got %s", service.GetState().TurnOrder[service.GetState().Auction.TurnIndex])
 	}
 
 	// Dave buys SVN ($20) — cheapest with no bids
@@ -741,23 +703,23 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// SVN sold to Dave
-	svn := service.state.Auction.GetCompany("SVN")
+	svn := service.GetState().Auction.GetCompany("SVN")
 	if svn.Owner != "DAVE" || svn.SoldFor != 20 {
 		t.Errorf("Step 6: SVN should be DAVE's for $20, got %s for $%d", svn.Owner, svn.SoldFor)
 	}
 
 	// CRITICAL: B&O should NOT be auto-resolved (cascade stops at C&SL with no bids)
-	bo := service.state.Auction.GetCompany("B&O")
+	bo := service.GetState().Auction.GetCompany("B&O")
 	if bo.Owner != "" {
 		t.Errorf("Step 6: B&O should NOT be resolved yet (cascade stopped), got owner %s", bo.Owner)
 	}
-	if len(service.state.Auction.Bids["B&O"]) != 1 {
+	if len(service.GetState().Auction.Bids["B&O"]) != 1 {
 		t.Errorf("Step 6: B&O should still have Dave's $225 bid")
 	}
 
 	// Priority passes clockwise to Bruce (Dave's right)
-	if service.state.PriorityDeal != "BRUCE" {
-		t.Errorf("Step 6: Priority should be BRUCE, got %s", service.state.PriorityDeal)
+	if service.GetState().PriorityDeal != "BRUCE" {
+		t.Errorf("Step 6: Priority should be BRUCE, got %s", service.GetState().PriorityDeal)
 	}
 
 	// ============================================
@@ -774,7 +736,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// Current turn should be Keywood
-	if service.state.TurnOrder[service.state.Auction.TurnIndex] != "KEYWOOD" {
+	if service.GetState().TurnOrder[service.GetState().Auction.TurnIndex] != "KEYWOOD" {
 		t.Errorf("Expected KEYWOOD's turn after Bruce passes")
 	}
 
@@ -788,7 +750,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// C&SL sold to Keywood
-	csl := service.state.Auction.GetCompany("C&SL")
+	csl := service.GetState().Auction.GetCompany("C&SL")
 	if csl.Owner != "KEYWOOD" || csl.SoldFor != 40 {
 		t.Errorf("Step 8: C&SL should be KEYWOOD's for $40, got %s for $%d", csl.Owner, csl.SoldFor)
 	}
@@ -796,16 +758,16 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	// Cascade: D&H has 2 bids → PAUSE
 	// Cascade: C&A has 2 bids → PAUSE
 	// Cascade: M&H has no bids → STOP
-	if service.state.Auction.Status != game.AuctionPaused {
+	if service.GetState().Auction.Status != game.AuctionPaused {
 		t.Errorf("Step 8: Auction should be PAUSED due to D&H/C&A multiple bids")
 	}
-	if !strings.Contains(service.state.Auction.StatusMessage, "D&H") {
-		t.Errorf("Step 8: Status message should mention D&H, got: %s", service.state.Auction.StatusMessage)
+	if !strings.Contains(service.GetState().Auction.StatusMessage, "D&H") {
+		t.Errorf("Step 8: Status message should mention D&H, got: %s", service.GetState().Auction.StatusMessage)
 	}
 
 	// Priority passes to Gerald (Keywood's right)
-	if service.state.PriorityDeal != "GERALD" {
-		t.Errorf("Step 8: Priority should be GERALD, got %s", service.state.PriorityDeal)
+	if service.GetState().PriorityDeal != "GERALD" {
+		t.Errorf("Step 8: Priority should be GERALD, got %s", service.GetState().PriorityDeal)
 	}
 
 	// ============================================
@@ -827,20 +789,20 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// D&H sold to Gerald
-	dh := service.state.Auction.GetCompany("D&H")
+	dh := service.GetState().Auction.GetCompany("D&H")
 	if dh.Owner != "GERALD" || dh.SoldFor != 95 {
 		t.Errorf("Step 9: D&H should be GERALD's for $95, got %s for $%d", dh.Owner, dh.SoldFor)
 	}
 
 	// Gerald's cash: 500 - 95 = 405
-	if service.state.Players["GERALD"].Cash != 405 {
-		t.Errorf("Step 9: Gerald should have $405, got $%d", service.state.Players["GERALD"].Cash)
+	if service.GetState().Players["GERALD"].Cash != 405 {
+		t.Errorf("Step 9: Gerald should have $405, got $%d", service.GetState().Players["GERALD"].Cash)
 	}
 
 	// After resolving D&H, cascade checks M&H (no bids) and STOPS
 	// C&A will be paused in step 10 when Gerald buys M&H
-	if service.state.Auction.Status != game.AuctionActive {
-		t.Errorf("Step 9: Auction should be ACTIVE (cascade stopped at M&H), got %s", service.state.Auction.Status)
+	if service.GetState().Auction.Status != game.AuctionActive {
+		t.Errorf("Step 9: Auction should be ACTIVE (cascade stopped at M&H), got %s", service.GetState().Auction.Status)
 	}
 
 	// ============================================
@@ -857,24 +819,24 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// M&H sold to Gerald
-	mh := service.state.Auction.GetCompany("M&H")
+	mh := service.GetState().Auction.GetCompany("M&H")
 	if mh.Owner != "GERALD" || mh.SoldFor != 110 {
 		t.Errorf("Step 10: M&H should be GERALD's for $110, got %s for $%d", mh.Owner, mh.SoldFor)
 	}
 
 	// Gerald's cash: 500 - 95 - 110 = 295
-	if service.state.Players["GERALD"].Cash != 295 {
-		t.Errorf("Step 10: Gerald should have $295, got $%d", service.state.Players["GERALD"].Cash)
+	if service.GetState().Players["GERALD"].Cash != 295 {
+		t.Errorf("Step 10: Gerald should have $295, got $%d", service.GetState().Players["GERALD"].Cash)
 	}
 
 	// Cascade: C&A has 2 bids → PAUSE
-	if service.state.Auction.Status != game.AuctionPaused {
+	if service.GetState().Auction.Status != game.AuctionPaused {
 		t.Errorf("Step 10: Auction should be PAUSED on C&A")
 	}
 
 	// Priority passes to Dave
-	if service.state.PriorityDeal != "DAVE" {
-		t.Errorf("Step 10: Priority should be DAVE, got %s", service.state.PriorityDeal)
+	if service.GetState().PriorityDeal != "DAVE" {
+		t.Errorf("Step 10: Priority should be DAVE, got %s", service.GetState().PriorityDeal)
 	}
 
 	// ============================================
@@ -895,13 +857,13 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// C&A sold to Keywood
-	if cnaBids := service.state.Auction.GetCompany("C&A"); cnaBids.Owner != "KEYWOOD" || cnaBids.SoldFor != 210 {
+	if cnaBids := service.GetState().Auction.GetCompany("C&A"); cnaBids.Owner != "KEYWOOD" || cnaBids.SoldFor != 210 {
 		t.Errorf("Step 11: C&A should be KEYWOOD's for $210, got %s for $%d", cnaBids.Owner, cnaBids.SoldFor)
 	}
 
 	// Keywood's cash: 600 - 40 - 210 = 350
-	if service.state.Players["KEYWOOD"].Cash != 350 {
-		t.Errorf("Step 11: Keywood should have $350, got $%d", service.state.Players["KEYWOOD"].Cash)
+	if service.GetState().Players["KEYWOOD"].Cash != 350 {
+		t.Errorf("Step 11: Keywood should have $350, got $%d", service.GetState().Players["KEYWOOD"].Cash)
 	}
 
 	// CRITICAL: B&O auto-resolves now (single bid, cascade from C&A resolution)
@@ -911,13 +873,13 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	}
 
 	// Dave's cash: 600 - 20 - 225 = 355
-	if service.state.Players["DAVE"].Cash != 355 {
-		t.Errorf("Step 11: Dave should have $355, got $%d", service.state.Players["DAVE"].Cash)
+	if service.GetState().Players["DAVE"].Cash != 355 {
+		t.Errorf("Step 11: Dave should have $355, got $%d", service.GetState().Players["DAVE"].Cash)
 	}
 
 	// Priority stays with Dave (right of last buyer)
-	if service.state.PriorityDeal != "DAVE" {
-		t.Errorf("Step 11: Priority should still be DAVE, got %s", service.state.PriorityDeal)
+	if service.GetState().PriorityDeal != "DAVE" {
+		t.Errorf("Step 11: Priority should still be DAVE, got %s", service.GetState().PriorityDeal)
 	}
 
 	// ============================================
@@ -933,7 +895,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		t.Errorf("Step 12 failed: End auction: %s", result.Message)
 	}
 
-	if service.state.Auction.Status != game.AuctionComplete {
+	if service.GetState().Auction.Status != game.AuctionComplete {
 		t.Errorf("Step 12: Auction should be COMPLETE")
 	}
 
@@ -946,7 +908,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 	// Verify all companies sold
 	companies := []string{"SVN", "C&SL", "D&H", "M&H", "C&A", "B&O"}
 	for _, name := range companies {
-		c := service.state.Auction.GetCompany(name)
+		c := service.GetState().Auction.GetCompany(name)
 		if c.Owner == "" {
 			t.Errorf("Final: %s should be sold", name)
 		}
@@ -960,7 +922,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		"KEYWOOD": 350, // 600 - 40 (C&SL) - 210 (C&A)
 	}
 	for player, expected := range finalCash {
-		actual := service.state.Players[player].Cash
+		actual := service.GetState().Players[player].Cash
 		if actual != expected {
 			t.Errorf("Final: %s should have $%d, got $%d", player, expected, actual)
 		}
@@ -976,15 +938,15 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		"B&O":  "DAVE",
 	}
 	for company, expectedOwner := range ownership {
-		c := service.state.Auction.GetCompany(company)
+		c := service.GetState().Auction.GetCompany(company)
 		if c.Owner != expectedOwner {
 			t.Errorf("Final: %s should belong to %s, got %s", company, expectedOwner, c.Owner)
 		}
 	}
 
 	// Verify Priority Deal
-	if service.state.PriorityDeal != "DAVE" {
-		t.Errorf("Final: Priority Deal should be DAVE, got %s", service.state.PriorityDeal)
+	if service.GetState().PriorityDeal != "DAVE" {
+		t.Errorf("Final: Priority Deal should be DAVE, got %s", service.GetState().PriorityDeal)
 	}
 
 	// Verify income added from privates
@@ -999,7 +961,7 @@ func TestZipperAuctionManualExample(t *testing.T) {
 		"KEYWOOD": 35,
 	}
 	for player, expected := range expectedIncome {
-		actual := service.state.Players[player].Income
+		actual := service.GetState().Players[player].Income
 		if actual != expected {
 			t.Errorf("Final: %s should have income $%d, got $%d", player, expected, actual)
 		}
@@ -1025,7 +987,7 @@ func TestEndRoundPriceDrop(t *testing.T) {
 
 	// Get initial face values
 	initialFaceValues := make(map[string]int)
-	for _, c := range service.state.Auction.Companies {
+	for _, c := range service.GetState().Auction.Companies {
 		initialFaceValues[c.Name] = c.FaceValue
 	}
 
@@ -1038,7 +1000,7 @@ func TestEndRoundPriceDrop(t *testing.T) {
 	}
 
 	// Verify face values dropped by $5
-	for _, c := range service.state.Auction.Companies {
+	for _, c := range service.GetState().Auction.Companies {
 		expected := initialFaceValues[c.Name] - 5
 		if expected < 0 {
 			expected = 0
@@ -1049,13 +1011,13 @@ func TestEndRoundPriceDrop(t *testing.T) {
 	}
 
 	// Verify AnyCompanyBought is still false
-	if service.state.Auction.AnyCompanyBought {
+	if service.GetState().Auction.AnyCompanyBought {
 		t.Error("AnyCompanyBought should be false after price drop")
 	}
 
 	// Verify PassCount reset
-	if service.state.Auction.PassCount != 0 {
-		t.Errorf("PassCount should be 0, got %d", service.state.Auction.PassCount)
+	if service.GetState().Auction.PassCount != 0 {
+		t.Errorf("PassCount should be 0, got %d", service.GetState().Auction.PassCount)
 	}
 }
 
@@ -1083,12 +1045,12 @@ func TestEndRoundIncomeAfterFirstBuy(t *testing.T) {
 	})
 
 	// ALICE already got SVN revenue ($5) added to Income
-	if service.state.Players["ALICE"].Income != 5 {
-		t.Errorf("ALICE should have income $5 from buy, got $%d", service.state.Players["ALICE"].Income)
+	if service.GetState().Players["ALICE"].Income != 5 {
+		t.Errorf("ALICE should have income $5 from buy, got $%d", service.GetState().Players["ALICE"].Income)
 	}
 
 	// Record cash before round-end income
-	initialCash := service.state.Players["ALICE"].Cash
+	initialCash := service.GetState().Players["ALICE"].Cash
 
 	// All 3 players pass
 	for i := 0; i < 3; i++ {
@@ -1100,12 +1062,12 @@ func TestEndRoundIncomeAfterFirstBuy(t *testing.T) {
 
 	// ALICE should have received Cash += Income ($5) from round-end
 	expectedCash := initialCash + 5
-	if service.state.Players["ALICE"].Cash != expectedCash {
-		t.Errorf("ALICE should have $%d cash after income, got $%d", expectedCash, service.state.Players["ALICE"].Cash)
+	if service.GetState().Players["ALICE"].Cash != expectedCash {
+		t.Errorf("ALICE should have $%d cash after income, got $%d", expectedCash, service.GetState().Players["ALICE"].Cash)
 	}
 
 	// Verify AnyCompanyBought is true
-	if !service.state.Auction.AnyCompanyBought {
+	if !service.GetState().Auction.AnyCompanyBought {
 		t.Error("AnyCompanyBought should be true after first buy")
 	}
 }
@@ -1141,7 +1103,7 @@ func TestEndRoundIncomePersists(t *testing.T) {
 		})
 	}
 
-	cashAfterFirstIncome := service.state.Players["ALICE"].Cash
+	cashAfterFirstIncome := service.GetState().Players["ALICE"].Cash
 
 	// Second all-pass round - should also generate income
 	for i := 0; i < 3; i++ {
@@ -1153,8 +1115,8 @@ func TestEndRoundIncomePersists(t *testing.T) {
 
 	// ALICE should have received income again
 	expectedCash := cashAfterFirstIncome + 5 // Income is $5 from SVN
-	if service.state.Players["ALICE"].Cash != expectedCash {
-		t.Errorf("ALICE should have $%d cash after second income, got $%d", expectedCash, service.state.Players["ALICE"].Cash)
+	if service.GetState().Players["ALICE"].Cash != expectedCash {
+		t.Errorf("ALICE should have $%d cash after second income, got $%d", expectedCash, service.GetState().Players["ALICE"].Cash)
 	}
 }
 
@@ -1175,7 +1137,7 @@ func TestEndRoundPriceDropMultiple(t *testing.T) {
 	})
 
 	// Get initial face value of SVN (cheapest at $20)
-	svn := service.state.Auction.GetCompany("SVN")
+	svn := service.GetState().Auction.GetCompany("SVN")
 	initialFace := svn.FaceValue // $20
 
 	// 3 rounds of all-pass (no buys)
@@ -1243,18 +1205,18 @@ func TestEndRoundAutoResolveSetsFlag(t *testing.T) {
 	})
 
 	// BOB should have won C&SL
-	csl := service.state.Auction.GetCompany("C&SL")
+	csl := service.GetState().Auction.GetCompany("C&SL")
 	if csl.Owner != "BOB" {
 		t.Errorf("C&SL should belong to BOB, got %s", csl.Owner)
 	}
 
 	// AnyCompanyBought should be true
-	if !service.state.Auction.AnyCompanyBought {
+	if !service.GetState().Auction.AnyCompanyBought {
 		t.Error("AnyCompanyBought should be true after auto-resolve")
 	}
 
 	// Record BOB's cash
-	bobCash := service.state.Players["BOB"].Cash
+	bobCash := service.GetState().Players["BOB"].Cash
 
 	// All 3 players pass again - should generate income
 	for i := 0; i < 3; i++ {
@@ -1266,8 +1228,8 @@ func TestEndRoundAutoResolveSetsFlag(t *testing.T) {
 
 	// BOB should have received income ($10 from C&SL)
 	expectedCash := bobCash + 10
-	if service.state.Players["BOB"].Cash != expectedCash {
-		t.Errorf("BOB should have $%d after income, got $%d", expectedCash, service.state.Players["BOB"].Cash)
+	if service.GetState().Players["BOB"].Cash != expectedCash {
+		t.Errorf("BOB should have $%d after income, got $%d", expectedCash, service.GetState().Players["BOB"].Cash)
 	}
 }
 
@@ -1317,7 +1279,7 @@ func TestEndRoundResolveSetsFlag(t *testing.T) {
 		Params: map[string]interface{}{},
 	})
 
-	if service.state.Auction.Status != game.AuctionPaused {
+	if service.GetState().Auction.Status != game.AuctionPaused {
 		t.Fatal("Auction should be paused")
 	}
 
@@ -1331,12 +1293,12 @@ func TestEndRoundResolveSetsFlag(t *testing.T) {
 	})
 
 	// AnyCompanyBought should be true
-	if !service.state.Auction.AnyCompanyBought {
+	if !service.GetState().Auction.AnyCompanyBought {
 		t.Error("AnyCompanyBought should be true after resolve")
 	}
 
 	// Record CAROL's cash
-	carolCash := service.state.Players["CAROL"].Cash
+	carolCash := service.GetState().Players["CAROL"].Cash
 
 	// All 3 players pass - should generate income
 	for i := 0; i < 3; i++ {
@@ -1348,7 +1310,7 @@ func TestEndRoundResolveSetsFlag(t *testing.T) {
 
 	// CAROL should have received income ($10 from C&SL)
 	expectedCash := carolCash + 10
-	if service.state.Players["CAROL"].Cash != expectedCash {
-		t.Errorf("CAROL should have $%d after income, got $%d", expectedCash, service.state.Players["CAROL"].Cash)
+	if service.GetState().Players["CAROL"].Cash != expectedCash {
+		t.Errorf("CAROL should have $%d after income, got $%d", expectedCash, service.GetState().Players["CAROL"].Cash)
 	}
 }
