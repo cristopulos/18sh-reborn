@@ -1,25 +1,33 @@
 package application
 
 import (
-	"18sh-backend/internal/domain/entity"
-	"18sh-backend/internal/domain/game"
-	"18sh-backend/internal/domain/game/variants"
-	"18sh-backend/internal/infrastructure/persistence"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
+
+	"18sh-backend/internal/domain/entity"
+	"18sh-backend/internal/domain/game"
 )
+
+// StateRepository is the persistence port GameService depends on. The
+// infrastructure/persistence.Repository satisfies it implicitly.
+type StateRepository interface {
+	Save(state *game.State) error
+	Load(gameName string) (*game.State, error)
+	Delete(gameName string) error
+	ListGames() ([]string, error)
+}
 
 // GameService handles game operations
 type GameService struct {
 	state   *game.State
 	history *game.History
-	repo    *persistence.Repository
+	repo    StateRepository
 }
 
 // NewGameService creates a new game service
-func NewGameService(gameName string, gameVariant string, repo *persistence.Repository) *GameService {
+func NewGameService(gameName string, gameVariant string, repo StateRepository) *GameService {
 	if canonical, ok := game.CanonicalVariantName(gameVariant); ok {
 		gameVariant = canonical
 	}
@@ -33,7 +41,9 @@ func NewGameService(gameName string, gameVariant string, repo *persistence.Repos
 	if currency := state.Rules().Currency; currency != "" {
 		state.Currency = game.Currency(currency)
 	}
-	history := game.NewHistory(0)
+	// Undo snapshots are full State clones; cap the stack so long sessions
+	// cannot grow memory without bound (oldest undo steps are dropped).
+	history := game.NewHistory(game.MaxUndoHistory)
 	history.Push(state)
 
 	return &GameService{
@@ -44,13 +54,15 @@ func NewGameService(gameName string, gameVariant string, repo *persistence.Repos
 }
 
 // LoadGame loads an existing game
-func LoadGame(gameName string, repo *persistence.Repository) (*GameService, error) {
+func LoadGame(gameName string, repo StateRepository) (*GameService, error) {
 	state, err := repo.Load(gameName)
 	if err != nil {
 		return nil, err
 	}
 
-	history := game.NewHistory(0)
+	// Undo snapshots are full State clones; cap the stack so long sessions
+	// cannot grow memory without bound (oldest undo steps are dropped).
+	history := game.NewHistory(game.MaxUndoHistory)
 	history.Push(state)
 
 	return &GameService{
@@ -76,14 +88,19 @@ func (gs *GameService) Save() error {
 	return gs.repo.Save(gs.state)
 }
 
-// Undo reverts to the previous state
+// Undo reverts to the previous state. The history stack always holds the
+// current state at the top, so undo pops the post-command state off and
+// restores the snapshot beneath it.
 func (gs *GameService) Undo() *game.Result {
 	if !gs.history.CanUndo() {
 		return game.NewResult(false, "Nothing to undo", false)
 	}
 
+	// Discard the current (post-command) state; the snapshot beneath it
+	// becomes both the restored state and the new top of the stack, so
+	// repeated undos keep walking back to the initial state.
 	gs.history.Pop()
-	prevState, ok := gs.history.Pop()
+	prevSnapshot, ok := gs.history.Peek()
 	if !ok {
 		return game.NewResult(false, "Undo failed", false)
 	}
@@ -92,9 +109,17 @@ func (gs *GameService) Undo() *game.Result {
 	// undo carries the current log forward instead of rewinding it.
 	preservedLog := gs.state.Log
 
-	gs.state = prevState
-	gs.state.Log = preservedLog
-	gs.Save()
+	// Clone before handing the snapshot out: it stays on the stack as the
+	// target of the next undo, so the working state must not alias it
+	// (the next command would otherwise mutate the historical snapshot).
+	restored := prevSnapshot.Clone()
+	restored.Log = preservedLog
+
+	gs.state = restored
+	if saveErr := gs.Save(); saveErr != nil {
+		result := game.NewResult(true, fmt.Sprintf("Undone | save FAILED: %v", saveErr), true)
+		return result
+	}
 
 	return game.NewResult(true, "Undone", true)
 }
@@ -110,8 +135,15 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	if result.Success && result.StateChanged {
 		gs.state.RefreshCertCounts()
 		gs.appendLog(cmd, result)
-		gs.history.Push(gs.state)
-		gs.Save()
+		// Undo already maintains the stack itself (the current state stays
+		// on top); re-pushing here would insert a duplicate of the restored
+		// state and make the next undo a no-op.
+		if cmd.Type != game.CmdUndo {
+			gs.history.Push(gs.state)
+		}
+		if saveErr := gs.Save(); saveErr != nil {
+			result.Message += fmt.Sprintf(" | save FAILED: %v", saveErr)
+		}
 	}
 	return result
 }
@@ -366,10 +398,13 @@ func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *gam
 	comp := gs.state.Companies[name]
 	if comp.Status == game.CompanyStatusLiquidated {
 		// A liquidated corporation can start over (E5): reset its state and
-		// re-issue shares at the existing par.
+		// re-issue shares at the existing par. T13: the stale pre-float escrow
+		// is wiped too, so a re-float cannot re-credit money that was never
+		// released (escrow can linger from legacy saves / variant switches).
 		comp.Status = ""
 		comp.Floated = false
 		comp.Cash = 0
+		comp.Escrow = 0
 		comp.Loans = 0
 		comp.InterestDue = 0
 		comp.President = ""
@@ -434,422 +469,6 @@ func (gs *GameService) adjustCash(params map[string]interface{}) *game.Result {
 	}
 
 	return game.NewResult(false, fmt.Sprintf("Entity %s not found", entity), false)
-}
-
-func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
-	buyer := strings.ToUpper(getString(params, "buyer"))
-	company := strings.ToUpper(getString(params, "company"))
-	count := getInt(params, "count")
-	price := getInt(params, "price")
-	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for treasury/IPO
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-
-	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
-	lockEffects := gs.lockRoster()
-
-	// Check if buying from treasury when source is specified
-	if source != "" && source != "BANK" && source != company {
-		return game.NewResult(false, fmt.Sprintf("Can only buy %s shares from bank or %s treasury", company, company), false)
-	}
-
-	// Validate available shares based on source
-	if source == company {
-		// F2/F3: the IPO source is variant-specific (1830 escrow, 1846 company
-		// treasury, 18USA bank pool, tracker company treasury).
-		available := gs.ipoSharesHeld(company)
-		if count > available {
-			return game.NewResult(false, fmt.Sprintf("Only %d %s IPO/treasury share(s) available", available, company), false)
-		}
-	} else {
-		// Buying from bank - check available shares
-		available := gs.state.GetAvailableShares(company)
-		if count > available {
-			return game.NewResult(false, fmt.Sprintf("Only %d %s shares available", available, company), false)
-		}
-	}
-
-	// Use company's current value if no price specified
-	if price == 0 {
-		price = comp.Value
-	}
-
-	totalCost := price * count
-	buyerPlayer, buyerIsPlayer := gs.state.Players[buyer]
-	buyerComp, buyerIsCompany := gs.state.Companies[buyer]
-	if !buyerIsPlayer && !buyerIsCompany {
-		// Validation hygiene: unresolvable buyer names no longer grant free shares.
-		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
-	}
-
-	// F2: profile-driven certificate and ownership limits (18USA / 1830 /
-	// 1846). 1830 o/b market cells exempt the buyer.
-	if buyerIsPlayer {
-		if msg := gs.checkPurchaseLimits(buyer, company, count); msg != "" {
-			return game.NewResult(false, msg, false)
-		}
-	}
-
-	if totalCost > 0 {
-		if buyerIsPlayer {
-			if buyerPlayer.Cash < totalCost {
-				return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
-			}
-			buyerPlayer.AdjustCash(-totalCost)
-		} else {
-			if buyerComp.Cash < totalCost {
-				return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
-			}
-			buyerComp.AdjustCash(-totalCost)
-		}
-	}
-
-	// The purchase that reaches the float threshold is still a pre-float
-	// purchase (1830 escrow), so capture the float state before it changes.
-	floatedAtPurchase := comp.Floated
-
-	gs.state.AddShares(buyer, company, count)
-
-	// Presidency: the first qualifying buyer takes a vacant seat.
-	presEffects := gs.assignPresident(company, buyer)
-	presEffects = append(presEffects, gs.refreshCompanyHoldings(company)...)
-
-	// F2/F3: auto-float on the purchase that reaches the float percentage.
-	floatEffects := gs.maybeAutoFloat(company)
-
-	rules := gs.rules()
-	var res *game.Result
-	switch {
-	case source == company && rules.Market.Type == game.MarketGrid:
-		// Grid variants (1830, 1889): shares come from the IPO escrow at par. Before the float the
-		// payments accumulate in escrow; after the float they go straight to
-		// the company treasury at the market price.
-		gs.state.AddShares(game.IPOOwner, company, -count)
-		switch {
-		case floatedAtPurchase:
-			comp.AdjustCash(totalCost)
-			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s treasury +$%d)", buyer, count, company, price, company, totalCost), true)
-		case !comp.Floated:
-			credit := totalCost
-			if comp.Par > 0 {
-				credit = comp.Par * count
-			}
-			comp.Escrow += credit
-			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s escrow +$%d, released at float)", buyer, count, company, price, company, credit), true)
-		default:
-			// This purchase triggered the float: the payment is subsumed by
-			// the 10×par treasury credited at the float.
-			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d and floats %s (full capitalization)", buyer, count, company, price, company), true)
-		}
-
-	case source == company && rules.Market.Layout == "1846-row-31":
-		// 1846: shares come from the company at par; the money goes to the
-		// company (incremental capitalization).
-		gs.state.AddShares(company, company, -count)
-		credit := totalCost
-		if comp.Par > 0 {
-			credit = comp.Par * count
-		}
-		comp.AdjustCash(credit)
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from %s @ $%d (%s capitalized $%d)", buyer, count, company, company, price, company, credit), true)
-
-	case source == company && rules.Market.Active():
-		// 18USA: IPO shares sit in the bank pool; buying them capitalizes
-		// the company at par (incremental capitalization).
-		gs.state.AddShares(game.PoolOwner, company, -count)
-		credit := totalCost
-		if comp.Par > 0 {
-			credit = comp.Par * count
-		}
-		comp.AdjustCash(credit)
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from IPO @ $%d (%s capitalized $%d)", buyer, count, company, price, company, credit), true)
-
-	case source == company:
-		// Remove shares from company treasury and credit company with the payment
-		gs.state.AddShares(company, company, -count)
-		comp.AdjustCash(totalCost)
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from treasury @ $%d", buyer, count, company, price), true)
-
-	default:
-		// Buying from the bank: pooled shares (if any) are the source records.
-		if fromPool := min(gs.state.GetPoolShares(company), count); fromPool > 0 {
-			gs.state.AddShares(game.PoolOwner, company, -fromPool)
-		}
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s @ $%d", buyer, count, company, price), true)
-	}
-
-	res.Actor = buyer
-	res.Effects = append(res.Effects, lockEffects...)
-	res.Effects = append(res.Effects, presEffects...)
-	res.Effects = append(res.Effects, floatEffects...)
-	if len(floatEffects) > 0 {
-		res.Message += " | " + strings.Join(floatEffects, " | ")
-	}
-	return res
-}
-
-func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
-	seller := strings.ToUpper(getString(params, "seller"))
-	company := strings.ToUpper(getString(params, "company"))
-	count := getInt(params, "count")
-	price := getInt(params, "price")
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-
-	// Use company's current value if no price specified
-	if price == 0 {
-		price = comp.Value
-	}
-
-	// U1: 2-share corporation shares are unsellable.
-	if comp.ShareSize == 2 {
-		return game.NewResult(false, fmt.Sprintf("%s is a 2-share corporation — its shares are unsellable (convert or merge instead)", company), false)
-	}
-
-	owned := gs.state.GetSharesHeld(seller, company)
-	if owned < count {
-		return game.NewResult(false, fmt.Sprintf("%s only has %d %s shares", seller, owned, company), false)
-	}
-
-	// F2/F3: profile-driven selling restrictions (1830 SR1/pool cap,
-	// 1846 sale blocks/SELL_AFTER).
-	if msg := gs.checkSaleRestrictions(seller, company, count); msg != "" {
-		return game.NewResult(false, msg, false)
-	}
-
-	sellerWasPresident := comp.President == seller
-
-	totalRevenue := price * count
-	if player, exists := gs.state.Players[seller]; exists {
-		player.AdjustCash(totalRevenue)
-	} else if comp, exists := gs.state.Companies[seller]; exists {
-		comp.AdjustCash(totalRevenue)
-	}
-
-	gs.state.AddShares(seller, company, -count)
-
-	// Market variants: sold shares land in the bank pool (they remain
-	// buyable from the bank and drive the end-of-SR price drop).
-	if gs.rules().Market.Active() {
-		gs.state.AddShares(game.PoolOwner, company, count)
-		// Remember the sale for the per-SR restrictions.
-		gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
-	}
-
-	// Presidency can change hands when the president drops below the
-	// variant's security threshold (18USA 60%, 1830/1846 strict majority).
-	holdEffects := gs.refreshCompanyHoldings(company)
-
-	res := game.NewResult(true, fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price), true)
-	res.Actor = seller
-	// F2/F3: sale-driven price movement (1830 per share, 1846 president block).
-	gs.applySaleMarketMovement(comp, count, sellerWasPresident, res)
-	if len(holdEffects) > 0 {
-		res.Message += " | " + strings.Join(holdEffects, " | ")
-		res.Effects = append(res.Effects, holdEffects...)
-	}
-	return res
-}
-
-func (gs *GameService) payDividends(params map[string]interface{}) *game.Result {
-	company := strings.ToUpper(getString(params, "company"))
-	totalAmount := getInt(params, "amount")
-	isHalf := getBool(params, "isHalf")
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-
-	var details []string
-	var perShare int
-
-	// Half dividends are split per the variant (1846 has its own retained
-	// formula) or the stored rounding method for the other variants.
-	companyShare, shareAmount := gs.splitHalfDividend(totalAmount)
-
-	// Deduct total dividend amount from company
-	comp.AdjustCash(-totalAmount)
-
-	if isHalf {
-		comp.AdjustCash(companyShare)
-		perShare = shareAmount / comp.ShareSize
-		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
-		details = append(details, gs.distributeDividends(company, shareAmount)...)
-		res := game.NewResult(true, fmt.Sprintf("%s pays half dividends ($%d): %s", company, totalAmount, joinDetails(details)), true)
-		res.Effects = details
-		return res
-	}
-
-	perShare = totalAmount / comp.ShareSize
-	details = gs.distributeDividends(company, totalAmount)
-	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share): %s", company, totalAmount, perShare, joinDetails(details)), true)
-	res.Effects = details
-	return res
-}
-
-// splitHalf splits a half-dividend per the stored rounding method.
-// 1817-style ("1837"/"up"): rounded UP to shareholders, DOWN to treasury.
-// default: rounded DOWN to shareholders.
-func splitHalf(amount int, method game.RoundingMethod) (shareholders, company int) {
-	half := amount / 2
-	if method == game.Rounding1837 || method == game.RoundingUp {
-		return amount - half, half
-	}
-	return half, amount - half
-}
-
-func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
-	company := strings.ToUpper(getString(params, "company"))
-	amount := getInt(params, "amount")
-	decision := getString(params, "decision")
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-
-	// Store last revenue for frontend display
-	comp.LastRevenue = amount
-
-	// 18USA: the company counts as operated once it has run an operating turn.
-	comp.Operated = true
-
-	var details []string
-
-	switch decision {
-	case "keep":
-		// Company keeps all revenue, no distribution (withheld → 1 left)
-		comp.AdjustCash(amount)
-		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (kept)", company, amount), true)
-		gs.applyDividendMovement(comp, 0, res)
-		return res
-
-	case "dividend", "div", "d":
-		// Full dividend - company receives revenue, then all is distributed to shareholders
-		comp.AdjustCash(amount) // Company earns revenue
-		perShare := amount / comp.ShareSize
-		comp.AdjustCash(-amount) // Company pays out as dividend
-		details = gs.distributeDividends(company, amount)
-		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share): %s", company, amount, perShare, joinDetails(details)), true)
-		res.Effects = details
-		gs.applyDividendMovement(comp, amount, res)
-		return res
-
-	case "half", "halfdividend", "halfdiv":
-		// Half dividend - split per the variant, rest distributed
-		companyShare, shareAmount := gs.splitHalfDividend(amount)
-		comp.AdjustCash(companyShare)
-		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
-		details = append(details, gs.distributeDividends(company, shareAmount)...)
-		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (half dividend): %s", company, amount, joinDetails(details)), true)
-		res.Effects = details
-		gs.applyDividendMovement(comp, shareAmount, res)
-		return res
-
-	default:
-		return game.NewResult(false, fmt.Sprintf("Unknown revenue decision: %s (use keep, dividend, or half)", decision), false)
-	}
-}
-
-// splitHalfDividend splits a half dividend per the variant: 1846 retains
-// floor(revenue/2 / 10) × 10; all other variants use the stored rounding method.
-func (gs *GameService) splitHalfDividend(amount int) (companyShare, shareAmount int) {
-	if gs.rules().Market.DividendRule == game.DividendRule1846Tiers {
-		return game.HalfDividend1846(amount)
-	}
-	return splitHalf(amount, gs.state.RoundingMethod)
-}
-
-// applyDividendMovement moves a market-active company's share price after a
-// dividend decision and appends the movement to the result. The movement comes
-// from the profile (18USA tiers, 1830 pay/withhold, 1846 five-tier table).
-func (gs *GameService) applyDividendMovement(comp *entity.Company, payout int, res *game.Result) {
-	rules := gs.rules()
-	ops := rules.Ops()
-	if !ops.Valid() || comp.MarketPos == game.NotOnMarket {
-		return
-	}
-	price := comp.Value
-	if rules.Market.DividendRule == game.DividendRuleUSATiers && game.MarketCellAt(comp.MarketPos).Acquisition {
-		price = game.AcquisitionPrice
-	}
-	newPos := rules.DividendPosition(comp.MarketPos, payout, price)
-	if newPos == comp.MarketPos {
-		return
-	}
-	oldValue := comp.Value
-	gs.setMarketPos(comp, newPos)
-	comp.Value = ops.Price(newPos)
-	line := fmt.Sprintf("%s price $%d → $%d", comp.Name, oldValue, comp.Value)
-	res.Message += " | " + line
-	res.Effects = append(res.Effects, line)
-}
-
-func (gs *GameService) distributeDividends(company string, totalAmount int) []string {
-	comp := gs.state.Companies[company]
-	perShare := totalAmount / comp.ShareSize
-	var details []string
-
-	for _, share := range gs.state.Shares {
-		if share.Company == company && share.Count > 0 {
-			// Treasury shares do not receive a payout (the company keeps
-			// their cut) — removes the treasury double-dip.
-			if share.Owner == company {
-				continue
-			}
-			payment := perShare * share.Count
-			if line, ok := gs.payoutOwner(share.Owner, payment); ok {
-				details = append(details, line)
-			}
-		}
-	}
-
-	// Short positions pay the per-share amount out of the shorter's pocket
-	// (the direction is the reverse of holding).
-	for _, sh := range gs.state.Shorts {
-		if sh.Company == company && sh.Count > 0 {
-			payment := -perShare * sh.Count
-			if line, ok := gs.payoutOwner(sh.Owner, payment); ok {
-				details = append(details, line)
-			}
-		}
-	}
-	return details
-}
-
-// payoutOwner applies a dividend payment to a player or company and returns
-// a human-readable effect line.
-func (gs *GameService) payoutOwner(owner string, payment int) (string, bool) {
-	if player, exists := gs.state.Players[owner]; exists {
-		player.AdjustCash(payment)
-		return formatPayment(owner, payment), true
-	}
-	if ownerComp, exists := gs.state.Companies[owner]; exists {
-		ownerComp.AdjustCash(payment)
-		return formatPayment(owner, payment), true
-	}
-	return "", false
-}
-
-func formatPayment(owner string, payment int) string {
-	if payment >= 0 {
-		return fmt.Sprintf("%s +$%d", owner, payment)
-	}
-	return fmt.Sprintf("%s -$%d", owner, -payment)
-}
-
-func joinDetails(details []string) string {
-	if len(details) == 0 {
-		return "no shareholders"
-	}
-	return strings.Join(details, ", ")
 }
 
 func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
@@ -987,8 +606,7 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 
 	remaining := gs.state.LoanPoolSize() - gs.state.LoansTaken
 	if count > remaining {
-		return game.NewResult(false, fmt.Sprintf("The loan pool has only %d %d loan(s) left",
-			remaining, remaining), false)
+		return game.NewResult(false, fmt.Sprintf("The loan pool has only %d loan(s) left", remaining), false)
 	}
 
 	comp.Loans += count
@@ -1126,293 +744,6 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 // so the automatic 18USA triggers (trainless at end of turn, missing mandatory
 // markers) cannot fire. RED therefore comes from unpaid interest or from this
 // manual command after the user runs the end-of-SR checks.
-func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Result {
-	company := strings.ToUpper(getString(params, "company"))
-
-	if !gs.rules().LiquidationEnabled {
-		return game.NewResult(false, "Liquidation status is only available in 18USA", false)
-	}
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-	if comp.Status == game.CompanyStatusLiquidated {
-		return game.NewResult(false, fmt.Sprintf("%s is already liquidated", company), false)
-	}
-
-	comp.Status = game.CompanyStatusRed
-	res := game.NewResult(true, fmt.Sprintf("%s marked RED (liquidation pending)", company), true)
-	res.Actor = company
-	res.Effects = []string{fmt.Sprintf("%s status RED", company)}
-	return res
-}
-
-// liquidateCompany resolves a corporation's liquidation (E5, tracker MVP):
-// sell its holdings, repay its loans, distribute any surplus per share, or make
-// the president cover the deficit — force-selling their shares and finally
-// declaring bankruptcy if the money cannot be found.
-func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Result {
-	company := strings.ToUpper(getString(params, "company"))
-
-	if !gs.rules().LiquidationEnabled {
-		return game.NewResult(false, "Liquidation is only available in 18USA", false)
-	}
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-	if comp.Status == game.CompanyStatusLiquidated {
-		return game.NewResult(false, fmt.Sprintf("%s is already liquidated", company), false)
-	}
-
-	var effects []string
-
-	// 1. Sell the company's holdings in other corporations at market price.
-	type holding struct {
-		company string
-		count   int
-	}
-	var holdings []holding
-	for _, share := range gs.state.Shares {
-		if share.Owner == company && share.Count > 0 && share.Company != company {
-			holdings = append(holdings, holding{share.Company, share.Count})
-		}
-	}
-	for _, h := range holdings {
-		price := 0
-		if other, ok := gs.state.Companies[h.company]; ok {
-			price = other.Value
-		}
-		gs.state.AddShares(company, h.company, -h.count)
-		gs.state.AddShares(game.PoolOwner, h.company, h.count)
-		comp.AdjustCash(price * h.count)
-		effects = append(effects, fmt.Sprintf("%s sells %d %s @ $%d", company, h.count, h.company, price))
-	}
-
-	// 2. Treasury shares are worthless on liquidation.
-	if treasury := gs.state.GetSharesHeld(company, company); treasury > 0 {
-		gs.state.AddShares(company, company, -treasury)
-		effects = append(effects, fmt.Sprintf("%s returns %d treasury share(s)", company, treasury))
-	}
-
-	// 3. Outstanding loans are the liquidation obligation.
-	loans := comp.Loans
-	obligations := loans * game.LoanValue
-	surplus := comp.Cash - obligations
-	comp.Cash = 0
-	comp.Loans = 0
-	comp.InterestDue = 0
-	gs.state.LoansTaken -= loans
-	if gs.state.LoansTaken < 0 {
-		gs.state.LoansTaken = 0
-	}
-	if loans > 0 {
-		effects = append(effects, fmt.Sprintf("%s repays %d loan(s) ($%d)", company, loans, obligations))
-	}
-
-	if surplus >= 0 {
-		effects = append(effects, gs.distributeLiquidationSurplus(company, comp.ShareSize, surplus)...)
-	} else {
-		effects = append(effects, gs.coverLiquidationDeficit(company, -surplus)...)
-	}
-
-	// 4. Clear the corporation and keep it for display.
-	gs.state.ClearCompanyShares(company)
-	comp.Status = game.CompanyStatusLiquidated
-	comp.Floated = false
-	comp.Cash = 0
-	comp.President = ""
-	comp.Secure = false
-
-	msg := fmt.Sprintf("%s liquidated", company)
-	if len(effects) > 0 {
-		msg += ": " + strings.Join(effects, "; ")
-	}
-	res := game.NewResult(true, msg, true)
-	res.Actor = company
-	res.Effects = effects
-
-	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
-		res.Message += " | " + line
-		res.Effects = append(res.Effects, endEffects...)
-	}
-	return res
-}
-
-// distributeLiquidationSurplus splits a positive liquidation surplus per share
-// to the shareholders. POOL (unowned) and treasury shares receive nothing; an
-// indivisible remainder is dropped (tracker approximation).
-func (gs *GameService) distributeLiquidationSurplus(company string, shareSize, surplus int) []string {
-	if surplus <= 0 || shareSize <= 0 {
-		return nil
-	}
-	perShare := surplus / shareSize
-	if perShare == 0 {
-		return []string{fmt.Sprintf("surplus $%d (%s) is too small to distribute", surplus, company)}
-	}
-
-	var effects []string
-	for _, share := range gs.state.Shares {
-		if share.Company != company || share.Count <= 0 {
-			continue
-		}
-		if share.Owner == company || share.Owner == game.PoolOwner {
-			continue
-		}
-		payment := perShare * share.Count
-		if player, ok := gs.state.Players[share.Owner]; ok {
-			player.AdjustCash(payment)
-			effects = append(effects, fmt.Sprintf("%s +$%d liquidation surplus", player.Name, payment))
-			continue
-		}
-		if ownerComp, ok := gs.state.Companies[share.Owner]; ok {
-			ownerComp.AdjustCash(payment)
-			effects = append(effects, fmt.Sprintf("%s +$%d liquidation surplus", ownerComp.Name, payment))
-		}
-	}
-	return effects
-}
-
-// coverLiquidationDeficit makes the president pay the shortfall personally:
-// cash first, then forced share sales, then bankruptcy.
-func (gs *GameService) coverLiquidationDeficit(company string, deficit int) []string {
-	var effects []string
-
-	president := gs.presidentFor(company)
-	if president == "" {
-		return []string{fmt.Sprintf("deficit $%d could not be covered (no president or shareholders)", deficit)}
-	}
-
-	player := gs.state.Players[president]
-	player.AdjustCash(-deficit)
-	effects = append(effects, fmt.Sprintf("%s covers $%d deficit", president, deficit))
-
-	if player.Cash < 0 {
-		effects = append(effects, gs.forceSellHoldings(player)...)
-	}
-	if player.Cash < 0 {
-		effects = append(effects, gs.bankruptPlayer(player)...)
-	}
-	return effects
-}
-
-// presidentFor returns the corporation's president, falling back to the
-// largest player holder when the seat is vacant.
-func (gs *GameService) presidentFor(company string) string {
-	if comp, ok := gs.state.Companies[company]; ok && comp.President != "" {
-		return comp.President
-	}
-	best, bestCount := "", 0
-	for _, share := range gs.state.Shares {
-		if share.Company != company || share.Count <= 0 {
-			continue
-		}
-		if _, isPlayer := gs.state.Players[share.Owner]; !isPlayer {
-			continue
-		}
-		if share.Count > bestCount {
-			best, bestCount = share.Owner, share.Count
-		}
-	}
-	return best
-}
-
-// forceSellHoldings sells the player's shares one at a time at the current
-// market price until their negative balance is covered (or nothing is left).
-func (gs *GameService) forceSellHoldings(player *entity.Player) []string {
-	var effects []string
-
-	for player.Cash < 0 {
-		bestCompany, bestValue := "", 0
-		for _, share := range gs.state.Shares {
-			if share.Owner != player.Name || share.Count <= 0 || share.Company == player.Name {
-				continue
-			}
-			other := gs.state.Companies[share.Company]
-			if other == nil || other.Value <= 0 {
-				continue
-			}
-			if other.Value > bestValue {
-				bestCompany, bestValue = share.Company, other.Value
-			}
-		}
-		if bestCompany == "" {
-			break
-		}
-
-		gs.state.AddShares(player.Name, bestCompany, -1)
-		gs.state.AddShares(game.PoolOwner, bestCompany, 1)
-		player.AdjustCash(bestValue)
-		effects = append(effects, fmt.Sprintf("%s forced sale: 1 %s @ $%d", player.Name, bestCompany, bestValue))
-		effects = append(effects, gs.refreshCompanyHoldings(bestCompany)...)
-	}
-	return effects
-}
-
-// bankruptPlayer writes off a player's remaining position: shares move to the
-// POOL, shorts are cancelled (no cover obligation), and the player drops out
-// of the turn order.
-func (gs *GameService) bankruptPlayer(player *entity.Player) []string {
-	player.Cash = 0
-	player.Bankrupt = true
-	effects := []string{fmt.Sprintf("%s is bankrupt", player.Name)}
-
-	counts := make(map[string]int)
-	for _, share := range gs.state.Shares {
-		if share.Owner == player.Name && share.Count > 0 {
-			counts[share.Company] += share.Count
-		}
-	}
-	for company, count := range counts {
-		gs.state.AddShares(player.Name, company, -count)
-		gs.state.AddShares(game.PoolOwner, company, count)
-	}
-
-	keptShorts := make([]entity.Share, 0, len(gs.state.Shorts))
-	for _, short := range gs.state.Shorts {
-		if short.Owner != player.Name {
-			keptShorts = append(keptShorts, short)
-		}
-	}
-	gs.state.Shorts = keptShorts
-
-	newOrder := make([]string, 0, len(gs.state.TurnOrder))
-	for _, name := range gs.state.TurnOrder {
-		if name != player.Name {
-			newOrder = append(newOrder, name)
-		}
-	}
-	gs.state.TurnOrder = newOrder
-
-	names := make([]string, 0, len(gs.state.Companies))
-	for name := range gs.state.Companies {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		effects = append(effects, gs.refreshCompanyHoldings(name)...)
-	}
-	return effects
-}
-
-// checkBankruptcyEnd ends the game when only one solvent player is left.
-func (gs *GameService) checkBankruptcyEnd() (string, []string) {
-	if gs.state.GameOver {
-		return "", nil
-	}
-	active := 0
-	for _, player := range gs.state.Players {
-		if !player.Bankrupt {
-			active++
-		}
-	}
-	if active <= 1 && len(gs.state.Players) > 1 {
-		return gs.finishGame("all but one player bankrupt")
-	}
-	return "", nil
-}
 
 // computeScores returns each player's net worth: cash + share value − short
 // liability + private face value. Company-held assets count for nothing (they
@@ -1588,12 +919,16 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		}
 
 		msg := fmt.Sprintf("Next OR %d", gs.state.ORNumber)
-		res := game.NewResult(true, msg, true)
-		res.Effects = append(res.Effects, lockEffects...)
 		if incomeDetails != "" {
 			msg += " | Income: " + incomeDetails
-			res = game.NewResult(true, msg, true)
-			res.Effects = append(res.Effects, lockEffects...)
+		}
+		res := game.NewResult(true, msg, true)
+		// Build the effects exactly once: this branch used to recreate the
+		// result after the income details were appended, which re-appended
+		// lockEffects on top of the discarded slice (and, once that
+		// reassignment went away, would have emitted them twice).
+		res.Effects = append(res.Effects, lockEffects...)
+		if incomeDetails != "" {
 			res.Effects = append(res.Effects, strings.Split(incomeDetails, ", ")...)
 		}
 		if len(interestEffects) > 0 {
@@ -1659,6 +994,12 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 func (gs *GameService) payIncome() string {
 	var details []string
 	for _, player := range gs.state.Players {
+		// T7: a bankrupt player has dropped out of the game and stops
+		// collecting private income each OR. Ownership of the privates is
+		// retained (income stops, ownership stays for display/scoring).
+		if player.Bankrupt {
+			continue
+		}
 		if player.Income > 0 {
 			player.AdjustCash(player.Income)
 			details = append(details, fmt.Sprintf("%s +$%d", player.Name, player.Income))
@@ -1720,64 +1061,6 @@ func (gs *GameService) setSharesToBank(params map[string]interface{}) *game.Resu
 		status = "on"
 	}
 	return game.NewResult(true, fmt.Sprintf("Shares to bank: %s", status), true)
-}
-
-func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
-	player := strings.ToUpper(getString(params, "player"))
-	company := strings.ToUpper(getString(params, "company"))
-	count := getInt(params, "count")
-	price := getInt(params, "price")
-
-	if count <= 0 {
-		return game.NewResult(false, "Invalid short count", false)
-	}
-
-	p, exists := gs.state.Players[player]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Player %s not found", player), false)
-	}
-
-	comp, exists := gs.state.Companies[company]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-
-	// 18USA rules: only 5- or 10-share corporations can be shorted.
-	if comp.ShareSize != 5 && comp.ShareSize != 10 {
-		return game.NewResult(false, fmt.Sprintf("Only 5- or 10-share companies can be shorted (%s has %d)", company, comp.ShareSize), false)
-	}
-
-	// 18USA rules: the company must have operated at least once.
-	if !comp.Operated {
-		return game.NewResult(false, fmt.Sprintf("%s has not operated yet — shorts require an operated company", company), false)
-	}
-
-	// 18USA rules: at most 5 open shorts per company.
-	openShorts := gs.state.GetShortCount(company)
-	if openShorts+count > 5 {
-		return game.NewResult(false, fmt.Sprintf("%s already has %d open shorts (max 5)", company, openShorts), false)
-	}
-
-	// 18USA rules: the shorter must hold no shares of the company.
-	if held := gs.state.GetSharesHeld(player, company); held > 0 {
-		return game.NewResult(false, fmt.Sprintf("%s holds %d %s shares — a player cannot short a company they own shares in", player, held, company), false)
-	}
-
-	// Use company's current value if no price specified
-	if price == 0 {
-		price = comp.Value
-	}
-
-	// Short seller receives cash for the short (proceeds = price × count)
-	revenue := price * count
-	p.AdjustCash(revenue)
-
-	// Track the short position (positive count in the Shorts list)
-	gs.state.AddShort(player, company, count)
-
-	res := game.NewResult(true, fmt.Sprintf("%s shorts %d %s @ $%d", player, count, company, price), true)
-	res.Actor = player
-	return res
 }
 
 func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result {
@@ -1865,7 +1148,8 @@ func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 	// multi-word names such as "1889 Shikkoku" included).
 	canonical, ok := game.CanonicalVariantName(variant)
 	if !ok {
-		return game.NewResult(false, fmt.Sprintf("Unknown variant: %s (valid: 1830, 1846, 18USA, 1889 Shikkoku, 18Mex, 1849, 1862)", variant), false)
+		return game.NewResult(false, fmt.Sprintf("Unknown variant: %s (valid: %s)",
+			variant, strings.Join(game.VariantNames(), ", ")), false)
 	}
 	variant = canonical
 
@@ -1995,616 +1279,3 @@ func getBool(params map[string]interface{}, key string) bool {
 }
 
 // Auction handlers
-
-func (gs *GameService) setOrder(params map[string]interface{}) *game.Result {
-	orderRaw := params["order"]
-	if orderRaw == nil {
-		return game.NewResult(false, "Order required", false)
-	}
-
-	var order []string
-	switch v := orderRaw.(type) {
-	case []string:
-		order = v
-	case []interface{}:
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				order = append(order, s)
-			}
-		}
-	default:
-		return game.NewResult(false, "Invalid order format", false)
-	}
-
-	// Validate all players exist and normalize to uppercase
-	var normalizedOrder []string
-	for _, name := range order {
-		upperName := strings.ToUpper(name)
-		if _, exists := gs.state.Players[upperName]; !exists {
-			return game.NewResult(false, fmt.Sprintf("Player %s not found", name), false)
-		}
-		normalizedOrder = append(normalizedOrder, upperName)
-	}
-
-	gs.state.TurnOrder = normalizedOrder
-	if len(normalizedOrder) > 0 {
-		gs.state.PriorityDeal = normalizedOrder[0]
-	}
-
-	return game.NewResult(true, fmt.Sprintf("Turn order set: %s", strings.Join(order, " → ")), true)
-}
-
-func (gs *GameService) startAuction(params map[string]interface{}) *game.Result {
-	// Check turn order is set
-	if len(gs.state.TurnOrder) == 0 {
-		return game.NewResult(false, "Turn order not set. Use: set_order <p1> <p2> ...", false)
-	}
-
-	// Check no auction in progress
-	if gs.state.Auction != nil && gs.state.Auction.Active {
-		return game.NewResult(false, "Auction already in progress", false)
-	}
-
-	// F3: 1846 uses the private draft, not the 1830 zipper auction.
-	if gs.rules().DraftEnabled {
-		return game.NewResult(false, "1846 uses the private-company draft (use: next draft)", false)
-	}
-
-	// Load private companies based on variant (1889 composition depends on
-	// the roster size: 2p drops SIR/UTF, 3p drops UTF).
-	privates := variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
-
-	// Variants without privates cannot run the private auction (no silent
-	// 1830 fallback).
-	if len(privates) == 0 {
-		return game.NewResult(false, fmt.Sprintf("Variant %q has no private companies — the private auction is not available for this variant", gs.state.GameVariant), false)
-	}
-
-	// Start auction
-	gs.state.Auction = game.NewAuctionState(privates)
-
-	// Set current offer to cheapest private (first in sorted list)
-	gs.state.Auction.CurrentOffer = privates[0].Name
-
-	// Build company list for message
-	var companyList []string
-	for _, c := range privates {
-		if c.FullName != "" {
-			companyList = append(companyList, fmt.Sprintf("%s %s $%d", c.Name, c.FullName, c.FaceValue))
-		} else {
-			companyList = append(companyList, fmt.Sprintf("%s $%d", c.Name, c.FaceValue))
-		}
-	}
-
-	return game.NewResult(true, fmt.Sprintf("Auction started. Privates: %s", strings.Join(companyList, ", ")), true)
-}
-
-func (gs *GameService) buyPrivate(params map[string]interface{}) *game.Result {
-	// BUYPRIVATE – Handles purchasing a private with cascade logic.
-	// The function validates that the player is at the correct turn, ensures that the company is the cheapest unsold with no bids, and then processes payment and ownership.
-	// After a successful purchase a cascade proceeds up the chain of higher‑value companies, auto‑resolving single bids and pausing on multiple bids (internal auction).
-	if gs.state.Auction == nil {
-		return game.NewResult(false, "No auction in progress", false)
-	}
-
-	if gs.state.Auction.Status != game.AuctionActive {
-		return game.NewResult(false, "Auction is paused", false)
-	}
-
-	// Get company from params, or default to cheapest unsold with no bids
-	companyName := strings.ToUpper(getString(params, "company"))
-	if companyName == "" {
-		cheapest := gs.state.Auction.GetCheapestUnsoldNoBid()
-		if cheapest == nil {
-			return game.NewResult(false, "No company available to buy", false)
-		}
-		companyName = cheapest.Name
-	}
-
-	currentPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-	company := gs.state.Auction.GetCompany(companyName)
-	if company == nil {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", companyName), false)
-	}
-	faceValue := company.FaceValue
-
-	// Validate: can only buy cheapest unsold company with no bids
-	cheapest := gs.state.Auction.GetCheapestUnsoldNoBid()
-	if cheapest == nil {
-		return game.NewResult(false, "No company available to buy", false)
-	}
-	if companyName != cheapest.Name {
-		return game.NewResult(false,
-			fmt.Sprintf("Can only buy cheapest company with no bids. Current: %s ($%d)",
-				cheapest.Name, cheapest.FaceValue), false)
-	}
-
-	// Check player has sufficient available cash
-	player := gs.state.Players[currentPlayer]
-	available := gs.state.Auction.GetAvailableCash(player.Cash, currentPlayer)
-	if available < faceValue {
-		return game.NewResult(false, fmt.Sprintf("Insufficient available cash (have $%d, need $%d)", available, faceValue), false)
-	}
-
-	// Process purchase
-	player.Cash -= faceValue
-	company.Owner = currentPlayer
-	company.SoldFor = faceValue
-	gs.state.Auction.LastBuyer = currentPlayer
-	gs.state.Auction.AnyCompanyBought = true
-	player.Income += company.Revenue
-
-	// Check for pending bids on this company and return committed cash
-	if bids, exists := gs.state.Auction.Bids[company.Name]; exists {
-		for _, bid := range bids {
-			gs.state.Auction.BidderCash[bid.Player] -= bid.Amount
-		}
-		delete(gs.state.Auction.Bids, company.Name)
-	}
-
-	// Cascade: move UP the face value chain from the bought company
-	// Stop at first company with: no bids (stop), single bid (auto-resolve, continue),
-	// or multiple bids (pause, STOP cascade - user resolves externally)
-	unsold := gs.state.Auction.GetAllUnsoldCompaniesSorted()
-
-	// Find position of the company just bought
-	boughtIdx := -1
-	for i, c := range unsold {
-		if c.Name == companyName {
-			boughtIdx = i
-			break
-		}
-	}
-
-	// Cascade UP from bought position (higher face values)
-	var cascadeEvents []string
-	for i := boughtIdx + 1; i < len(unsold); i++ {
-		c := unsold[i]
-		bids := gs.state.Auction.Bids[c.Name]
-
-		if len(bids) == 0 {
-			// First company with no bids — STOP cascade, auction continues
-			cascadeEvents = append(cascadeEvents, fmt.Sprintf("%s has no bids → cascade stops", c.Name))
-			break
-		}
-
-		if len(bids) == 1 {
-			// Auto-resolve to single bidder, continue cascade
-			winner := bids[0].Player
-			amount := bids[0].Amount
-			gs.state.Players[winner].Cash -= amount
-			c.Owner = winner
-			c.SoldFor = amount
-			gs.state.Auction.LastBuyer = winner
-			gs.state.Auction.AnyCompanyBought = true
-			gs.state.Players[winner].Income += c.Revenue
-			gs.state.Auction.BidderCash[winner] -= amount
-			delete(gs.state.Auction.Bids, c.Name)
-			cascadeEvents = append(cascadeEvents, fmt.Sprintf("%s auto-resolved (%s $%d)", c.Name, winner, amount))
-			// Continue to next company
-		} else {
-			// len(bids) > 1 — PAUSE cascade, STOP checking higher companies
-			// User resolves this auction externally, then cascade resumes
-			gs.state.Auction.Status = game.AuctionPaused
-			gs.state.Auction.StatusMessage = fmt.Sprintf("AWAITING RESOLUTION for %s", c.Name)
-			gs.state.Auction.CurrentOffer = c.Name
-			cascadeEvents = append(cascadeEvents, fmt.Sprintf("%s has %d bids → PAUSED", c.Name, len(bids)))
-			break // STOP cascade here
-		}
-	}
-
-	// Priority Deal goes to player on RIGHT (clockwise)
-	// TurnIndex+1 gives the player to the right in circular seating
-	n := len(gs.state.TurnOrder)
-	gs.state.PriorityDeal = gs.state.TurnOrder[(gs.state.Auction.TurnIndex+1)%n]
-
-	// Advance turn to next player (Priority Deal holder gets next turn)
-	gs.state.Auction.TurnIndex = (gs.state.Auction.TurnIndex + 1) % n
-
-	// Advance to next cheapest unsold company with no bids
-	// BUT only if auction is still active (not paused by cascade)
-	if gs.state.Auction.Status == game.AuctionActive {
-		nextCheapest := gs.state.Auction.GetCheapestUnsoldNoBid()
-		if nextCheapest != nil {
-			gs.state.Auction.CurrentOffer = nextCheapest.Name
-		} else {
-			gs.state.Auction.CurrentOffer = ""
-		}
-	}
-
-	// Build result message with cascade details
-	var msg strings.Builder
-	msg.WriteString(fmt.Sprintf("%s buys %s for $%d", currentPlayer, company.Name, faceValue))
-	if len(cascadeEvents) > 0 {
-		msg.WriteString(". Cascade: ")
-		msg.WriteString(strings.Join(cascadeEvents, ", "))
-	}
-	msg.WriteString(fmt.Sprintf(". Priority Deal → %s", gs.state.PriorityDeal))
-
-	res := game.NewResult(true, msg.String(), true)
-	res.Actor = currentPlayer
-	return res
-}
-
-func (gs *GameService) bidPrivate(params map[string]interface{}) *game.Result {
-	// BIDPRIVATE – Records a bid on a specified private company.
-	// Validation includes: correct turn player, valid company, not yet sold, and bid amount >= FaceValue+5 (increments of 5). The function updates the auction bids map, resets pass count, and advances to the next player.
-	if gs.state.Auction == nil {
-		return game.NewResult(false, "No auction in progress", false)
-	}
-
-	if gs.state.Auction.Status != game.AuctionActive {
-		return game.NewResult(false, "Auction is paused", false)
-	}
-
-	// Get company from params
-	companyName := strings.ToUpper(getString(params, "company"))
-	if companyName == "" {
-		return game.NewResult(false, "No company specified (use: bid <amount> <company>)", false)
-	}
-
-	// Player is always the current turn's player
-	player := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-	amount := getInt(params, "amount")
-
-	company := gs.state.Auction.GetCompany(companyName)
-	if company == nil {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", companyName), false)
-	}
-
-	if company.Owner != "" {
-		return game.NewResult(false, fmt.Sprintf("Company %s already sold", companyName), false)
-	}
-
-	// Cannot bid on cheapest private - must buy at face value or wait for auction
-	cheapest := gs.state.Auction.GetCheapestUnsold()
-	if cheapest != nil && companyName == cheapest.Name {
-		return game.NewResult(false,
-			"Cannot bid on cheapest private. Use 'buy' to purchase at face value.", false)
-	}
-
-	// Validate bid amount
-	p := gs.state.Players[player]
-	canBid, errMsg := gs.state.Auction.CanPlaceBid(companyName, player, amount, p.Cash)
-	if !canBid {
-		return game.NewResult(false, errMsg, false)
-	}
-
-	// Record bid
-	gs.state.Auction.RecordBid(companyName, player, amount)
-
-	// Reset pass count since someone took action
-	gs.state.Auction.PassCount = 0
-
-	// Advance turn to next player
-	gs.state.Auction.TurnIndex = (gs.state.Auction.TurnIndex + 1) % len(gs.state.TurnOrder)
-
-	committed := gs.state.Auction.BidderCash[player]
-	nextPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-	res := game.NewResult(true, fmt.Sprintf("%s bids $%d for %s. Committed: $%d. %s's turn",
-		player, amount, companyName, committed, nextPlayer), true)
-	res.Actor = player
-	return res
-}
-
-func (gs *GameService) passAuction(params map[string]interface{}) *game.Result {
-	// F3: during an 1846 draft `pass` lowers the last private's price.
-	if gs.state.Draft != nil && gs.state.Draft.Active {
-		return gs.draftPass(getString(params, "player"))
-	}
-	if gs.state.Auction == nil {
-		return game.NewResult(false, "No auction in progress", false)
-	}
-
-	if gs.state.Auction.Status != game.AuctionActive {
-		return game.NewResult(false, "Auction is paused", false)
-	}
-
-	currentPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-
-	// Increment pass count and advance turn
-	gs.state.Auction.PassCount++
-	gs.state.Auction.TurnIndex = (gs.state.Auction.TurnIndex + 1) % len(gs.state.TurnOrder)
-
-	// Check if all non-bidders have passed for any company with bids
-	// This handles multiple simultaneous bidding situations
-	for _, c := range gs.state.Auction.Companies {
-		if c.Owner != "" {
-			continue // Already sold
-		}
-
-		bids := gs.state.Auction.Bids[c.Name]
-		if len(bids) == 0 {
-			continue // No bids on this company
-		}
-
-		// Count unique bidders
-		bidderSet := make(map[string]bool)
-		for _, bid := range bids {
-			bidderSet[bid.Player] = true
-		}
-		bidderCount := len(bidderSet)
-
-		// Check if all non-bidders have passed
-		if gs.state.Auction.PassCount >= (len(gs.state.TurnOrder) - bidderCount) {
-			// Reset pass count for next resolution
-			gs.state.Auction.PassCount = 0
-
-			if len(bids) == 1 {
-				// Single bid - auto-resolve
-				winner := bids[0].Player
-				amount := bids[0].Amount
-				player := gs.state.Players[winner]
-
-				player.Cash -= amount
-				c.Owner = winner
-				c.SoldFor = amount
-				gs.state.Auction.LastBuyer = winner
-				gs.state.Auction.AnyCompanyBought = true
-				player.Income += c.Revenue
-				gs.state.Auction.BidderCash[winner] -= amount
-				delete(gs.state.Auction.Bids, c.Name)
-
-				// Priority Deal goes to player on RIGHT (clockwise)
-				n := len(gs.state.TurnOrder)
-				gs.state.PriorityDeal = gs.state.TurnOrder[(gs.state.Auction.TurnIndex+1)%n]
-
-				res := game.NewResult(true, fmt.Sprintf("%s passes. %s wins %s for $%d. Priority Deal → %s",
-					currentPlayer, winner, c.Name, amount, gs.state.PriorityDeal), true)
-				res.Actor = currentPlayer
-				return res
-			} else {
-				// Multiple bids - pause auction
-				gs.state.Auction.Status = game.AuctionPaused
-				gs.state.Auction.StatusMessage = fmt.Sprintf("AWAITING RESOLUTION for %s", c.Name)
-				gs.state.Auction.CurrentOffer = c.Name
-
-				// Build bidders list
-				var bidderList []string
-				for _, bid := range bids {
-					bidderList = append(bidderList, fmt.Sprintf("%s $%d", bid.Player, bid.Amount))
-				}
-
-				nextPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-				res := game.NewResult(true, fmt.Sprintf("%s passes. AWAITING RESOLUTION for %s: %s. Turn: %s",
-					currentPlayer, c.Name, strings.Join(bidderList, ", "), nextPlayer), true)
-				res.Actor = currentPlayer
-				return res
-			}
-		}
-	}
-
-	// All players passed consecutively - end of round
-	if gs.state.Auction.PassCount >= len(gs.state.TurnOrder) {
-		action, roundMsg := gs.state.Auction.EndRound()
-
-		if action == "income" {
-			// All private owners receive cash equal to their Income
-			for _, c := range gs.state.Auction.Companies {
-				if c.Owner == "" {
-					continue
-				}
-				owner := gs.state.Players[c.Owner]
-				owner.Cash += owner.Income
-			}
-		}
-
-		gs.state.Auction.PassCount = 0
-		nextPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-		res := game.NewResult(true, fmt.Sprintf("%s passes. %s %s's turn.",
-			currentPlayer, roundMsg, nextPlayer), true)
-		res.Actor = currentPlayer
-		return res
-	}
-
-	nextPlayer := gs.state.TurnOrder[gs.state.Auction.TurnIndex]
-	res := game.NewResult(true, fmt.Sprintf("%s passes. %s's turn.", currentPlayer, nextPlayer), true)
-	res.Actor = currentPlayer
-	return res
-}
-
-func (gs *GameService) resolveAuction(params map[string]interface{}) *game.Result {
-	// RESOLVEAUCTION – Finalizes a paused auction.
-	// The resolver must provide the winner and the amount. The function checks that the company has been skipped by a pause, validates the winner and amount against existing bids, transfers cash, updates ownership and income, and then resumes the auction with cascade logic for any higher‑value companies.
-	if gs.state.Auction == nil {
-		return game.NewResult(false, "No auction in progress", false)
-	}
-
-	if gs.state.Auction.Status != game.AuctionPaused {
-		return game.NewResult(false, "No auction to resolve", false)
-	}
-
-	// Company is always the current offer (the paused company)
-	companyName := gs.state.Auction.CurrentOffer
-	if companyName == "" {
-		return game.NewResult(false, "No company to resolve", false)
-	}
-
-	winner := strings.ToUpper(getString(params, "player"))
-	amount := getInt(params, "amount")
-
-	company := gs.state.Auction.GetCompany(companyName)
-	if company == nil {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", companyName), false)
-	}
-
-	// Validate winner is the HIGHEST bidder (pinned semantics: the resolve
-	// command may only award the company to the leading bid).
-	bids := gs.state.Auction.Bids[companyName]
-	if len(bids) == 0 {
-		return game.NewResult(false, fmt.Sprintf("No bids on %s to resolve", companyName), false)
-	}
-	highestBid := bids[0]
-	for _, bid := range bids[1:] {
-		if bid.Amount > highestBid.Amount {
-			highestBid = bid
-		}
-	}
-	if winner != highestBid.Player {
-		return game.NewResult(false, fmt.Sprintf("%s is not the highest bidder on %s (highest: %s $%d)",
-			winner, companyName, highestBid.Player, highestBid.Amount), false)
-	}
-
-	// Validate amount >= the highest bid
-	if amount < highestBid.Amount {
-		return game.NewResult(false, fmt.Sprintf("Amount must be at least $%d", highestBid.Amount), false)
-	}
-
-	// Resolve auction
-	player := gs.state.Players[winner]
-
-	// Deduct the full winning amount from player's cash
-	// (Committed cash was tracked but not deducted when bid was placed)
-	if player.Cash < amount {
-		return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", winner), false)
-	}
-	player.Cash -= amount
-
-	// Remove committed amount from tracking
-	gs.state.Auction.BidderCash[winner] -= highestBid.Amount
-
-	// Return cash to losers
-	for _, bid := range bids {
-		if bid.Player != winner {
-			gs.state.Auction.BidderCash[bid.Player] -= bid.Amount
-		}
-	}
-
-	// Mark company as sold and grant income
-	// Note: winning a resolved auction does NOT set LastBuyer (only buy does)
-	company.Owner = winner
-	company.SoldFor = amount
-	gs.state.Auction.AnyCompanyBought = true
-	player.Income += company.Revenue
-	delete(gs.state.Auction.Bids, companyName)
-
-	// Resume auction
-	gs.state.Auction.Status = game.AuctionActive
-	gs.state.Auction.StatusMessage = ""
-	gs.state.Auction.CurrentOffer = ""
-
-	// Resume cascade: check higher companies (higher face value) from the resolved one
-	// Get unsold companies sorted by face value ascending
-	unsold := gs.state.Auction.GetAllUnsoldCompaniesSorted()
-
-	// Find the resolved company's position in the unsold list
-	// Note: resolved company is already sold, so it won't be in unsold
-	// We need to find where it would be to start from the next position
-	resolvedCompany := gs.state.Auction.GetCompany(companyName)
-	if resolvedCompany == nil {
-		return game.NewResult(true, fmt.Sprintf("%s wins %s for $%d",
-			winner, companyName, amount), true)
-	}
-	resolvedFaceValue := resolvedCompany.FaceValue
-
-	// Cascade UP from resolved face value (check companies with higher face values)
-	var cascadeEvents []string
-	for _, c := range unsold {
-		// Skip companies at or below resolved face value
-		if c.FaceValue <= resolvedFaceValue {
-			continue
-		}
-
-		bids := gs.state.Auction.Bids[c.Name]
-
-		if len(bids) == 0 {
-			// No bids — STOP cascade
-			cascadeEvents = append(cascadeEvents, fmt.Sprintf("%s has no bids → cascade stops", c.Name))
-			break
-		}
-
-		if len(bids) == 1 {
-			// Auto-resolve to single bidder, continue cascade
-			// Note: cascade auto-resolve does NOT set LastBuyer (only buy does)
-			bidWinner := bids[0].Player
-			bidAmount := bids[0].Amount
-			gs.state.Players[bidWinner].Cash -= bidAmount
-			c.Owner = bidWinner
-			c.SoldFor = bidAmount
-			gs.state.Auction.AnyCompanyBought = true
-			gs.state.Players[bidWinner].Income += c.Revenue
-			gs.state.Auction.BidderCash[bidWinner] -= bidAmount
-			delete(gs.state.Auction.Bids, c.Name)
-			cascadeEvents = append(cascadeEvents, fmt.Sprintf("%s auto-resolved (%s $%d)", c.Name, bidWinner, bidAmount))
-			// Continue to next company
-		} else {
-			// len(bids) > 1 — PAUSE cascade again
-			gs.state.Auction.Status = game.AuctionPaused
-			gs.state.Auction.StatusMessage = fmt.Sprintf("AWAITING RESOLUTION for %s", c.Name)
-			gs.state.Auction.CurrentOffer = c.Name
-			cascadeEvents = append(cascadeEvents, fmt.Sprintf("%s has %d bids → PAUSED", c.Name, len(bids)))
-			break
-		}
-	}
-
-	// Build result message with cascade details
-	var msg strings.Builder
-	msg.WriteString(fmt.Sprintf("%s wins %s for $%d", winner, companyName, amount))
-	if len(cascadeEvents) > 0 {
-		msg.WriteString(". Cascade: ")
-		msg.WriteString(strings.Join(cascadeEvents, ", "))
-	}
-
-	res := game.NewResult(true, msg.String(), true)
-	res.Actor = winner
-	return res
-}
-
-func (gs *GameService) endAuction(params map[string]interface{}) *game.Result {
-	if gs.state.Auction == nil {
-		return game.NewResult(false, "No auction in progress", false)
-	}
-
-	// Check all companies processed
-	unsold := gs.state.Auction.GetAllUnsoldCompanies()
-	if len(unsold) > 0 {
-		var names []string
-		for _, c := range unsold {
-			names = append(names, c.Name)
-		}
-		return game.NewResult(false, fmt.Sprintf("Companies still available: %s", strings.Join(names, ", ")), false)
-	}
-
-	// Finalize auction
-	gs.state.Auction.Status = game.AuctionComplete
-	gs.state.Auction.Active = false
-
-	// Set Priority Deal to player right of last buyer (clockwise)
-	if gs.state.Auction.LastBuyer != "" {
-		for i, player := range gs.state.TurnOrder {
-			if player == gs.state.Auction.LastBuyer {
-				n := len(gs.state.TurnOrder)
-				gs.state.PriorityDeal = gs.state.TurnOrder[(i+1)%n]
-				break
-			}
-		}
-	}
-
-	return game.NewResult(true, fmt.Sprintf("Auction complete. Priority Deal: %s", gs.state.PriorityDeal), true)
-}
-
-func (gs *GameService) forceEndAuction(params map[string]interface{}) *game.Result {
-	// FORCE_END_AUCTION – Aborts the current auction immediately, regardless of state.
-	// This function clears the active flag, sets status to complete and updates Priority Deal.
-	// It is used in emergencies or when the auction cannot reasonably proceed.
-	if gs.state.Auction == nil {
-		return game.NewResult(false, "No auction in progress", false)
-	}
-
-	// Force end regardless of state
-	gs.state.Auction.Status = game.AuctionComplete
-	gs.state.Auction.Active = false
-
-	// Set Priority Deal to player right of last buyer (clockwise)
-	if gs.state.Auction.LastBuyer != "" {
-		for i, player := range gs.state.TurnOrder {
-			if player == gs.state.Auction.LastBuyer {
-				n := len(gs.state.TurnOrder)
-				gs.state.PriorityDeal = gs.state.TurnOrder[(i+1)%n]
-				break
-			}
-		}
-	}
-
-	return game.NewResult(true, fmt.Sprintf("Auction FORCE ENDED. Priority Deal: %s", gs.state.PriorityDeal), true)
-}

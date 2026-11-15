@@ -55,11 +55,15 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 
 	switch comp.ShareSize {
 	case 2:
-		// 2 → 5
+		// 2 → 5. Per the documented approximation (Agents/2026-11-14-18xx-
+		// 18usa-compliance-scan/phase-e-deviations.md #8): the count-aggregate
+		// model cannot express a 40% (2-of-5) president certificate, so the
+		// president's single share is READ AS the new 40% president
+		// certificate and exactly 3 new 20% shares go to the POOL.
 		comp.ShareSize = 5
 		gs.state.AddShares(game.PoolOwner, company, 3)
 		effects = append(effects,
-			fmt.Sprintf("%s converts 2→5 shares (president certificate 50%% → 40%%, 3 × 20%% shares to POOL)", company))
+			fmt.Sprintf("%s converts 2→5 shares (president certificate re-read as the 40%% certificate of the new size, 3 × 20%% shares to POOL)", company))
 
 	case 5:
 		// 5 → 10: double every certificate (POOL included), then halve the price.
@@ -83,9 +87,11 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 
 		oldValue := comp.Value
 		if comp.MarketPos != game.NotOnMarket {
-			idx := game.NearestMarketIndex(oldValue / 2)
-			gs.setMarketPos(comp, idx)
-			comp.Value = game.MarketCellValue(idx)
+			if ops := gs.rules().Ops(); ops.Valid() {
+				idx := ops.Nearest(oldValue / 2)
+				gs.setMarketPos(comp, idx)
+				comp.Value = ops.Price(idx)
+			}
 			effects = append(effects, fmt.Sprintf("%s converts 5→10 shares, price $%d → $%d", company, oldValue, comp.Value))
 		} else {
 			effects = append(effects, fmt.Sprintf("%s converts 5→10 shares", company))
@@ -155,13 +161,18 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	sort.SliceStable(holders, func(i, j int) bool { return holders[i].owner < holders[j].owner })
 
 	newSize := 5
+	ops := gs.rules().Ops()
 	if a.ShareSize == 2 {
 		// 2+2→5: price = sum snapped DOWN; every share of both corporations
 		// converts 1-for-1 into the survivor (50% → 20%), and the 5th share
 		// is placed in the survivor's treasury. No cash compensation.
-		idx, price := game.SnapDownIndex(priceA + priceB)
-		gs.setMarketPos(b, idx)
-		b.Value = price
+		price := priceA + priceB
+		if ops.Valid() {
+			idx, snapped := ops.SnapDown(priceA + priceB)
+			gs.setMarketPos(b, idx)
+			price = snapped
+			b.Value = price
+		}
 		effects = append(effects, fmt.Sprintf("Price $%d + $%d → $%d", priceA, priceB, price))
 
 		for _, h := range holders {
@@ -175,9 +186,13 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	} else {
 		// 5+5→10: price = average snapped DOWN; 1-for-1 exchange.
 		newSize = 10
-		idx, price := game.SnapDownIndex((priceA + priceB) / 2)
-		gs.setMarketPos(b, idx)
-		b.Value = price
+		price := (priceA + priceB) / 2
+		if ops.Valid() {
+			idx, snapped := ops.SnapDown((priceA + priceB) / 2)
+			gs.setMarketPos(b, idx)
+			price = snapped
+			b.Value = price
+		}
 		effects = append(effects, fmt.Sprintf("Price avg($%d, $%d) → $%d", priceA, priceB, price))
 
 		for _, h := range holders {
@@ -203,13 +218,16 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	b.ShareSize = newSize
 	// The survivor's share count must match its new size: any missing share
 	// goes to the COMPANY TREASURY (18USA 2+2 merger: exactly 1 treasury share).
+	// heldB excludes POOL-owned records — the POOL is accounted for separately
+	// below (same pattern as convertCompany), otherwise the pool is
+	// double-subtracted and the survivor under-issues.
 	heldB := 0
 	for _, share := range gs.state.Shares {
-		if share.Company == survivor && share.Count > 0 {
+		if share.Company == survivor && share.Count > 0 && share.Owner != game.PoolOwner {
 			heldB += share.Count
 		}
 	}
-	if fill := newSize - heldB - gs.state.GetPoolShares(survivor); fill > 0 {
+	if fill := newSize - (heldB + gs.state.GetPoolShares(survivor)); fill > 0 {
 		gs.state.AddShares(survivor, survivor, fill)
 		effects = append(effects, fmt.Sprintf("%d share(s) to the %s treasury", fill, survivor))
 	}
@@ -249,63 +267,5 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	res.Actor = survivor
 	res.Effects = effects
 	res.Message += ": " + strings.Join(effects, "; ")
-	return res
-}
-
-// transferShares is the M&A friendly sale: a voluntary share transfer at the
-// current market price.
-func (gs *GameService) transferShares(params map[string]interface{}) *game.Result {
-	if gate := gs.requireMARound(); gate != nil {
-		return gate
-	}
-
-	from := strings.ToUpper(getString(params, "from"))
-	to := strings.ToUpper(getString(params, "to"))
-	company := strings.ToUpper(getString(params, "company"))
-	count := getInt(params, "count")
-
-	if count <= 0 {
-		return game.NewResult(false, "Transfer count must be positive", false)
-	}
-
-	fromPlayer, ok := gs.state.Players[from]
-	if !ok {
-		return game.NewResult(false, fmt.Sprintf("Player %s not found", from), false)
-	}
-	toPlayer, ok := gs.state.Players[to]
-	if !ok {
-		return game.NewResult(false, fmt.Sprintf("Player %s not found", to), false)
-	}
-	comp, ok := gs.state.Companies[company]
-	if !ok {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
-	}
-	if comp.Status == game.CompanyStatusLiquidated {
-		return game.NewResult(false, fmt.Sprintf("%s is liquidated", company), false)
-	}
-
-	if held := gs.state.GetSharesHeld(from, company); held < count {
-		return game.NewResult(false, fmt.Sprintf("%s only has %d %s share(s)", from, held, company), false)
-	}
-
-	price := comp.Value
-	cost := price * count
-	if toPlayer.Cash < cost {
-		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %d %s share(s) (has $%d)", to, cost, count, company, toPlayer.Cash), false)
-	}
-
-	toPlayer.AdjustCash(-cost)
-	fromPlayer.AdjustCash(cost)
-	gs.state.AddShares(from, company, -count)
-	gs.state.AddShares(to, company, count)
-
-	effects := gs.refreshCompanyHoldings(company)
-
-	res := game.NewResult(true, fmt.Sprintf("%s transfers %d %s to %s @ $%d", from, count, company, to, price), true)
-	res.Actor = from
-	res.Effects = effects
-	if len(effects) > 0 {
-		res.Message += " | " + strings.Join(effects, " | ")
-	}
 	return res
 }

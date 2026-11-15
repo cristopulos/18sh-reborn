@@ -1,0 +1,384 @@
+// internal/application/shares.go
+//
+// Share trading: buys, sells, shorts and the M&A friendly transfer. Handlers
+// live here to keep game_service.go navigable; dispatch stays in
+// executeCommand.
+package application
+
+import (
+	"fmt"
+	"strings"
+
+	"18sh-backend/internal/domain/game"
+)
+
+func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
+	buyer := strings.ToUpper(getString(params, "buyer"))
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	price := getInt(params, "price")
+	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for treasury/IPO
+
+	comp, exists := gs.state.Companies[company]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
+	lockEffects := gs.lockRoster()
+
+	// Check if buying from treasury when source is specified
+	if source != "" && source != "BANK" && source != company {
+		return game.NewResult(false, fmt.Sprintf("Can only buy %s shares from bank or %s treasury", company, company), false)
+	}
+
+	// Validate available shares based on source
+	if source == company {
+		// The IPO source is profile-driven (1830 escrow, 1846 company
+		// treasury, 18USA bank pool, tracker company treasury).
+		available := gs.ipoSharesHeld(company)
+		if count > available {
+			return game.NewResult(false, fmt.Sprintf("Only %d %s IPO/treasury share(s) available", available, company), false)
+		}
+	} else {
+		// R2-G1: before the float a market variant has issued no free shares —
+		// the IPO/treasury source above is the only legal channel. 18USA in
+		// particular creates its bank-pool records at the explicit float, so
+		// GetAvailableShares reports the full ShareSize pre-float and a bank buy
+		// would mint shares (and shareholder records) from thin air.
+		if gs.rules().Market.Active() && !comp.Floated {
+			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float", company), false)
+		}
+		// Buying from bank - check available shares
+		available := gs.state.GetAvailableShares(company)
+		if count > available {
+			return game.NewResult(false, fmt.Sprintf("Only %d %s shares available", available, company), false)
+		}
+	}
+
+	// Use company's current value if no price specified
+	if price == 0 {
+		price = comp.Value
+	}
+
+	// T11: before float, IPO/treasury shares sell at par. This is the 1830
+	// grid rule, and the row-market variants follow the same convention
+	// (1846/18USA IPO purchases are made at par value), so the check is gated
+	// on an active market rather than a variant name — tracker mode has no
+	// par concept and stays exempt. A non-par pre-float price would pay
+	// price×count out of the buyer while only par×count reaches the company
+	// (or is escrowed), minting phantom cash. Post-float treasury sales
+	// follow the market price and stay unrestricted.
+	if source == company && !comp.Floated && gs.rules().Market.Active() &&
+		comp.Par > 0 && price != comp.Par {
+		return game.NewResult(false, fmt.Sprintf("%s sells pre-float shares at par $%d (got $%d)", company, comp.Par, price), false)
+	}
+
+	totalCost := price * count
+	buyerPlayer, buyerIsPlayer := gs.state.Players[buyer]
+	buyerComp, buyerIsCompany := gs.state.Companies[buyer]
+	if !buyerIsPlayer && !buyerIsCompany {
+		// Validation hygiene: unresolvable buyer names no longer grant free shares.
+		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
+	}
+
+	// F2: profile-driven certificate and ownership limits (18USA / 1830 /
+	// 1846). 1830 o/b market cells exempt the buyer.
+	if buyerIsPlayer {
+		if msg := gs.checkPurchaseLimits(buyer, company, count); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+	}
+
+	if totalCost > 0 {
+		if buyerIsPlayer {
+			if buyerPlayer.Cash < totalCost {
+				return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
+			}
+			buyerPlayer.AdjustCash(-totalCost)
+		} else {
+			if buyerComp.Cash < totalCost {
+				return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
+			}
+			buyerComp.AdjustCash(-totalCost)
+		}
+	}
+
+	// The purchase that reaches the float threshold is still a pre-float
+	// purchase (1830 escrow), so capture the float state before it changes.
+	floatedAtPurchase := comp.Floated
+
+	gs.state.AddShares(buyer, company, count)
+
+	// Presidency: the first qualifying buyer takes a vacant seat.
+	presEffects := gs.assignPresident(company, buyer)
+	presEffects = append(presEffects, gs.refreshCompanyHoldings(company)...)
+
+	// F2/F3: auto-float on the purchase that reaches the float percentage.
+	floatEffects := gs.maybeAutoFloat(company)
+
+	rules := gs.rules()
+	var res *game.Result
+	switch {
+	case source == company && rules.Market.IPOSource == game.IPOSourceEscrow:
+		// Grid variants (1830, 1889): shares come from the IPO escrow at par. Before the float the
+		// payments accumulate in escrow; after the float they go straight to
+		// the company treasury at the market price.
+		gs.state.AddShares(game.IPOOwner, company, -count)
+		switch {
+		case floatedAtPurchase:
+			comp.AdjustCash(totalCost)
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s treasury +$%d)", buyer, count, company, price, company, totalCost), true)
+		case !comp.Floated:
+			credit := totalCost
+			if comp.Par > 0 {
+				credit = comp.Par * count
+			}
+			comp.Escrow += credit
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s escrow +$%d, released at float)", buyer, count, company, price, company, credit), true)
+		default:
+			// This purchase triggered the float: the payment is subsumed by
+			// the 10×par treasury credited at the float.
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d and floats %s (full capitalization)", buyer, count, company, price, company), true)
+		}
+
+	case source == company && rules.Market.IPOSource == game.IPOSourceTreasury:
+		// 1846: shares come from the company at par; the money goes to the
+		// company (incremental capitalization).
+		gs.state.AddShares(company, company, -count)
+		credit := totalCost
+		if comp.Par > 0 {
+			credit = comp.Par * count
+		}
+		comp.AdjustCash(credit)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from %s @ $%d (%s capitalized $%d)", buyer, count, company, company, price, company, credit), true)
+
+	case source == company && rules.Market.IPOSource == game.IPOSourcePool:
+		// 18USA: IPO shares sit in the bank pool; buying them capitalizes
+		// the company at par (incremental capitalization).
+		gs.state.AddShares(game.PoolOwner, company, -count)
+		credit := totalCost
+		if comp.Par > 0 {
+			credit = comp.Par * count
+		}
+		comp.AdjustCash(credit)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from IPO @ $%d (%s capitalized $%d)", buyer, count, company, price, company, credit), true)
+
+	case source == company:
+		// Remove shares from company treasury and credit company with the payment
+		gs.state.AddShares(company, company, -count)
+		comp.AdjustCash(totalCost)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from treasury @ $%d", buyer, count, company, price), true)
+
+	default:
+		// Buying from the bank: pooled shares (if any) are the source records.
+		if fromPool := min(gs.state.GetPoolShares(company), count); fromPool > 0 {
+			gs.state.AddShares(game.PoolOwner, company, -fromPool)
+		}
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s @ $%d", buyer, count, company, price), true)
+	}
+
+	res.Actor = buyer
+	res.Effects = append(res.Effects, lockEffects...)
+	res.Effects = append(res.Effects, presEffects...)
+	res.Effects = append(res.Effects, floatEffects...)
+	if len(floatEffects) > 0 {
+		res.Message += " | " + strings.Join(floatEffects, " | ")
+	}
+	return res
+}
+
+func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
+	seller := strings.ToUpper(getString(params, "seller"))
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	price := getInt(params, "price")
+
+	comp, exists := gs.state.Companies[company]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	// T12: a zero/negative count must be rejected before any state change.
+	// Zero would pollute the per-SR SaleBundles tracking; a negative count
+	// would pay the seller and hand them extra shares.
+	if count <= 0 {
+		return game.NewResult(false, "Invalid sell count", false)
+	}
+
+	// Use company's current value if no price specified
+	if price == 0 {
+		price = comp.Value
+	}
+
+	// U1: 2-share corporation shares are unsellable.
+	if comp.ShareSize == 2 {
+		return game.NewResult(false, fmt.Sprintf("%s is a 2-share corporation — its shares are unsellable (convert or merge instead)", company), false)
+	}
+
+	owned := gs.state.GetSharesHeld(seller, company)
+	if owned < count {
+		return game.NewResult(false, fmt.Sprintf("%s only has %d %s shares", seller, owned, company), false)
+	}
+
+	// F2/F3: profile-driven selling restrictions (1830 SR1/pool cap,
+	// 1846 sale blocks/SELL_AFTER).
+	if msg := gs.checkSaleRestrictions(seller, company, count); msg != "" {
+		return game.NewResult(false, msg, false)
+	}
+
+	sellerWasPresident := comp.President == seller
+
+	totalRevenue := price * count
+	if player, exists := gs.state.Players[seller]; exists {
+		player.AdjustCash(totalRevenue)
+	} else if comp, exists := gs.state.Companies[seller]; exists {
+		comp.AdjustCash(totalRevenue)
+	}
+
+	gs.state.AddShares(seller, company, -count)
+
+	// Market variants: sold shares land in the bank pool (they remain
+	// buyable from the bank and drive the end-of-SR price drop).
+	if gs.rules().Market.Active() {
+		gs.state.AddShares(game.PoolOwner, company, count)
+		// Remember the sale for the per-SR restrictions.
+		gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
+	}
+
+	// Presidency can change hands when the president drops below the
+	// variant's security threshold (18USA 60%, 1830/1846 strict majority).
+	holdEffects := gs.refreshCompanyHoldings(company)
+
+	res := game.NewResult(true, fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price), true)
+	res.Actor = seller
+	// F2/F3: sale-driven price movement (1830 per share, 1846 president block).
+	gs.applySaleMarketMovement(comp, count, sellerWasPresident, res)
+	if len(holdEffects) > 0 {
+		res.Message += " | " + strings.Join(holdEffects, " | ")
+		res.Effects = append(res.Effects, holdEffects...)
+	}
+	return res
+}
+
+func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
+	player := strings.ToUpper(getString(params, "player"))
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	price := getInt(params, "price")
+
+	if count <= 0 {
+		return game.NewResult(false, "Invalid short count", false)
+	}
+
+	// T10: short selling is an 18USA module. Other variants (1830/1846/1889)
+	// reject the command the same way loans and liquidation do.
+	if !gs.rules().ShortsEnabled {
+		return game.NewResult(false, "Short selling is only available in 18USA", false)
+	}
+
+	p, exists := gs.state.Players[player]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Player %s not found", player), false)
+	}
+
+	comp, exists := gs.state.Companies[company]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	// 18USA rules: only 5- or 10-share corporations can be shorted.
+	if comp.ShareSize != 5 && comp.ShareSize != 10 {
+		return game.NewResult(false, fmt.Sprintf("Only 5- or 10-share companies can be shorted (%s has %d)", company, comp.ShareSize), false)
+	}
+
+	// 18USA rules: the company must have operated at least once.
+	if !comp.Operated {
+		return game.NewResult(false, fmt.Sprintf("%s has not operated yet — shorts require an operated company", company), false)
+	}
+
+	// 18USA rules: at most 5 open shorts per company.
+	openShorts := gs.state.GetShortCount(company)
+	if openShorts+count > 5 {
+		return game.NewResult(false, fmt.Sprintf("%s already has %d open shorts (max 5)", company, openShorts), false)
+	}
+
+	// 18USA rules: the shorter must hold no shares of the company.
+	if held := gs.state.GetSharesHeld(player, company); held > 0 {
+		return game.NewResult(false, fmt.Sprintf("%s holds %d %s shares — a player cannot short a company they own shares in", player, held, company), false)
+	}
+
+	// Use company's current value if no price specified
+	if price == 0 {
+		price = comp.Value
+	}
+
+	// Short seller receives cash for the short (proceeds = price × count)
+	revenue := price * count
+	p.AdjustCash(revenue)
+
+	// Track the short position (positive count in the Shorts list)
+	gs.state.AddShort(player, company, count)
+
+	res := game.NewResult(true, fmt.Sprintf("%s shorts %d %s @ $%d", player, count, company, price), true)
+	res.Actor = player
+	return res
+}
+
+// transferShares is the M&A friendly sale: a voluntary share transfer at the
+// current market price.
+func (gs *GameService) transferShares(params map[string]interface{}) *game.Result {
+	if gate := gs.requireMARound(); gate != nil {
+		return gate
+	}
+
+	from := strings.ToUpper(getString(params, "from"))
+	to := strings.ToUpper(getString(params, "to"))
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+
+	if count <= 0 {
+		return game.NewResult(false, "Transfer count must be positive", false)
+	}
+
+	fromPlayer, ok := gs.state.Players[from]
+	if !ok {
+		return game.NewResult(false, fmt.Sprintf("Player %s not found", from), false)
+	}
+	toPlayer, ok := gs.state.Players[to]
+	if !ok {
+		return game.NewResult(false, fmt.Sprintf("Player %s not found", to), false)
+	}
+	comp, ok := gs.state.Companies[company]
+	if !ok {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+	if comp.Status == game.CompanyStatusLiquidated {
+		return game.NewResult(false, fmt.Sprintf("%s is liquidated", company), false)
+	}
+
+	if held := gs.state.GetSharesHeld(from, company); held < count {
+		return game.NewResult(false, fmt.Sprintf("%s only has %d %s share(s)", from, held, company), false)
+	}
+
+	price := comp.Value
+	cost := price * count
+	if toPlayer.Cash < cost {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %d %s share(s) (has $%d)", to, cost, count, company, toPlayer.Cash), false)
+	}
+
+	toPlayer.AdjustCash(-cost)
+	fromPlayer.AdjustCash(cost)
+	gs.state.AddShares(from, company, -count)
+	gs.state.AddShares(to, company, count)
+
+	effects := gs.refreshCompanyHoldings(company)
+
+	res := game.NewResult(true, fmt.Sprintf("%s transfers %d %s to %s @ $%d", from, count, company, to, price), true)
+	res.Actor = from
+	res.Effects = effects
+	if len(effects) > 0 {
+		res.Message += " | " + strings.Join(effects, " | ")
+	}
+	return res
+}
