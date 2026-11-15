@@ -17,10 +17,7 @@ backend-go/*.out
 go.work
 go.work.sum
 
-# === Node.js Backend ===
-backend/node_modules/
-backend/dist/
-backend/data/
+# === Node.js Backend === (deleted 2026-11-15; block kept empty intentionally)
 
 # === Frontend (SvelteKit) ===
 frontend/node_modules/
@@ -67,3 +64,7 @@ Desktop.ini
 # === Test data ===
 test-data/
 *.test.json
+data/
+data-e2e/
+main
+18sh-tui
