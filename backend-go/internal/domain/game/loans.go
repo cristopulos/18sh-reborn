@@ -65,8 +65,8 @@ func (s *State) MaxLoansFor(company string) int {
 		return 0
 	}
 	maxLoans := comp.ShareSize
-	if s.Auction != nil {
-		if p15 := s.Auction.GetCompany("P15"); p15 != nil && p15.Owner == company {
+	if s.Auction != nil && s.Rules().LoanPrivateID != "" {
+		if bonus := s.Auction.GetCompany(s.Rules().LoanPrivateID); bonus != nil && bonus.Owner == company {
 			maxLoans++
 		}
 	}

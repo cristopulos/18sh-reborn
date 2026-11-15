@@ -104,7 +104,7 @@ func (s *State) RefreshRulesProfile() {
 // SyncMarketCells recomputes the broadcast row/col coordinates of every
 // company from its MarketPos (grid markets only).
 func (s *State) SyncMarketCells() {
-	if s.Rules().Market.Type != MarketGrid {
+	if !s.Rules().Market.IsGrid() {
 		for _, comp := range s.Companies {
 			comp.MarketCell = nil
 		}
@@ -213,6 +213,52 @@ func (s *State) AddPlayer(player *entity.Player) {
 func (s *State) RemovePlayer(name string) {
 	delete(s.Players, name)
 
+	// Keep the turn order and priority deal consistent with the remaining
+	// roster — a stale entry here would shift/panic auction turn indexing.
+	filtered := make([]string, 0, len(s.TurnOrder))
+	for _, player := range s.TurnOrder {
+		if player != name {
+			filtered = append(filtered, player)
+		}
+	}
+	s.TurnOrder = filtered
+	if s.PriorityDeal == name {
+		if len(s.TurnOrder) > 0 {
+			s.PriorityDeal = s.TurnOrder[0]
+		} else {
+			s.PriorityDeal = ""
+		}
+	}
+
+	// Drop the player from any in-progress auction: their bids vanish and
+	// their committed cash returns to them.
+	if s.Auction != nil {
+		if len(s.TurnOrder) > 0 {
+			// Re-clamp the turn index to the filtered order.
+			if s.Auction.TurnIndex >= len(s.TurnOrder) {
+				s.Auction.TurnIndex %= len(s.TurnOrder)
+			}
+		} else {
+			s.Auction.TurnIndex = 0
+		}
+		for company, bids := range s.Auction.Bids {
+			kept := make([]Bid, 0, len(bids))
+			for _, bid := range bids {
+				if bid.Player != name {
+					kept = append(kept, bid)
+				}
+			}
+			if len(kept) != len(bids) {
+				if len(kept) == 0 {
+					delete(s.Auction.Bids, company)
+				} else {
+					s.Auction.Bids[company] = kept
+				}
+			}
+		}
+		delete(s.Auction.BidderCash, name)
+	}
+
 	// Move long holdings to POOL (merged per company).
 	counts := make(map[string]int)
 	kept := make([]*entity.Share, 0, len(s.Shares))
@@ -236,6 +282,21 @@ func (s *State) RemovePlayer(name string) {
 			s.Shorts[i].Owner = PoolOwner
 		}
 	}
+}
+
+// CurrentAuctionPlayer returns the name of the player whose turn it is in the
+// active auction, or "" when there is no auction, the turn index is out of
+// range, or the indexed player no longer exists (e.g. removed mid-auction).
+// Callers must treat "" as an error instead of indexing TurnOrder directly.
+func (s *State) CurrentAuctionPlayer() string {
+	if s.Auction == nil || s.Auction.TurnIndex < 0 || s.Auction.TurnIndex >= len(s.TurnOrder) {
+		return ""
+	}
+	name := s.TurnOrder[s.Auction.TurnIndex]
+	if _, ok := s.Players[name]; !ok {
+		return ""
+	}
+	return name
 }
 
 // AddCompany adds a company to the game
@@ -275,7 +336,16 @@ func (s *State) GetSharesHeld(owner, company string) int {
 	return 0
 }
 
-// AddShares adds shares to an owner's holding
+// AddShares adds shares to an owner's holding.
+//
+// A negative count that would create a *new* record is ignored: long
+// holdings never start negative. Short positions live in State.Shorts (see
+// AddShort) and legacy negative Share records are migrated by Migrate, so no
+// caller relies on manufacturing a fresh negative holding here. The guard
+// keeps a caller bug (selling shares the owner never had) from poisoning
+// every later GetSharesHeld / GetTotalSharesHeld computation with a negative
+// balance. Subtracting from an existing record still works (and removing the
+// entry when it hits zero is unchanged).
 func (s *State) AddShares(owner, company string, count int) {
 	for _, share := range s.Shares {
 		if share.Owner == owner && share.Company == company {
@@ -287,8 +357,8 @@ func (s *State) AddShares(owner, company string, count int) {
 			return
 		}
 	}
-	// Create new share entry
-	if count != 0 {
+	// Create new share entry. Negative fresh records are refused (see above).
+	if count > 0 {
 		s.Shares = append(s.Shares, entity.NewShare(owner, company, count))
 	}
 }
@@ -491,15 +561,16 @@ func (s *State) Clone() *State {
 	// Clone Auction state if exists
 	if s.Auction != nil {
 		clone.Auction = &AuctionState{
-			Active:        s.Auction.Active,
-			CurrentOffer:  s.Auction.CurrentOffer,
-			Bids:          make(map[string][]Bid),
-			BidderCash:    make(map[string]int),
-			TurnIndex:     s.Auction.TurnIndex,
-			Status:        s.Auction.Status,
-			StatusMessage: s.Auction.StatusMessage,
-			PassCount:     s.Auction.PassCount,
-			LastBuyer:     s.Auction.LastBuyer,
+			Active:           s.Auction.Active,
+			CurrentOffer:     s.Auction.CurrentOffer,
+			Bids:             make(map[string][]Bid),
+			BidderCash:       make(map[string]int),
+			TurnIndex:        s.Auction.TurnIndex,
+			Status:           s.Auction.Status,
+			StatusMessage:    s.Auction.StatusMessage,
+			PassCount:        s.Auction.PassCount,
+			LastBuyer:        s.Auction.LastBuyer,
+			AnyCompanyBought: s.Auction.AnyCompanyBought,
 		}
 
 		// Clone companies
@@ -529,5 +600,49 @@ func (s *State) Clone() *State {
 		}
 	}
 
+	// Broadcast-derived payloads: undo must restore the profile/layout that
+	// were live at snapshot time, so copy them instead of recomputing (that
+	// would lose a hand-built or legacy summary). Deep copy the slices/maps:
+	// the summary returned by RulesProfile.Summary() shares Presets maps with
+	// the package-level variant registry.
+	clone.RulesProfile = cloneRulesProfileSummary(s.RulesProfile)
+	clone.MarketLayout = cloneMarketLayout(s.MarketLayout)
+
 	return clone
+}
+
+// cloneRulesProfileSummary deep-copies a broadcast rules summary.
+func cloneRulesProfileSummary(in *RulesProfileSummary) *RulesProfileSummary {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	if in.Features != nil {
+		out.Features = append([]string(nil), in.Features...)
+	}
+	if in.ShareSizes != nil {
+		out.ShareSizes = append([]int(nil), in.ShareSizes...)
+	}
+	if in.StartingCash != nil {
+		out.StartingCash = make(map[int]int, len(in.StartingCash))
+		for k, v := range in.StartingCash {
+			out.StartingCash[k] = v
+		}
+	}
+	return &out
+}
+
+// cloneMarketLayout deep-copies the broadcast market layout.
+func cloneMarketLayout(in *MarketLayout) *MarketLayout {
+	if in == nil {
+		return nil
+	}
+	out := &MarketLayout{Rows: make([][]MarketCellPayload, len(in.Rows))}
+	for i, row := range in.Rows {
+		if row == nil {
+			continue
+		}
+		out.Rows[i] = append([]MarketCellPayload(nil), row...)
+	}
+	return out
 }

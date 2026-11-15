@@ -69,16 +69,6 @@ func NewAuctionState(companies []*PrivateCompany) *AuctionState {
 	}
 }
 
-// IsCompanyInAuction checks if a company name exists in the auction
-func (a *AuctionState) IsCompanyInAuction(companyName string) bool {
-	for _, c := range a.Companies {
-		if c.Name == companyName {
-			return true
-		}
-	}
-	return false
-}
-
 // GetCompany returns a company by name
 func (a *AuctionState) GetCompany(companyName string) *PrivateCompany {
 	for _, c := range a.Companies {
@@ -103,22 +93,6 @@ func (a *AuctionState) GetCurrentHighestBid(companyName string) (int, bool) {
 		}
 	}
 	return highest, true
-}
-
-// GetPlayerBids returns all bids placed by a player on a specific company
-func (a *AuctionState) GetPlayerBids(companyName string, playerName string) []Bid {
-	var result []Bid
-	bids, exists := a.Bids[companyName]
-	if !exists {
-		return result
-	}
-
-	for _, bid := range bids {
-		if bid.Player == playerName {
-			result = append(result, bid)
-		}
-	}
-	return result
 }
 
 // GetMinimumBid returns the minimum valid bid amount for a company
@@ -180,41 +154,6 @@ func (a *AuctionState) CanPlaceBid(companyName string, player string, amount int
 	}
 
 	return true, ""
-}
-
-// ResolveAuction resolves an auction for a company
-// Returns the remaining bidders after resolution and any error
-func (a *AuctionState) ResolveAuction(companyName string, winner string, amount int) error {
-	// Mark company as sold
-	company := a.GetCompany(companyName)
-	if company == nil {
-		return nil
-	}
-
-	company.Owner = winner
-	company.SoldFor = amount
-
-	// Return committed cash to losers
-	bids, exists := a.Bids[companyName]
-	if exists {
-		for _, bid := range bids {
-			if bid.Player != winner {
-				a.BidderCash[bid.Player] -= bid.Amount
-			}
-		}
-	}
-
-	// Remove bids for this company
-	delete(a.Bids, companyName)
-
-	// Record last buyer for Priority Deal tracking
-	a.LastBuyer = winner
-
-	// Resume auction
-	a.Status = AuctionActive
-	a.StatusMessage = ""
-
-	return nil
 }
 
 // GetCheapestUnsold returns the cheapest unsold company (regardless of bids)
@@ -287,20 +226,6 @@ func (a *AuctionState) AreAllCompaniesProcessed() bool {
 // GetPlayerCommittedCash returns the total committed cash for a player
 func (a *AuctionState) GetPlayerCommittedCash(player string) int {
 	return a.BidderCash[player]
-}
-
-// AdvanceTurn moves to the next player
-func (a *AuctionState) AdvanceTurn(turnOrder []string) {
-	if len(turnOrder) == 0 {
-		return
-	}
-	a.TurnIndex = (a.TurnIndex + 1) % len(turnOrder)
-}
-
-// ResetPassCount resets the pass count (when a player buys or bids)
-func (a *AuctionState) ResetPassCount() {
-	// Pass count is tracked in the game service level, not in AuctionState
-	// This is a placeholder for the concept
 }
 
 // EndRound evaluates what happens when all players have passed consecutively.

@@ -4,10 +4,14 @@
 // whose functions encode the variant's movement model, so the application
 // layer never branches on layout names:
 //
-//   - "18usa-row-70" → the linear 18USA row (existing Phase D behavior)
+//   - a registered LinearMarket ("18usa-row-70", "1846-row-31", future rows) →
+//     single-row movement on the printed cells
 //   - any registered grid id ("1830-grid", "1889-grid", test grids) → the 2D
 //     TwoDimensionalMovement grid
-//   - "1846-row-31"  → the single 1846 row, discrete par menu, close cell
+//
+// The same value also carries the printed-price lookups (par snapping,
+// snap-down and nearest cell) and the per-cell zone flags, so callers never
+// reach for the 18USA row constants directly.
 //
 // A zero MarketOps (no layout) means "no market module" (tracker mode).
 package game
@@ -19,6 +23,166 @@ const (
 	MoveUp    = "up"
 	MoveDown  = "down"
 )
+
+// LinearMarket is a named single-row stock market. Variants reference one by
+// layout id; adding a single-row variant is a registry entry here, not a new
+// branch in the movement code.
+type LinearMarket struct {
+	ID string
+	// Cells is the printed row (index = market position).
+	Cells []MarketCell
+	// SnapDownPar selects the par policy: true snaps the requested price DOWN
+	// to the nearest par-able cell (18USA); false requires an exact menu price
+	// (1846).
+	SnapDownPar bool
+	// CloseZone is the broadcast zone name of a liquidation cell ("liquidation"
+	// for 18USA, "close" for 1846).
+	CloseZone string
+}
+
+// linearMarkets is the registry of named single-row markets.
+var linearMarkets = map[string]*LinearMarket{}
+
+// RegisterLinearMarket installs (or replaces) a named single-row market.
+func RegisterLinearMarket(market *LinearMarket) *LinearMarket {
+	if market != nil {
+		linearMarkets[market.ID] = market
+	}
+	return market
+}
+
+// LinearMarketFor returns a registered single-row market or nil.
+func LinearMarketFor(id string) *LinearMarket { return linearMarkets[id] }
+
+func init() {
+	RegisterLinearMarket(&LinearMarket{
+		ID:          "18usa-row-70",
+		Cells:       MarketCells,
+		SnapDownPar: true,
+		CloseZone:   "liquidation",
+	})
+	RegisterLinearMarket(&LinearMarket{
+		ID:          "1846-row-31",
+		Cells:       Market1846,
+		SnapDownPar: false,
+		CloseZone:   "close",
+	})
+}
+
+// CellAt returns the cell at a position (clamped to the row bounds).
+func (m *LinearMarket) CellAt(pos int) MarketCell {
+	if m == nil || len(m.Cells) == 0 {
+		return MarketCell{}
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	if pos >= len(m.Cells) {
+		pos = len(m.Cells) - 1
+	}
+	return m.Cells[pos]
+}
+
+// Price returns the printed value at a position.
+func (m *LinearMarket) Price(pos int) int { return m.CellAt(pos).Value }
+
+// SnapDown resolves a printed value to the highest cell at or below it
+// (the row is ascending, so scanning backwards is equivalent to
+// SnapDownIndex).
+func (m *LinearMarket) SnapDown(value int) (int, int) {
+	if m == nil || len(m.Cells) == 0 {
+		return 0, 0
+	}
+	for idx := len(m.Cells) - 1; idx >= 0; idx-- {
+		if m.Cells[idx].Value <= value {
+			return idx, m.Cells[idx].Value
+		}
+	}
+	// Below the cheapest cell → clamp to it (SnapDownIndex semantics).
+	return 0, m.Cells[0].Value
+}
+
+// Nearest resolves a printed value to the closest cell; ties go to the cheaper
+// (earlier) cell.
+func (m *LinearMarket) Nearest(value int) int {
+	if m == nil || len(m.Cells) == 0 {
+		return 0
+	}
+	bestIndex, bestDiff := 0, -1
+	for idx, cell := range m.Cells {
+		diff := cell.Value - value
+		if diff < 0 {
+			diff = -diff
+		}
+		if bestDiff == -1 || diff < bestDiff {
+			bestIndex, bestDiff = idx, diff
+		}
+	}
+	return bestIndex
+}
+
+// Move walks the row by spaces (right positive, left negative, clamped).
+func (m *LinearMarket) Move(pos, spaces int) int {
+	if m == nil || len(m.Cells) == 0 {
+		return pos
+	}
+	pos += spaces
+	if pos < 0 {
+		return 0
+	}
+	if pos >= len(m.Cells) {
+		return len(m.Cells) - 1
+	}
+	return pos
+}
+
+// SnapPar resolves a requested par price to a position.
+func (m *LinearMarket) SnapPar(price int) (int, int, bool) {
+	if m == nil || len(m.Cells) == 0 {
+		return 0, 0, false
+	}
+	if m.SnapDownPar {
+		// Walk from the highest par cell down to the first one <= requested.
+		for idx := len(m.Cells) - 1; idx >= 0; idx-- {
+			cell := m.Cells[idx]
+			if cell.Par && cell.Value <= price {
+				return idx, cell.Value, true
+			}
+		}
+		// Below the lowest par cell → clamp to the lowest.
+		for idx, cell := range m.Cells {
+			if cell.Par {
+				return idx, cell.Value, true
+			}
+		}
+		return 0, 0, false
+	}
+	for idx, cell := range m.Cells {
+		if cell.Par && cell.Value == price {
+			return idx, cell.Value, true
+		}
+	}
+	return 0, 0, false
+}
+
+// opsLinear adapts a single-row market to MarketOps.
+func opsLinear(market *LinearMarket) MarketOps {
+	return MarketOps{
+		Layout:   market.ID,
+		Price:    market.Price,
+		Left:     func(pos int, n int) int { return market.Move(pos, -n) },
+		Right:    func(pos int, n int) int { return market.Move(pos, n) },
+		Up:       func(pos int, n int) int { return market.Move(pos, n) },  // single row: up ≡ right
+		Down:     func(pos int, n int) int { return market.Move(pos, -n) }, // down ≡ left
+		SnapPar:  market.SnapPar,
+		SnapDown: market.SnapDown,
+		Nearest:  market.Nearest,
+		Zones: func(pos int) CellZones {
+			cell := market.CellAt(pos)
+			return CellZones{Par: cell.Par, Close: cell.Liquidation, SafePar: cell.Safe, Acquisition: cell.Acquisition}
+		},
+	}
+}
 
 // MarketOps is the resolved operational interface of a variant's market.
 type MarketOps struct {
@@ -33,11 +197,22 @@ type MarketOps struct {
 	// SnapPar maps a requested par price to a position. ok=false means the
 	// price is not a legal par for this market.
 	SnapPar func(price int) (pos int, par int, ok bool)
+	// SnapDown maps a printed price to the highest cell at or below it
+	// (merger/conversion price snapping). A price below every cell clamps to
+	// the cheapest cell.
+	SnapDown func(price int) (pos int, priceAtCell int)
+	// Nearest maps a printed price to the closest cell; ties go to the cheaper
+	// cell. Used by price-halving conversions.
+	Nearest func(price int) int
 	Zones   func(pos int) CellZones
 }
 
 // Valid reports whether the variant has a market.
 func (o MarketOps) Valid() bool { return o.Price != nil }
+
+// IsGrid reports whether the layout resolves to a registered grid market
+// (grid markets carry a derived row/col on each company).
+func (m MarketRules) IsGrid() bool { return GridMarketFor(m.Layout) != nil }
 
 // Move applies n steps in a direction.
 func (o MarketOps) Move(pos int, dir string, n int) int {
@@ -60,67 +235,28 @@ func (o MarketOps) Move(pos int, dir string, n int) int {
 
 // Ops resolves the market operations of this profile.
 func (p RulesProfile) Ops() MarketOps {
-	switch p.Market.Layout {
-	case "18usa-row-70":
-		return ops18USA()
-	case "1846-row-31":
-		return ops1846()
-	default:
-		if grid := GridMarketFor(p.Market.Layout); grid != nil {
-			return opsGrid(grid)
-		}
-		return MarketOps{}
+	if market := LinearMarketFor(p.Market.Layout); market != nil {
+		return opsLinear(market)
 	}
-}
-
-func ops18USA() MarketOps {
-	return MarketOps{
-		Layout: "18usa-row-70",
-		Price:  MarketCellValue,
-		Left:   func(pos int, n int) int { return MoveIndex(pos, -n) },
-		Right:  func(pos int, n int) int { return MoveIndex(pos, n) },
-		Up:     func(pos int, n int) int { return MoveIndex(pos, n) },  // 18USA: up ≡ right
-		Down:   func(pos int, n int) int { return MoveIndex(pos, -n) }, // down ≡ left
-		SnapPar: func(price int) (int, int, bool) {
-			pos, par := SnapPar(price)
-			return pos, par, true
-		},
-		Zones: func(pos int) CellZones {
-			cell := MarketCellAt(pos)
-			return CellZones{Par: cell.Par, Close: cell.Liquidation, SafePar: cell.Safe}
-		},
+	if grid := GridMarketFor(p.Market.Layout); grid != nil {
+		return opsGrid(grid)
 	}
+	return MarketOps{}
 }
 
 func opsGrid(grid *GridMarket) MarketOps {
 	return MarketOps{
-		Layout:  grid.ID,
-		Price:   grid.Price,
-		Left:    grid.Left,
-		Right:   grid.Right,
-		Up:      grid.Up,
-		Down:    grid.Down,
-		SnapPar: grid.SnapPar,
+		Layout:   grid.ID,
+		Price:    grid.Price,
+		Left:     grid.Left,
+		Right:    grid.Right,
+		Up:       grid.Up,
+		Down:     grid.Down,
+		SnapPar:  grid.SnapPar,
+		SnapDown: grid.SnapDown,
+		Nearest:  grid.Nearest,
 		Zones: func(pos int) CellZones {
 			return grid.CellAt(pos).Zones
-		},
-	}
-}
-
-func ops1846() MarketOps {
-	return MarketOps{
-		Layout: "1846-row-31",
-		Price:  Market1846Value,
-		Left:   func(pos int, n int) int { return Move1846(pos, -n) },
-		Right:  func(pos int, n int) int { return Move1846(pos, n) },
-		Up:     func(pos int, n int) int { return Move1846(pos, n) },  // single row: up ≡ right
-		Down:   func(pos int, n int) int { return Move1846(pos, -n) }, // down ≡ left
-		SnapPar: func(price int) (int, int, bool) {
-			return SnapPar1846(price)
-		},
-		Zones: func(pos int) CellZones {
-			cell := Market1846CellAt(pos)
-			return CellZones{Par: cell.Par, Close: cell.Liquidation, SafePar: cell.Safe}
 		},
 	}
 }

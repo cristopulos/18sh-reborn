@@ -1,5 +1,14 @@
 package game
 
+// MaxUndoHistory caps the snapshots kept per game session, bounding undo
+// memory for very long sessions (every snapshot is a full State clone).
+//
+// Tradeoff: a session longer than 200 state-changing commands can no longer
+// undo back past that window — the oldest snapshots are dropped first. The
+// History type itself keeps 0 = unlimited semantics; the cap is applied by
+// the callers in the application layer.
+const MaxUndoHistory = 200
+
 // History manages undo snapshots
 type History struct {
 	states []*State
@@ -32,7 +41,17 @@ func (h *History) Pop() (*State, bool) {
 	return state, true
 }
 
-// CanUndo returns true if there's a state to undo to
+// Peek returns the top state without removing it.
+func (h *History) Peek() (*State, bool) {
+	if len(h.states) == 0 {
+		return nil, false
+	}
+	return h.states[len(h.states)-1], true
+}
+
+// CanUndo returns true if there's a state to undo to.
+// The stack always holds the current state at the top, so more than one
+// entry means there is a previous state to revert to.
 func (h *History) CanUndo() bool {
 	return len(h.states) > 1
 }

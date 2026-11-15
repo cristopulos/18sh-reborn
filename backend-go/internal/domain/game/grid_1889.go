@@ -74,8 +74,13 @@ func SnapPar1889(price int) (int, int, bool) {
 }
 
 // ParPrices1889 returns the legal par values (descending: 100…65).
+// T9: same init-order fallback as ParPrices1830 — package-var profile
+// initialization runs before init() registers the grids.
 func ParPrices1889() []int {
-	return GridMarketFor("1889-grid").ParPrices()
+	if m := GridMarketFor("1889-grid"); m != nil {
+		return m.ParPrices()
+	}
+	return (&GridMarket{ID: "1889-grid", Rows: Market1889}).ParPrices()
 }
 
 // Grid1889CellAt returns the cell at a 1889 grid position.

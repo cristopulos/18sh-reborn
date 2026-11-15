@@ -22,12 +22,20 @@ func GetPrivateCompanies(variant string) []*game.PrivateCompany {
 	return nil
 }
 
+// privateSets maps a profile's PrivateSet id to its roster-aware composition
+// rule. Only variants whose private deck varies with the roster need an entry
+// (1889: 2p drops SIR and the 4+-player UTF, 3p drops UTF); everything else
+// uses the variant's full list.
+var privateSets = map[string]func(players int) []*game.PrivateCompany{
+	"1889": Privates1889ForPlayers,
+}
+
 // GetPrivateCompaniesForPlayers returns the variant's privates for a given
-// roster size. Only variants with a composition rule differ from the full set
-// (1889: 2p drops SIR and the 4+-player UTF, 3p drops UTF).
+// roster size. The composition rule is selected by the variant profile's
+// PrivateSet id, so no variant-name switch is needed here.
 func GetPrivateCompaniesForPlayers(variant string, players int) []*game.PrivateCompany {
-	if variant == "1889 Shikkoku" {
-		return Privates1889ForPlayers(players)
+	if rule, exists := privateSets[game.ProfileFor(variant).PrivateSet]; exists {
+		return rule(players)
 	}
 	return GetPrivateCompanies(variant)
 }

@@ -93,8 +93,13 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		heldBefore := s.GetSharesHeld(player, extraCompany)
 		heldAfter := heldBefore + extra
 		total += extra
+		// R2-G2: a 10-share president certificate is 2 shares but 1 cert. The
+		// cover also applies when this very purchase forms the presidency — the
+		// seat is still vacant, and the buyer is the one who takes it (see
+		// assignPresident), so `President == player` alone misses the first
+		// president purchase and over-counts it.
 		if comp := s.Companies[extraCompany]; comp != nil && comp.ShareSize == 10 &&
-			comp.President == player && heldAfter >= 2 && heldBefore < 2 {
+			(comp.President == player || comp.President == "") && heldAfter >= 2 && heldBefore < 2 {
 			// The purchase forms the president certificate.
 			total--
 		}

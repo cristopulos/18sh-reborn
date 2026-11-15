@@ -27,6 +27,9 @@ type CellZones struct {
 	UnlimitedHold bool // o — unlimited holding, ownership cap bypassed
 	MultipleBuy   bool // b — multiple-share buys, cert/ownership limits bypassed
 	SafePar       bool // s
+	// Acquisition marks an `0a` cell: dividend movement is computed from the
+	// fixed AcquisitionPrice instead of the printed value (18USA row).
+	Acquisition bool
 	// Endgame marks an `e` cell: a corporation's price landing here triggers
 	// the endgame (the variant's EndgameTiming decides when the game stops).
 	Endgame bool
@@ -174,6 +177,57 @@ func (g *GridMarket) CellAt(pos int) GridCell {
 // Price returns the printed price at a grid position (0 = no cell).
 func (g *GridMarket) Price(pos int) int { return g.CellAt(pos).Value }
 
+// SnapDown resolves a printed value to the highest existing cell at or below
+// it. Equal values resolve to the first cell in row-major order; a value below
+// every cell clamps to the grid's cheapest cell (mirrors the linear rows'
+// SnapDown semantics, which this market does not otherwise use).
+func (g *GridMarket) SnapDown(value int) (int, int) {
+	bestPos, bestPrice := -1, 0
+	lowPos, lowPrice := -1, 0
+	for row, cells := range g.Rows {
+		for col, cell := range cells {
+			if cell.Value <= 0 {
+				continue
+			}
+			pos := GridPos(row, col)
+			if lowPos < 0 || cell.Value < lowPrice {
+				lowPos, lowPrice = pos, cell.Value
+			}
+			if cell.Value <= value && (bestPos < 0 || cell.Value > bestPrice) {
+				bestPos, bestPrice = pos, cell.Value
+			}
+		}
+	}
+	if bestPos < 0 {
+		return lowPos, lowPrice
+	}
+	return bestPos, bestPrice
+}
+
+// Nearest resolves a printed value to the closest existing cell; ties go to the
+// cheaper cell, then to the earlier cell in row-major order.
+func (g *GridMarket) Nearest(value int) int {
+	bestPos, bestDiff, bestPrice := -1, 0, 0
+	for row, cells := range g.Rows {
+		for col, cell := range cells {
+			if cell.Value <= 0 {
+				continue
+			}
+			diff := cell.Value - value
+			if diff < 0 {
+				diff = -diff
+			}
+			if bestPos < 0 || diff < bestDiff || (diff == bestDiff && cell.Value < bestPrice) {
+				bestPos, bestDiff, bestPrice = GridPos(row, col), diff, cell.Value
+			}
+		}
+	}
+	if bestPos < 0 {
+		return 0
+	}
+	return bestPos
+}
+
 // Left / Right / Up / Down implement TwoDimensionalMovement. A move whose
 // landing cell does not exist is a no-op (the engine's `move` ignores nil
 // cells), so the original position is returned.
@@ -295,6 +349,13 @@ func SnapPar1830(price int) (int, int, bool) {
 }
 
 // ParPrices1830 returns the legal par values, descending.
+// T9: the profile registry is built from package-var initializers, which run
+// BEFORE init() registers the grids — GridMarketFor is still nil at that
+// point. Fall back to the raw table so Profile1830().Market.ParPrices is
+// always populated, at init time and at command time alike.
 func ParPrices1830() []int {
-	return GridMarketFor("1830-grid").ParPrices()
+	if m := GridMarketFor("1830-grid"); m != nil {
+		return m.ParPrices()
+	}
+	return (&GridMarket{ID: "1830-grid", Rows: Market1830}).ParPrices()
 }

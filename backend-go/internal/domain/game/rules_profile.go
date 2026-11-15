@@ -17,6 +17,7 @@ package game
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"18sh-backend/internal/domain/entity"
@@ -32,9 +33,9 @@ type MarketType string
 const (
 	// MarketNone = tracker mode: manual `value`, no price movement.
 	MarketNone MarketType = "none"
-	// MarketLinear = a single market row (18USA).
+	// MarketLinear = a single registered market row (18USA, 1846).
 	MarketLinear MarketType = "linear"
-	// MarketGrid = a two-dimensional market grid (1830, 1846).
+	// MarketGrid = a two-dimensional market grid (1830, 1889).
 	MarketGrid MarketType = "grid"
 )
 
@@ -62,6 +63,24 @@ const (
 	SaleModePresidentBlock SaleMode = "president_block"
 )
 
+// IPOSourceKind identifies where a newly par'd corporation's unissued shares
+// live, which also decides how an IPO purchase capitalizes the company.
+type IPOSourceKind string
+
+const (
+	// IPOSourceNone: no IPO module (tracker mode). Shares sit in the
+	// corporation's own treasury by convention and sell at the given price.
+	IPOSourceNone IPOSourceKind = ""
+	// IPOSourceEscrow: the printed IPO escrow (1830, 1889). Pre-float
+	// payments accumulate in escrow and release at the float.
+	IPOSourceEscrow IPOSourceKind = "escrow"
+	// IPOSourceTreasury: the corporation's own treasury, capitalized at par
+	// on every sale (1846).
+	IPOSourceTreasury IPOSourceKind = "treasury"
+	// IPOSourcePool: the bank pool, capitalized at par on every sale (18USA).
+	IPOSourcePool IPOSourceKind = "pool"
+)
+
 // MarketRules is the resolved stock-market behaviour of a variant.
 //
 // Movement sign convention: positive spaces move the price UP (right) and
@@ -69,8 +88,14 @@ const (
 type MarketRules struct {
 	Type MarketType `json:"type"`
 	// Layout is a stable identifier for the market layout ("18usa-row-70",
-	// "1830-grid", "1846-grid"). The cell payload itself is a later concern.
+	// "1830-grid", "1846-grid"). The layout resolves to a registered linear or
+	// grid market — no core path branches on the string itself.
 	Layout string `json:"layout,omitempty"`
+
+	// IPOSource is where the corporation's unissued shares live and how an
+	// IPO purchase capitalizes the company. It replaces the market-type and
+	// layout checks in the buy / initial-issue paths.
+	IPOSource IPOSourceKind `json:"ipoSource,omitempty"`
 
 	// DividendRule selects the payout→price movement strategy.
 	DividendRule DividendRule `json:"dividendRule,omitempty"`
@@ -349,12 +374,25 @@ type RulesProfile struct {
 	ShortsEnabled      bool `json:"shortsEnabled"`
 	// DraftEnabled selects the private-company draft instead of the auction.
 	DraftEnabled bool `json:"draftEnabled"`
+	// PrivateSet selects the roster-aware private-company composition rule
+	// (the variants registry keys its deck builders by this id). Empty = the
+	// variant's full private list.
+	PrivateSet string `json:"privateSet,omitempty"`
 	// PhasesEnabled exposes the bookkeeping-only `phase` command.
 	PhasesEnabled bool `json:"phasesEnabled"`
 	// PrivateClosePhase is the phase at which the privates close (0 = never).
 	PrivateClosePhase int `json:"privateClosePhase,omitempty"`
 	// PrivateCloseExempt lists privates that never close (e.g. 1889 UTF).
 	PrivateCloseExempt []string `json:"privateCloseExempt,omitempty"`
+	// PrivateCloseCompanyExempt lists privates that stay open when a
+	// corporation owns them (1846 Mail Contract).
+	PrivateCloseCompanyExempt []string `json:"privateCloseCompanyExempt,omitempty"`
+	// ValidPhases is the phase menu of the variant (sorted ascending). Used by
+	// the `phase` command instead of a per-variant switch.
+	ValidPhases []int `json:"validPhases,omitempty"`
+	// LoanPrivateID is the private that grants its corporate owner one extra
+	// loan (18USA P15 Western Land Grant). Empty = no loan bonus.
+	LoanPrivateID string `json:"loanPrivateId,omitempty"`
 	// EndgameTiming selects the game-end timing for an `e` market cell
 	// ("current_or" = finish at the end of the current OR set; "" = ignore).
 	EndgameTiming string `json:"endgameTiming,omitempty"`
@@ -373,6 +411,38 @@ type RulesProfile struct {
 // classic manual bookkeeping semantics.
 func (p RulesProfile) TrackerMode() bool {
 	return p.Market.Type == MarketNone
+}
+
+// PhaseValid reports whether phase exists in the variant's phase list.
+func (p RulesProfile) PhaseValid(phase int) bool {
+	for _, valid := range p.ValidPhases {
+		if valid == phase {
+			return true
+		}
+	}
+	return false
+}
+
+// PrivateNeverCloses reports whether the named private is exempt from the
+// private-closing phase.
+func (p RulesProfile) PrivateNeverCloses(name string) bool {
+	for _, exempt := range p.PrivateCloseExempt {
+		if exempt == name {
+			return true
+		}
+	}
+	return false
+}
+
+// PrivateSurvivesCorporateOwner reports whether the named private stays open
+// when a corporation (rather than a player) owns it.
+func (p RulesProfile) PrivateSurvivesCorporateOwner(name string) bool {
+	for _, exempt := range p.PrivateCloseCompanyExempt {
+		if exempt == name {
+			return true
+		}
+	}
+	return false
 }
 
 // RulesProfileSummary is the compact per-variant descriptor broadcast with the
@@ -596,6 +666,7 @@ func Profile18USA() RulesProfile {
 		Market: MarketRules{
 			Type:                 MarketLinear,
 			Layout:               "18usa-row-70",
+			IPOSource:            IPOSourcePool,
 			DividendRule:         DividendRuleUSATiers,
 			WithholdSpaces:       -1,
 			SaleMode:             SaleModeNone, // 18USA: no price movement from SR sales
@@ -631,6 +702,7 @@ func Profile18USA() RulesProfile {
 		LiquidationEnabled: true,
 		ShortsEnabled:      true,
 		PhasesEnabled:      false,
+		LoanPrivateID:      "P15",
 		Presets: Presets{
 			Bank:             0, // unlimited
 			StartingCash:     map[int]int{2: 630, 3: 420, 4: 315, 5: 300, 6: 250, 7: 225},
@@ -643,6 +715,9 @@ func Profile18USA() RulesProfile {
 
 // profileTracker is the engine-less default: the classic manual bookkeeping
 // behavior (no market, arbitrary float cash, no cert limits, no modules).
+// Shorts stay available here: the tracker's short bookkeeping predates the
+// profile engine (Phase C1) and the legacy variants (18Mex, 1849, 1862) rely
+// on it; the full-engine profiles (1830/1846/1889) turn shorts off explicitly.
 func profileTracker(variant string) RulesProfile {
 	return withPalette(RulesProfile{
 		Variant: variant,
@@ -650,8 +725,9 @@ func profileTracker(variant string) RulesProfile {
 			Type:         MarketNone,
 			DividendRule: DividendRuleNone,
 		},
-		Float: FloatRules{Mode: FloatNone},
-		Certs: CertRules{Rule: CertRuleNone},
+		Float:         FloatRules{Mode: FloatNone},
+		Certs:         CertRules{Rule: CertRuleNone},
+		ShortsEnabled: true,
 		Presidency: PresidencyRules{
 			Rule: PresidentRuleNone,
 		},
@@ -670,6 +746,7 @@ func Profile1830() RulesProfile {
 		Market: MarketRules{
 			Type:                  MarketGrid,
 			Layout:                "1830-grid",
+			IPOSource:             IPOSourceEscrow,
 			DividendRule:          DividendRuleSimpleUp,
 			WithholdSpaces:        1,
 			SaleMode:              SaleModePerShare, // 1 row down per share sold
@@ -709,6 +786,7 @@ func Profile1830() RulesProfile {
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
 		PhasesEnabled:      true,
+		ValidPhases:        []int{2, 3, 4, 5, 6, 7},
 		Presets: Presets{
 			Bank:             12000,
 			StartingCash:     map[int]int{2: 1200, 3: 800, 4: 600, 5: 480, 6: 400},
@@ -728,6 +806,7 @@ func Profile1846() RulesProfile {
 		Market: MarketRules{
 			Type:                      MarketLinear,
 			Layout:                    "1846-row-31",
+			IPOSource:                 IPOSourceTreasury,
 			DividendRule:              DividendRule1846Tiers,
 			WithholdSpaces:            1,
 			SaleMode:                  SaleModePresidentBlock,
@@ -776,7 +855,10 @@ func Profile1846() RulesProfile {
 		ShortsEnabled:      false,
 		DraftEnabled:       true,
 		PhasesEnabled:      true,
+		ValidPhases:        []int{1, 2, 3, 4},
 		PrivateClosePhase:  3, // Phase III closes the privates (MAIL exception)
+		// The Mail Contract stays open while a corporation owns it.
+		PrivateCloseCompanyExempt: []string{"MAIL"},
 		Presets: Presets{
 			BankByPlayers:    map[int]int{2: 7000, 3: 6500, 4: 7500, 5: 9000},
 			StartingCash:     map[int]int{2: 600, 3: 400, 4: 400, 5: 400},
@@ -797,6 +879,7 @@ func Profile1889() RulesProfile {
 		Market: MarketRules{
 			Type:                       MarketGrid,
 			Layout:                     "1889-grid",
+			IPOSource:                  IPOSourceEscrow,
 			DividendRule:               DividendRuleSimpleUp,
 			WithholdSpaces:             1,
 			SaleMode:                   SaleModePerShare,
@@ -836,8 +919,10 @@ func Profile1889() RulesProfile {
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
 		PhasesEnabled:      true,
+		ValidPhases:        []int{2, 3, 4, 5, 6, 7},
 		PrivateClosePhase:  5,               // first 5-train closes the privates…
 		PrivateCloseExempt: []string{"UTF"}, // …except the Uno-Takamatsu Ferry
+		PrivateSet:         "1889",          // roster-aware private composition
 		Presets: Presets{
 			Bank:             7000,
 			StartingCash:     map[int]int{2: 420, 3: 420, 4: 420, 5: 390, 6: 390},
@@ -877,16 +962,16 @@ func ProfileFor(variant string) RulesProfile {
 }
 
 // IssueInitialShares places a newly par'd corporation's shares at the
-// variant's IPO source: the 1830 escrow (IPOOwner) or the 1846 company
-// treasury. 18USA issues its shares into the bank pool at the explicit float.
+// variant's IPO source: the 1830/1889 escrow or the 1846 company treasury.
+// 18USA issues its shares into the bank pool at the explicit float instead.
 func (s *State) IssueInitialShares(comp *entity.Company) {
 	if comp == nil {
 		return
 	}
-	switch {
-	case s.Rules().Market.Type == MarketGrid:
+	switch s.Rules().Market.IPOSource {
+	case IPOSourceEscrow:
 		s.AddShares(IPOOwner, comp.Name, comp.ShareSize)
-	case s.Rules().Market.Layout == "1846-row-31":
+	case IPOSourceTreasury:
 		s.AddShares(comp.Name, comp.Name, comp.ShareSize)
 	}
 }
@@ -904,10 +989,17 @@ func CanonicalVariantName(name string) (string, bool) {
 
 // RegisterRulesProfile installs (or replaces) a variant profile. Used by tests
 // for synthetic profiles and available for future variants.
+//
+// A profile that only declares its market type keeps the pre-T23 behavior: a
+// grid market issues its shares into the printed IPO escrow. Built-in profiles
+// declare IPOSource explicitly in the registry below.
 func RegisterRulesProfile(variant string, profile RulesProfile) {
 	profile.Variant = variant
 	if profile.Colors == nil {
 		profile.Colors = variantPalettes[variant]
+	}
+	if profile.Market.IPOSource == IPOSourceNone && profile.Market.Type == MarketGrid {
+		profile.Market.IPOSource = IPOSourceEscrow
 	}
 	rulesProfileRegistry[variant] = profile
 }
@@ -919,4 +1011,16 @@ func VariantProfiles() map[string]RulesProfile {
 		out[name] = profile
 	}
 	return out
+}
+
+// VariantNames returns the registered variant names in sorted order. It is the
+// single source of truth for the `variant` command's valid-variant list and the
+// TUI variant picker.
+func VariantNames() []string {
+	names := make([]string, 0, len(rulesProfileRegistry))
+	for name := range rulesProfileRegistry {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }

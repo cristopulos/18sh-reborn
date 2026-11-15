@@ -1,7 +1,7 @@
 package game
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -547,10 +547,15 @@ func parseBuySell(parts []string, entity string, isBuy bool) *Command {
 	}
 }
 
-// atoi converts a string to int, returns 0 on error
+// atoi converts a fully numeric string to int, returns 0 on error.
+//
+// Unlike fmt.Sscanf("%d"), which silently accepts a numeric prefix
+// ("600xyz" → 600), trailing garbage is rejected here: the command then
+// behaves as if no number was supplied (0) instead of applying a truncated
+// value. Every caller already trims prefixes such as "@100" before calling
+// this (see parseBuySell and the short handler), so strictness is safe.
 func atoi(s string) int {
-	var n int
-	_, err := fmt.Sscanf(s, "%d", &n)
+	n, err := strconv.Atoi(s)
 	if err != nil {
 		return 0
 	}

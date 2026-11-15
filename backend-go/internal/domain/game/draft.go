@@ -17,6 +17,11 @@
 //   - pass cards have no printed face and never move cash.
 package game
 
+import (
+	"fmt"
+	"strings"
+)
+
 // PassCardName is the reserved pass-card identifier in the draft deck.
 const PassCardName = "PASS"
 
@@ -76,6 +81,101 @@ func (d *DraftState) PendingCount() int {
 		return 0
 	}
 	return len(d.Visible) + len(d.Deck)
+}
+
+// CurrentPlayer returns whose pick it is ("" for an empty draft).
+func (d *DraftState) CurrentPlayer() string {
+	if d == nil || len(d.Order) == 0 {
+		return ""
+	}
+	return d.Order[d.TurnIndex%len(d.Order)]
+}
+
+// AdvanceTurn moves to the next player (fixed reverse seating order).
+func (d *DraftState) AdvanceTurn() {
+	if d == nil || len(d.Order) == 0 {
+		return
+	}
+	d.TurnIndex = (d.TurnIndex + 1) % len(d.Order)
+	if d.TurnIndex == 0 {
+		d.Cycle++
+	}
+}
+
+// BatchSize is the visible batch size: players + 2 cards (the 2-player
+// variant reveals every remaining card).
+func (d *DraftState) BatchSize() int {
+	if d == nil {
+		return 0
+	}
+	total := len(d.Deck) + len(d.Visible)
+	if len(d.Order) <= 2 {
+		return total
+	}
+	return len(d.Order) + 2
+}
+
+// VisibleNames renders the visible batch ("none" for an empty batch).
+func (d *DraftState) VisibleNames() string {
+	if d == nil || len(d.Visible) == 0 {
+		return "none"
+	}
+	names := make([]string, 0, len(d.Visible))
+	for _, card := range d.Visible {
+		names = append(names, card.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// Refill re-fills the visible batch after a pick: the remaining visible cards
+// rotate to the bottom of the deck, then the batch is topped up from the top of
+// the deck.
+func (d *DraftState) Refill() {
+	if d == nil || !d.Active {
+		return
+	}
+	batch := d.BatchSize()
+	if batch <= 0 {
+		return
+	}
+	d.Deck = append(d.Deck, d.Visible...)
+	d.Visible = nil
+	for len(d.Visible) < batch && len(d.Deck) > 0 {
+		d.Visible = append(d.Visible, d.Deck[0])
+		d.Deck = d.Deck[1:]
+	}
+}
+
+// ActivateLastCard opens the final-card buy-or-pass phase when only one
+// non-pass card is left, moving the card face-up if it is still hidden. It
+// returns the effect line for the command log (nil when the phase is unchanged).
+func (d *DraftState) ActivateLastCard() []string {
+	if d == nil || !d.Active || d.LastCard != "" {
+		return nil
+	}
+
+	nonPass := 0
+	var last *PrivateCompany
+	for _, card := range d.Visible {
+		if card.Name != PassCardName {
+			nonPass++
+			last = card
+		}
+	}
+	for _, card := range d.Deck {
+		if card.Name != PassCardName {
+			nonPass++
+		}
+	}
+	if nonPass != 1 || last == nil {
+		return nil
+	}
+
+	d.LastCard = last.Name
+	d.LastCardPrice = last.FaceValue
+	d.Passes = 0
+	return []string{fmt.Sprintf("%s is the last private: buy at $%d or pass (−$10 per pass, forced at $0)",
+		last.Name, d.LastCardPrice)}
 }
 
 // SeatingReversed returns the seating order reversed (last player first).

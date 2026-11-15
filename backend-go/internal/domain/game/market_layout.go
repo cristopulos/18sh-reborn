@@ -1,8 +1,8 @@
 // internal/domain/game/market_layout.go
 //
 // Broadcast market layout (Phase F4 data source). The frontend renders the
-// market generically from this payload: one row for linear markets (18USA,
-// 1846) and several rows for grid markets (1830).
+// market generically from this payload: one row for registered single-row
+// markets (18USA, 1846, future rows) and several rows for grid markets (1830).
 package game
 
 // MarketCellPayload is one printed cell in the broadcast layout.
@@ -16,68 +16,66 @@ type MarketLayout struct {
 	Rows [][]MarketCellPayload `json:"rows"`
 }
 
-// BuildMarketLayout resolves the broadcast layout of this profile.
+// BuildMarketLayout resolves the broadcast layout of this profile from the
+// market registries (no per-variant branching).
 func (p RulesProfile) BuildMarketLayout() *MarketLayout {
-	switch p.Market.Layout {
-	case "18usa-row-70":
-		rows := make([][]MarketCellPayload, 1)
-		rows[0] = make([]MarketCellPayload, len(MarketCells))
-		for i, cell := range MarketCells {
-			zone := ""
-			switch {
-			case cell.Par:
-				zone = "par"
-			case cell.Safe:
-				zone = "safe"
-			case cell.Liquidation:
-				zone = "liquidation"
-			case cell.Acquisition:
-				zone = "acquisition"
-			}
-			rows[0][i] = MarketCellPayload{Value: cell.Value, Zone: zone}
-		}
-		return &MarketLayout{Rows: rows}
+	if market := LinearMarketFor(p.Market.Layout); market != nil {
+		return market.BuildLayout()
+	}
+	if grid := GridMarketFor(p.Market.Layout); grid != nil {
+		return grid.BuildLayout()
+	}
+	return nil
+}
 
-	case "1846-row-31":
-		rows := make([][]MarketCellPayload, 1)
-		rows[0] = make([]MarketCellPayload, len(Market1846))
-		for i, cell := range Market1846 {
-			zone := ""
-			switch {
-			case cell.Par:
-				zone = "par"
-			case cell.Liquidation:
-				zone = "close"
-			}
-			rows[0][i] = MarketCellPayload{Value: cell.Value, Zone: zone}
-		}
-		return &MarketLayout{Rows: rows}
-
-	default:
-		if grid := GridMarketFor(p.Market.Layout); grid != nil {
-			rows := make([][]MarketCellPayload, len(grid.Rows))
-			for r, cells := range grid.Rows {
-				rows[r] = make([]MarketCellPayload, len(cells))
-				for c, cell := range cells {
-					if cell.Value == 0 {
-						continue
-					}
-					zone := ""
-					switch {
-					case cell.Zones.Endgame:
-						zone = "endgame"
-					case cell.Zones.Close:
-						zone = "close"
-					case cell.Zones.Par:
-						zone = "par"
-					case cell.Zones.SafePar:
-						zone = "safe"
-					}
-					rows[r][c] = MarketCellPayload{Value: cell.Value, Zone: zone}
-				}
-			}
-			return &MarketLayout{Rows: rows}
-		}
+// BuildLayout renders a single-row market as a one-row broadcast layout.
+func (m *LinearMarket) BuildLayout() *MarketLayout {
+	if m == nil {
 		return nil
 	}
+	row := make([]MarketCellPayload, len(m.Cells))
+	for i, cell := range m.Cells {
+		zone := ""
+		switch {
+		case cell.Par:
+			zone = "par"
+		case cell.Safe:
+			zone = "safe"
+		case cell.Liquidation:
+			zone = m.CloseZone
+		case cell.Acquisition:
+			zone = "acquisition"
+		}
+		row[i] = MarketCellPayload{Value: cell.Value, Zone: zone}
+	}
+	return &MarketLayout{Rows: [][]MarketCellPayload{row}}
+}
+
+// BuildLayout renders a grid market as a row-per-row broadcast layout.
+func (g *GridMarket) BuildLayout() *MarketLayout {
+	if g == nil {
+		return nil
+	}
+	rows := make([][]MarketCellPayload, len(g.Rows))
+	for r, cells := range g.Rows {
+		rows[r] = make([]MarketCellPayload, len(cells))
+		for c, cell := range cells {
+			if cell.Value == 0 {
+				continue
+			}
+			zone := ""
+			switch {
+			case cell.Zones.Endgame:
+				zone = "endgame"
+			case cell.Zones.Close:
+				zone = "close"
+			case cell.Zones.Par:
+				zone = "par"
+			case cell.Zones.SafePar:
+				zone = "safe"
+			}
+			rows[r][c] = MarketCellPayload{Value: cell.Value, Zone: zone}
+		}
+	}
+	return &MarketLayout{Rows: rows}
 }
