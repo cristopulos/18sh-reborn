@@ -7,6 +7,11 @@
 # where the frontend displays it. Run ./dev-setup.sh first (the backend must
 # be serving for the browser view).
 #
+# The scenario REFUSES to overwrite an existing game save — rerunning the demo
+# after playing the game by hand requires -force (passed through to the tool):
+#
+#   ./sample-scenario.sh -force             reseed the demo, overwriting it
+#
 # Usage:
 #   ./sample-scenario.sh                    built-in demo commands
 #   ./sample-scenario.sh -game myname       custom save/game name
@@ -19,4 +24,4 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$SCRIPT_DIR/backend-go"
 
 cd "$BACKEND_DIR"
-go run ./tools/scenario -data-dir ./data "$@"
+exec go run ./tools/scenario -data-dir ./data "$@"

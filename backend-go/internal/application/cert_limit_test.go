@@ -43,7 +43,6 @@ func TestCertCountIncludesPresidentCertCover(t *testing.T) {
 		PlayerShorts("BOB", "PRR", 2)
 
 	// Privates count 1 cert each.
-	tc.Execute("set_order Alice Bob")
 	tc.Execute("buy")                 // cheapest private (P1) at face value
 	tc.Assert().CertCount("ALICE", 3) // pres cert + 1 share + P1
 }
@@ -74,13 +73,11 @@ func TestCertLimitEnforcedOnBuys(t *testing.T) {
 
 	// 16th cert fits…
 	tc.Execute("KCS par 100")
-	tc.Execute("KCS float 0 10")
 	tc.Execute("Alice buys 1 KCS @100 from KCS")
 	tc.Assert().CertCount("ALICE", 16)
 
 	// …and the 17th is rejected with the count and limit in the message.
 	tc.Execute("MILW par 100")
-	tc.Execute("MILW float 0 10")
 	ok := tc.ExecuteSilent("Alice buys 1 MILW @100 from MILW")
 	if ok {
 		t.Fatal("buy beyond the cert limit must fail")
@@ -94,7 +91,7 @@ func TestCertLimitEnforcedOnBuys(t *testing.T) {
 	}
 
 	// Limit is per player: Bob is unaffected.
-	tc.Execute("Bob buys 1 MILW @100")
+	tc.Execute("Bob buys 1 MILW @100 from MILW")
 	tc.Assert().CertCount("BOB", 1)
 }
 

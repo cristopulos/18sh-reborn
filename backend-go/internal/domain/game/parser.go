@@ -15,12 +15,42 @@ func ParseCommand(input string) (*Command, error) {
 	return ParseCommandParts(parts), nil
 }
 
+// entityVerbAliases maps short, unambiguous entity verbs to their canonical
+// spelling. Normalization happens before the entity switch so handlers and
+// feedback always see the canonical verb.
+var entityVerbAliases = map[string]string{
+	"int": "interest",
+	"ln":  "loan",
+	"rep": "repay",
+	"liq": "liquidate",
+	"acq": "acquire",
+	"rev": "revenue",
+	"div": "dividends",
+}
+
+// normalizeVerbAliases rewrites the entity verb (the second token) to its
+// canonical form. Global verbs and single-token commands are untouched.
+func normalizeVerbAliases(parts []string) []string {
+	if len(parts) < 2 {
+		return parts
+	}
+	canonical, ok := entityVerbAliases[strings.ToLower(parts[1])]
+	if !ok {
+		return parts
+	}
+	normalized := make([]string, len(parts))
+	copy(normalized, parts)
+	normalized[1] = canonical
+	return normalized
+}
+
 // ParseCommandParts parses command parts (string slice) into a Command.
 // Returns nil if the command is not recognized or malformed.
 func ParseCommandParts(parts []string) *Command {
 	if len(parts) == 0 {
 		return nil
 	}
+	parts = normalizeVerbAliases(parts)
 
 	// Check for global commands first
 	switch strings.ToLower(parts[0]) {
@@ -135,12 +165,19 @@ func ParseCommandParts(parts []string) *Command {
 		}
 		// Return nil to signal interactive mode needed
 		return nil
-	case "phase":
+	case "closeprivates", "closeprivs":
+		return &Command{
+			Type:   CmdClosePrivates,
+			Params: map[string]interface{}{},
+		}
+	case "order", "turnorder":
+		// order <p1> <p2> ... — set the stock-round player rotation. Must list
+		// every registered player exactly once (validated by the handler).
 		if len(parts) >= 2 {
 			return &Command{
-				Type: CmdSetPhase,
+				Type: CmdSetTurnOrder,
 				Params: map[string]interface{}{
-					"phase": parts[1],
+					"players": parts[1:],
 				},
 			}
 		}
@@ -149,14 +186,12 @@ func ParseCommandParts(parts []string) *Command {
 			Type:   CmdUndo,
 			Params: map[string]interface{}{},
 		}
-	case "set_order":
-		if len(parts) >= 2 {
-			return &Command{
-				Type: CmdSetOrder,
-				Params: map[string]interface{}{
-					"order": parts[1:],
-				},
-			}
+	case "set_order", "set-order":
+		// Retired with the private draft; kept parsing so users get a clear
+		// retirement message instead of "unknown command".
+		return &Command{
+			Type:   CmdRetiredSetOrder,
+			Params: map[string]interface{}{},
 		}
 	case "buy":
 		// buy [private] - Buy a named private, or the cheapest unsold one at
@@ -206,7 +241,9 @@ func ParseCommandParts(parts []string) *Command {
 				}
 			}
 		case "par":
-			// 18USA IPO: <company> par <amount> [president]
+			// <company> par <amount> [size] [president]
+			// The fourth token is a share size when it is numeric, otherwise the
+			// legacy optional president name.
 			if len(parts) >= 3 {
 				cmd := &Command{
 					Type: CmdSetPar,
@@ -216,7 +253,14 @@ func ParseCommandParts(parts []string) *Command {
 					},
 				}
 				if len(parts) >= 4 {
-					cmd.Params["president"] = parts[3]
+					if size, err := strconv.Atoi(parts[3]); err == nil {
+						cmd.Params["size"] = size
+						if len(parts) >= 5 {
+							cmd.Params["president"] = parts[4]
+						}
+					} else {
+						cmd.Params["president"] = parts[3]
+					}
 				}
 				return cmd
 			}
@@ -340,10 +384,29 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		case "red":
-			// <company> red — RETIRED. RED is derived from the market token
-			// (0l), never set by hand; the handler explains the auto-RED rules.
+			// <company> red — mark RED for the next Acquisition Round. This is a
+			// tracker override for mechanics the engine cannot infer; organic
+			// 0l landings also set RED automatically.
 			return &Command{
 				Type: CmdMarkRed,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "unred":
+			// <company> unred — clear a mistakenly-set RED marker before the AR
+			return &Command{
+				Type: CmdClearRed,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "done", "end":
+			// <company> done — the corporation finished its actions this OR.
+			// `end` is an unambiguous alias (the global `end_game`/`endgame`
+			// lives on the first token only).
+			return &Command{
+				Type: CmdCompanyDone,
 				Params: map[string]interface{}{
 					"company": entity,
 				},
@@ -467,6 +530,16 @@ func parseBuySell(parts []string, entity string, isBuy bool) *Command {
 			price = atoi(strings.TrimPrefix(part, "@"))
 			idx++
 			continue
+		}
+
+		// A bare numeric token after the target is also a price (the user's
+		// `BOB b 2 NYC 120 from NYC` form). At most one price is read.
+		if price == 0 {
+			if n := atoi(part); n > 0 {
+				price = n
+				idx++
+				continue
+			}
 		}
 
 		idx++

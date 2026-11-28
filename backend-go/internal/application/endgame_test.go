@@ -22,7 +22,6 @@ func TestScoringWithShortsAndPrivates(t *testing.T) {
 	tc.Execute("Bob short 2 PRR @95")            // 5190 − 2 × 95 liability
 
 	// A private held by Alice counts at face value (P1 = $30).
-	tc.Execute("set_order Alice Bob")
 	tc.Execute("buy")
 
 	tc.Execute("end_game")

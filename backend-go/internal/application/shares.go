@@ -17,7 +17,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
 	price := getInt(params, "price")
-	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for treasury/IPO
+	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for the IPO channel
 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
@@ -29,7 +29,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 
 	// Check if buying from treasury when source is specified
 	if source != "" && source != "BANK" && source != company {
-		return game.NewResult(false, fmt.Sprintf("Can only buy %s shares from bank or %s treasury", company, company), false)
+		return game.NewResult(false, fmt.Sprintf("Can only buy %s shares from the bank or %s", company, gs.shareSourceLabel(company)), false)
 	}
 
 	// Validate available shares based on source
@@ -38,7 +38,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		// treasury, 18USA bank pool, tracker company treasury).
 		available := gs.ipoSharesHeld(company)
 		if count > available {
-			return game.NewResult(false, fmt.Sprintf("Only %d %s IPO/treasury share(s) available", available, company), false)
+			return game.NewResult(false, gs.availableSharesMessage(company, available), false)
 		}
 	} else {
 		// R2-G1: before the float a market variant has issued no free shares —
@@ -47,7 +47,8 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		// GetAvailableShares reports the full ShareSize pre-float and a bank buy
 		// would mint shares (and shareholder records) from thin air.
 		if gs.rules().Market.Active() && !comp.Floated {
-			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float", company), false)
+			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float; %s buys use: %s buys <n> %s @<price> from %s",
+				company, gs.shareSourceAdjective(company), buyer, company, company), false)
 		}
 		// Buying from bank - check available shares
 		available := gs.state.GetAvailableShares(company)
@@ -56,22 +57,13 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
-	// Use company's current value if no price specified
+	// Use company's current value if no price specified. Pre-float this is the
+	// par; post-float it is the market value. An explicitly supplied @price is
+	// always honored — the player's rules authority — and capitalization
+	// follows the money actually paid (buyer pays exactly what the receiving
+	// channel receives, so no cash is minted or destroyed).
 	if price == 0 {
 		price = comp.Value
-	}
-
-	// T11: before float, IPO/treasury shares sell at par. This is the 1830
-	// grid rule, and the row-market variants follow the same convention
-	// (1846/18USA IPO purchases are made at par value), so the check is gated
-	// on an active market rather than a variant name — tracker mode has no
-	// par concept and stays exempt. A non-par pre-float price would pay
-	// price×count out of the buyer while only par×count reaches the company
-	// (or is escrowed), minting phantom cash. Post-float treasury sales
-	// follow the market price and stay unrestricted.
-	if source == company && !comp.Floated && gs.rules().Market.Active() &&
-		comp.Par > 0 && price != comp.Par {
-		return game.NewResult(false, fmt.Sprintf("%s sells pre-float shares at par $%d (got $%d)", company, comp.Par, price), false)
 	}
 
 	totalCost := price * count
@@ -114,61 +106,57 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	presEffects := gs.assignPresident(company, buyer)
 	presEffects = append(presEffects, gs.refreshCompanyHoldings(company)...)
 
+	rules := gs.rules()
+
+	// Pre-float IPO/escrow purchases credit the escrow before the float check,
+	// so the purchase that triggers the float is included in the release math.
+	if source == company && rules.Market.IPOSource == game.IPOSourceEscrow && !floatedAtPurchase {
+		comp.Escrow += totalCost
+	}
+
 	// F2/F3: auto-float on the purchase that reaches the float percentage.
 	floatEffects := gs.maybeAutoFloat(company)
 
-	rules := gs.rules()
 	var res *game.Result
 	switch {
 	case source == company && rules.Market.IPOSource == game.IPOSourceEscrow:
-		// Grid variants (1830, 1889): shares come from the IPO escrow at par. Before the float the
-		// payments accumulate in escrow; after the float they go straight to
-		// the company treasury at the market price.
+		// Grid variants (1830, 1889): shares come from the IPO escrow. Before
+		// the float every payment accumulates in escrow at the price actually
+		// paid; at the float the treasury receives the escrow, topped up by the
+		// bank to shareSize × par only when the escrow is short.
 		gs.state.AddShares(game.IPOOwner, company, -count)
 		switch {
 		case floatedAtPurchase:
 			comp.AdjustCash(totalCost)
 			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s treasury +$%d)", buyer, count, company, price, company, totalCost), true)
 		case !comp.Floated:
-			credit := totalCost
-			if comp.Par > 0 {
-				credit = comp.Par * count
-			}
-			comp.Escrow += credit
-			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s escrow +$%d, released at float)", buyer, count, company, price, company, credit), true)
+			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d (%s escrow +$%d, released at float)", buyer, count, company, price, company, totalCost), true)
 		default:
-			// This purchase triggered the float: the payment is subsumed by
-			// the 10×par treasury credited at the float.
+			// This purchase triggered the float: its payment was added to the
+			// escrow above and the float release below tops up / settles the
+			// treasury.
 			res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d and floats %s (full capitalization)", buyer, count, company, price, company), true)
 		}
 
 	case source == company && rules.Market.IPOSource == game.IPOSourceTreasury:
-		// 1846: shares come from the company at par; the money goes to the
-		// company (incremental capitalization).
-		gs.state.AddShares(company, company, -count)
-		credit := totalCost
-		if comp.Par > 0 {
-			credit = comp.Par * count
-		}
-		comp.AdjustCash(credit)
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from %s @ $%d (%s capitalized $%d)", buyer, count, company, company, price, company, credit), true)
-
-	case source == company && rules.Market.IPOSource == game.IPOSourcePool:
-		// 18USA: IPO shares sit in the bank pool; buying them capitalizes
-		// the company at par (incremental capitalization).
-		gs.state.AddShares(game.PoolOwner, company, -count)
-		credit := totalCost
-		if comp.Par > 0 {
-			credit = comp.Par * count
-		}
-		comp.AdjustCash(credit)
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from IPO @ $%d (%s capitalized $%d)", buyer, count, company, price, company, credit), true)
-
-	case source == company:
-		// Remove shares from company treasury and credit company with the payment
+		// 1846: shares come from the company treasury; the company receives the
+		// price actually paid (incremental capitalization).
 		gs.state.AddShares(company, company, -count)
 		comp.AdjustCash(totalCost)
-		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from treasury @ $%d", buyer, count, company, price), true)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the %s treasury @ $%d (%s capitalized $%d)", buyer, count, company, company, price, company, totalCost), true)
+
+	case source == company && rules.Market.IPOSource == game.IPOSourcePool:
+		// 18USA: IPO shares sit in the bank pool; the company receives the
+		// price actually paid (incremental capitalization).
+		gs.state.AddShares(game.PoolOwner, company, -count)
+		comp.AdjustCash(totalCost)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the bank pool @ $%d (%s capitalized $%d)", buyer, count, company, price, company, totalCost), true)
+
+	case source == company:
+		// Remove shares from the company treasury and credit company with the payment
+		gs.state.AddShares(company, company, -count)
+		comp.AdjustCash(totalCost)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the %s treasury @ $%d (%s capitalized $%d)", buyer, count, company, company, price, company, totalCost), true)
 
 	default:
 		// Buying from the bank: pooled shares (if any) are the source records.
@@ -186,6 +174,44 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		res.Message += " | " + strings.Join(floatEffects, " | ")
 	}
 	return res
+}
+
+// shareSourceLabel names the variant's share source for "from ..." feedback
+// and source errors: the printed IPO escrow, the 18USA bank pool, or the
+// company treasury.
+func (gs *GameService) shareSourceLabel(company string) string {
+	switch gs.rules().Market.IPOSource {
+	case game.IPOSourceEscrow:
+		return "the IPO"
+	case game.IPOSourcePool:
+		return "the bank pool"
+	default:
+		return "the " + company + " treasury"
+	}
+}
+
+// shareSourceAdjective is the short source word used in "… buys use:" hints.
+func (gs *GameService) shareSourceAdjective(company string) string {
+	switch gs.rules().Market.IPOSource {
+	case game.IPOSourceEscrow:
+		return "IPO"
+	case game.IPOSourcePool:
+		return "bank-pool"
+	default:
+		return "treasury"
+	}
+}
+
+// availableSharesMessage reports a short source balance with the channel name.
+func (gs *GameService) availableSharesMessage(company string, available int) string {
+	switch gs.rules().Market.IPOSource {
+	case game.IPOSourceEscrow:
+		return fmt.Sprintf("Only %d IPO %s share(s) available", available, company)
+	case game.IPOSourcePool:
+		return fmt.Sprintf("Only %d %s share(s) available in the bank pool", available, company)
+	default:
+		return fmt.Sprintf("Only %d %s share(s) available in the %s treasury", available, company, company)
+	}
 }
 
 func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {

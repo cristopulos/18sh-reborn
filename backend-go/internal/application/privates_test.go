@@ -106,7 +106,6 @@ func TestBuyPrivateManualAcrossVariants(t *testing.T) {
 			tc.Execute("variant " + tt.variant)
 			tc.Execute("player Alice 1000")
 			tc.Execute("player Bob 1000")
-			tc.Execute("set_order ALICE BOB")
 
 			tc.Execute("buy " + tt.name)
 			private := tc.State().GetPrivate(tt.name)
@@ -132,7 +131,6 @@ func TestBuyPrivateDefaultsToCheapest(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
-	tc.Execute("set_order ALICE")
 
 	tc.Execute("buy") // SVN is the cheapest 1830 private ($20)
 	tc.Assert().
@@ -154,7 +152,6 @@ func TestBuyPrivateDefaultsToCheapest(t *testing.T) {
 func TestBuyPrivateErrorsWithoutRoster(t *testing.T) {
 	tc := testutil.NewContext(t) // 18Mex has no private companies
 	tc.Execute("player Alice 1000")
-	tc.Execute("set_order ALICE")
 
 	if tc.ExecuteSilent("buy") {
 		t.Error("buy must fail for a variant without privates")

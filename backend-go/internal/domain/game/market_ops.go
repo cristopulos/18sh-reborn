@@ -38,10 +38,6 @@ type LinearMarket struct {
 	// CloseZone is the broadcast zone name of a liquidation cell ("liquidation"
 	// for 18USA, "close" for 1846).
 	CloseZone string
-	// NormalMin is the lowest position ordinary price movement may reach. 18USA
-	// sets it to 1 so loans/withholding/pool drops stop at the first 0a cell;
-	// only the forced liquidation path writes index 0 (0l). 0 = no floor.
-	NormalMin int
 }
 
 // linearMarkets is the registry of named single-row markets.
@@ -64,7 +60,6 @@ func init() {
 		Cells:       MarketCells,
 		SnapDownPar: true,
 		CloseZone:   "liquidation",
-		NormalMin:   1, // normal movement stops at 0a; only liquidate! writes 0l
 	})
 	RegisterLinearMarket(&LinearMarket{
 		ID:          "1846-row-31",
@@ -126,14 +121,16 @@ func (m *LinearMarket) Nearest(value int) int {
 	return bestIndex
 }
 
-// Move walks the row by spaces (right positive, left negative, clamped).
+// Move walks the row by spaces (right positive, left negative, clamped to the
+// printed row). Leftward movement can reach index 0 (the liquidation cell):
+// organic price slides may drive a corporation into liquidation.
 func (m *LinearMarket) Move(pos, spaces int) int {
 	if m == nil || len(m.Cells) == 0 {
 		return pos
 	}
 	pos += spaces
-	if pos < m.NormalMin {
-		return m.NormalMin
+	if pos < 0 {
+		return 0
 	}
 	if pos >= len(m.Cells) {
 		return len(m.Cells) - 1

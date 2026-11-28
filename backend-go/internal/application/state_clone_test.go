@@ -45,12 +45,17 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.CertCounts = map[string]int{"ALICE": 6, "BOB": 5}
 	s.LoansTaken = 4
 	s.InterestRate = 15
+	// Derive the broadcast loan block from the fixture's LoansTaken/PlayerCount.
+	// This also mirrors InterestRate onto LoanState.Rate (5 for 4 loans @ 3p).
+	s.RefreshLoanState()
 	s.GameOver = true
 	s.FinalScores = map[string]int{"ALICE": 8123, "BOB": 4567}
 	s.VariantLocked = true
-	s.Phase = 3
 	s.EndgameTriggered = true
 	s.SaleBundles = map[string]string{"ALICE": "SR3", "BOB": "SR1"}
+	s.ActiveCompany = "PRR"
+	s.NextSRPlayer = "BOB"
+	s.ORQueue = []string{"PRR", "B&O"}
 
 	s.Players = map[string]*entity.Player{
 		"ALICE": {Name: "ALICE", Cash: 1234, Income: 90, Color: "#C45C5C", Bankrupt: true},
@@ -78,6 +83,7 @@ func newCloneFixture(t *testing.T) *game.State {
 			TextColor:   "#FFFFFF",
 			Escrow:      135,
 			MarketCell:  &entity.MarketCoords{Row: 4, Col: 2},
+			Done:        true,
 		},
 	}
 
@@ -186,6 +192,8 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.CertCounts["ALICE"] = -1
 	clone.Shorts[0].Count = -1
 	clone.FinalScores["ALICE"] = -1
+	clone.ORQueue[0] = "mutated"
+	clone.LoanState.Brackets[0] = -1
 	clone.RulesProfile.Features[0] = "mutated"
 	clone.RulesProfile.StartingCash[2] = -1
 	clone.MarketLayout.Rows[0][0].Value = -1
@@ -197,6 +205,8 @@ func TestStateCloneIsFaithful(t *testing.T) {
 		original.CertCounts["ALICE"] != 6 ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||
+		original.ORQueue[0] != "PRR" ||
+		original.LoanState.Brackets[0] != 5 ||
 		original.RulesProfile.Features[0] != "market" ||
 		original.RulesProfile.StartingCash[2] != 1200 ||
 		original.MarketLayout.Rows[0][0].Value != 100 {

@@ -159,9 +159,9 @@ func TestMergeFivePlusFive(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 50000")
-	tc.Execute("player Alice 5000")
+	// Registration order sets priority: BOB acts in the M&A round.
 	tc.Execute("player Bob 5000")
-	tc.Execute("set_order Bob Alice") // priority deal → BOB (the acting player)
+	tc.Execute("player Alice 5000")
 
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 5")

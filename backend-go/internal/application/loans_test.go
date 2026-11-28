@@ -16,7 +16,7 @@ func TestLoanInterestBracketMath(t *testing.T) {
 		wantRate int
 		comment  string
 	}{
-		{0, 4, 0, "no loans"},
+		{0, 4, 5, "rate floors at min_loan even with no loans (g_1817)"},
 		{1, 4, 5, "first bracket"},
 		{5, 4, 5, "bracket ends at 5"},
 		{6, 4, 10, "second bracket"},
@@ -28,7 +28,7 @@ func TestLoanInterestBracketMath(t *testing.T) {
 		{5, 5, 10, ""},
 		{10, 5, 10, ""},
 		{11, 5, 15, ""},
-		{76, 5, 65, "full 76 pool"},
+		{70, 5, 60, "full 70 pool (5p: 4 + 11 × 6)"},
 	}
 	for _, c := range cases {
 		if got := game.LoanInterestRate(c.loans, c.players); got != c.wantRate {
@@ -84,7 +84,8 @@ func TestLoanLimits(t *testing.T) {
 	}
 }
 
-// TestLoanPoolSizeByPlayerCount verifies 70 vs 76.
+// TestLoanPoolSizeByPlayerCount verifies the pool is 70 for every player count
+// (engine g_18_usa/game.rb: max_loan 60 for 5+p → 12 brackets = 4 + 11 × 6 = 70).
 func TestLoanPoolSizeByPlayerCount(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -94,11 +95,11 @@ func TestLoanPoolSizeByPlayerCount(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
 	tc.Assert().PlayerCount(5)
-	if pool := tc.State().LoanPoolSize(); pool != 76 {
-		t.Errorf("5-player loan pool = %d, want 76", pool)
+	if pool := tc.State().LoanPoolSize(); pool != 70 {
+		t.Errorf("5-player loan pool = %d, want 70", pool)
 	}
-	if rate := game.LoanInterestRate(76, 5); rate != 65 {
-		t.Errorf("76-loan rate = %d, want 65", rate)
+	if rate := game.LoanInterestRate(70, 5); rate != 60 {
+		t.Errorf("70-loan rate = %d, want 60", rate)
 	}
 }
 

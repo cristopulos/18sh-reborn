@@ -162,15 +162,21 @@ const (
 // FloatRules is the capitalization model of a variant.
 type FloatRules struct {
 	Mode FloatMode `json:"mode"`
-	// Percent is the percentage of shares that must be player-held for the
-	// company to float (0 = the tracker's explicit `float` command decides).
+	// Percent is the percentage of player-held shares at which the company
+	// floats (0 = the tracker's explicit `float` command decides, used by
+	// tracker variants). 1830 uses 60, 1889 50, 1846 20. 18USA is gated by
+	// FloatByCert instead (Percent 20 kept for documentation).
 	Percent int `json:"percent"`
 	// ParMultiplier is used by full-capitalization variants: the treasury
 	// receives ParMultiplier × par when the company floats.
 	ParMultiplier int `json:"parMultiplier,omitempty"`
 	// AutoFloatOnBuy triggers the float automatically when a purchase brings
-	// the player-held total to Percent (1830/1846). 18USA floats explicitly.
+	// the player-held total to Percent (1830, 1889, 1846).
 	AutoFloatOnBuy bool `json:"autoFloatOnBuy,omitempty"`
+	// FloatByCert floats when the PRESIDENT's player-held count reaches the
+	// corporation's president-certificate size instead of the raw Percent
+	// (18USA incremental: 2 shares for 5/10-share corps, 1 for 2-share).
+	FloatByCert bool `json:"floatByCert,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +321,6 @@ type Presets struct {
 	StartingCash     map[int]int `json:"startingCash,omitempty"`
 	DefaultShareSize int         `json:"defaultShareSize,omitempty"`
 	ShareSizes       []int       `json:"shareSizes,omitempty"`
-	InitialPhase     int         `json:"initialPhase,omitempty"`
 }
 
 // BankFor returns the suggested bank size for a player count.
@@ -376,18 +381,11 @@ type RulesProfile struct {
 	// (the variants registry keys its deck builders by this id). Empty = the
 	// variant's full private list.
 	PrivateSet string `json:"privateSet,omitempty"`
-	// PhasesEnabled exposes the bookkeeping-only `phase` command.
-	PhasesEnabled bool `json:"phasesEnabled"`
-	// PrivateClosePhase is the phase at which the privates close (0 = never).
-	PrivateClosePhase int `json:"privateClosePhase,omitempty"`
 	// PrivateCloseExempt lists privates that never close (e.g. 1889 UTF).
 	PrivateCloseExempt []string `json:"privateCloseExempt,omitempty"`
 	// PrivateCloseCompanyExempt lists privates that stay open when a
 	// corporation owns them (1846 Mail Contract).
 	PrivateCloseCompanyExempt []string `json:"privateCloseCompanyExempt,omitempty"`
-	// ValidPhases is the phase menu of the variant (sorted ascending). Used by
-	// the `phase` command instead of a per-variant switch.
-	ValidPhases []int `json:"validPhases,omitempty"`
 	// LoanPrivateID is the private that grants its corporate owner one extra
 	// loan (18USA P15 Western Land Grant). Empty = no loan bonus.
 	LoanPrivateID string `json:"loanPrivateId,omitempty"`
@@ -411,18 +409,8 @@ func (p RulesProfile) TrackerMode() bool {
 	return p.Market.Type == MarketNone
 }
 
-// PhaseValid reports whether phase exists in the variant's phase list.
-func (p RulesProfile) PhaseValid(phase int) bool {
-	for _, valid := range p.ValidPhases {
-		if valid == phase {
-			return true
-		}
-	}
-	return false
-}
-
 // PrivateNeverCloses reports whether the named private is exempt from the
-// private-closing phase.
+// `closeprivates` command.
 func (p RulesProfile) PrivateNeverCloses(name string) bool {
 	for _, exempt := range p.PrivateCloseExempt {
 		if exempt == name {
@@ -480,9 +468,6 @@ func (p RulesProfile) FeatureList() []string {
 	}
 	if p.Certs.Rule != CertRuleNone {
 		features = append(features, "certLimits")
-	}
-	if p.PhasesEnabled {
-		features = append(features, "phases")
 	}
 	return features
 }
@@ -674,11 +659,20 @@ func Profile18USA() RulesProfile {
 			MaxPar:               MaxParPrice,
 		},
 		Float: FloatRules{
-			// 18USA floats are 2-share (float_percent 20) or larger; the
-			// tracker floats on the explicit `float` command and capitalizes
-			// incrementally as shares are bought from the pool.
-			Mode:    FloatIncremental,
-			Percent: 20,
+			// Source: Agents/2026-11-14-18xx-18usa-compliance-scan/
+			// 18usa-constants.md line 69 — "corporations start 2-share
+			// (float_percent 20, max_ownership 100 for 2-share)".
+			//
+			// 18USA floats when the PRESIDENT reaches the president-certificate
+			// size (2 shares for 5/10-share corps, 1 for 2-share), i.e. on the
+			// presidential certificate purchase, not at a raw player-held
+			// percentage. Percent 20 is kept for documentation/compatibility.
+			// Simplification: real 18USA corporations START 2-share; the
+			// tracker still accepts any profile-listed size (2/5/10) at par.
+			Mode:           FloatIncremental,
+			Percent:        20,
+			AutoFloatOnBuy: true,
+			FloatByCert:    true,
 		},
 		Certs: CertRules{
 			Rule:                CertRuleTable,
@@ -696,7 +690,6 @@ func Profile18USA() RulesProfile {
 		MAEnabled:          true,
 		LiquidationEnabled: true,
 		ShortsEnabled:      true,
-		PhasesEnabled:      false,
 		LoanPrivateID:      "P15",
 		Presets: Presets{
 			Bank:             0, // unlimited
@@ -780,14 +773,11 @@ func Profile1830() RulesProfile {
 		MAEnabled:          false,
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
-		PhasesEnabled:      true,
-		ValidPhases:        []int{2, 3, 4, 5, 6, 7},
 		Presets: Presets{
 			Bank:             12000,
 			StartingCash:     map[int]int{2: 1200, 3: 800, 4: 600, 5: 480, 6: 400},
 			DefaultShareSize: 10,
 			ShareSizes:       []int{10},
-			InitialPhase:     2,
 		},
 		Currency: "$",
 	})
@@ -848,9 +838,6 @@ func Profile1846() RulesProfile {
 		MAEnabled:          false,
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
-		PhasesEnabled:      true,
-		ValidPhases:        []int{1, 2, 3, 4},
-		PrivateClosePhase:  3, // Phase III closes the privates (MAIL exception)
 		// The Mail Contract stays open while a corporation owns it.
 		PrivateCloseCompanyExempt: []string{"MAIL"},
 		Presets: Presets{
@@ -858,7 +845,6 @@ func Profile1846() RulesProfile {
 			StartingCash:     map[int]int{2: 600, 3: 400, 4: 400, 5: 400},
 			DefaultShareSize: 10,
 			ShareSizes:       []int{10},
-			InitialPhase:     1,
 		},
 		Currency: "$",
 	})
@@ -912,17 +898,13 @@ func Profile1889() RulesProfile {
 		MAEnabled:          false,
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
-		PhasesEnabled:      true,
-		ValidPhases:        []int{2, 3, 4, 5, 6, 7},
-		PrivateClosePhase:  5,               // first 5-train closes the privates…
-		PrivateCloseExempt: []string{"UTF"}, // …except the Uno-Takamatsu Ferry
+		PrivateCloseExempt: []string{"UTF"}, // the Uno-Takamatsu Ferry never closes
 		PrivateSet:         "1889",          // roster-aware private composition
 		Presets: Presets{
 			Bank:             7000,
 			StartingCash:     map[int]int{2: 420, 3: 420, 4: 420, 5: 390, 6: 390},
 			DefaultShareSize: 10,
 			ShareSizes:       []int{10},
-			InitialPhase:     2,
 		},
 		Currency: "¥",
 	})
@@ -956,8 +938,8 @@ func ProfileFor(variant string) RulesProfile {
 }
 
 // IssueInitialShares places a newly par'd corporation's shares at the
-// variant's IPO source: the 1830/1889 escrow or the 1846 company treasury.
-// 18USA issues its shares into the bank pool at the explicit float instead.
+// variant's IPO source: the 1830/1889 escrow, the 1846 company treasury, or
+// (handled by setPar) the 18USA bank pool.
 func (s *State) IssueInitialShares(comp *entity.Company) {
 	if comp == nil {
 		return

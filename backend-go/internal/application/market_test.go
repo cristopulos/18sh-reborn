@@ -127,8 +127,12 @@ func TestIPOFlow(t *testing.T) {
 		t.Fatalf("expected 10 IPO shares in the pool, got %d", pool)
 	}
 
-	// buying from CO capitalizes the company at par
+	// buying from CO capitalizes the company at the paid price; the 4-share
+	// presidential purchase reaches the 2-share certificate and floats 18USA.
 	tc.Execute("Alice buys 4 PRR @86 from PRR")
+	if !tc.State().Companies["PRR"].Floated {
+		t.Fatal("18USA must float on the president-certificate purchase")
+	}
 	tc.Assert().
 		PlayerCash("ALICE", 1000-4*86).
 		PlayerShares("ALICE", "PRR", 4).
@@ -137,7 +141,7 @@ func TestIPOFlow(t *testing.T) {
 		t.Errorf("expected 6 IPO shares left, got %d", pool)
 	}
 
-	// a price rise makes treasury buys pay the company at PAR, not price
+	// a price rise: post-float buys pay the company the price actually paid
 	tc.Execute("PRR revenue 200 dividend") // ≥2×86 → 4 right: col 18 → 22 ($105)
 	tc.Assert().CompanyValue("PRR", 105)
 
@@ -145,7 +149,7 @@ func TestIPOFlow(t *testing.T) {
 	// Alice also received $80 of dividends (4 shares × $20) from the payout
 	tc.Assert().
 		PlayerCash("ALICE", 1000-4*86+80-105).
-		CompanyCash("PRR", 4*86+86) // still par per share
+		CompanyCash("PRR", 4*86+105) // paid price honored post-float
 	if pool := tc.State().GetPoolShares("PRR"); pool != 5 {
 		t.Errorf("expected 5 IPO shares left, got %d", pool)
 	}

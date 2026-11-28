@@ -84,8 +84,20 @@ func main() {
 		variant  = flag.String("variant", "18USA", "game rules variant")
 		dataDir  = flag.String("data-dir", "./data", "persistence directory (must match the wsserver's)")
 		file     = flag.String("file", "", "optional text file with one command per line (# starts a comment)")
+		force    = flag.Bool("force", false, "overwrite an existing game save (default: refuse, to protect games you played by hand)")
 	)
 	flag.Parse()
+
+	// Guard: the scenario creates the game from scratch and saves at the end,
+	// silently replacing any existing save with the same name. A game the user
+	// played by hand must never be wiped by a scenario rerun, so refuse unless
+	// -force is passed explicitly.
+	target := persistence.NewRepository(*dataDir)
+	if _, err := target.Load(*gameName); err == nil && !*force {
+		fatal("game '%s' already exists in %s — a scenario run would replace it.\n"+
+			"  Pass -game <newname> to run the scenario as a different game, or\n"+
+			"  -force to explicitly overwrite the existing save.", *gameName, *dataDir)
+	}
 
 	cmds := defaultScenario
 	if *file != "" {
@@ -96,7 +108,7 @@ func main() {
 		cmds = list
 	}
 
-	repo := persistence.NewRepository(*dataDir)
+	repo := target
 	svc := application.NewGameService(*gameName, *variant, repo)
 
 	fmt.Printf("Scenario '%s' (variant %s, data-dir %s)\n", *gameName, *variant, *dataDir)

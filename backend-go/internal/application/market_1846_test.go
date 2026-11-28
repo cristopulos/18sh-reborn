@@ -110,6 +110,24 @@ func Test1846IncrementalFloat(t *testing.T) {
 	tc.Execute("player Carol 1000")
 	tc.Execute("player Dave 1000")
 	tc.Execute("PRR par 60")
+	if comp := tc.State().Companies["PRR"]; comp.Floated || comp.President != "" {
+		t.Fatalf("1846 par must leave the corporation unfloated with a vacant presidency, got floated=%v president=%q",
+			comp.Floated, comp.President)
+	}
+	// A par-designated president still waits for the certificate purchase.
+	tc2 := testutil.NewContext(t)
+	tc2.Execute("variant 1846")
+	tc2.Execute("player Alice 1000")
+	tc2.Execute("player Bob 1000")
+	tc2.Execute("C&O par 60 Alice")
+	if pres := tc2.State().Companies["C&O"].President; pres != "" {
+		t.Errorf("1846 par must leave the presidency vacant for the first buy, got %q", pres)
+	}
+	tc2.Execute("Alice buys 2 C&O @60 from C&O")
+	tc2.Assert().
+		President("C&O", "ALICE").
+		CompanyCash("C&O", 2*60)
+
 	tc.Execute("Alice buys 2 PRR @60 from PRR")
 
 	comp := tc.State().Companies["PRR"]
@@ -118,6 +136,9 @@ func Test1846IncrementalFloat(t *testing.T) {
 	}
 	if comp.Cash != 2*60 {
 		t.Errorf("incremental capitalization: want treasury $%d, got $%d", 2*60, comp.Cash)
+	}
+	if comp.President != "ALICE" {
+		t.Errorf("the certificate buyer must become president, got %q", comp.President)
 	}
 	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 8 {
 		t.Errorf("expected 8 treasury shares left, got %d", held)
@@ -275,42 +296,6 @@ func Test1846CertLimitByCorps(t *testing.T) {
 	tc.Assert().CertLimit(10)
 }
 
-// Test1846PhaseCommand verifies the bookkeeping-only phase command.
-func Test1846PhaseCommand(t *testing.T) {
-	tc := testutil.NewContext(t)
-	tc.Execute("variant 1846")
-	if tc.State().Phase != 1 {
-		t.Fatalf("1846 starts in phase 1, got %d", tc.State().Phase)
-	}
-	tc.Execute("phase III")
-	if tc.State().Phase != 3 {
-		t.Errorf("phase III: want 3, got %d", tc.State().Phase)
-	}
-	if tc.ExecuteSilent("phase V") {
-		t.Error("1846 has no phase V")
-	}
-	if tc.ExecuteSilent("phase 0") {
-		t.Error("1846 has no phase 0")
-	}
-
-	// 1830 accepts 2–6 and D (=7).
-	tc2 := testutil.NewContext(t)
-	tc2.Execute("variant 1830")
-	tc2.Execute("phase D")
-	if tc2.State().Phase != 7 {
-		t.Errorf("1830 phase D: want 7, got %d", tc2.State().Phase)
-	}
-	if tc2.ExecuteSilent("phase 1") {
-		t.Error("1830 has no phase 1")
-	}
-
-	// Tracker variants have no phases.
-	tc3 := testutil.NewContext(t)
-	if tc3.ExecuteSilent("phase 2") {
-		t.Error("tracker variants must reject the phase command")
-	}
-}
-
 // Test1846DraftRetired verifies the private draft is gone (a clear retirement
 // message instead of an unknown-round error) while 1846 privates remain
 // acquirable with the manual `buy <name>` command.
@@ -319,7 +304,6 @@ func Test1846DraftRetired(t *testing.T) {
 	tc.Execute("variant 1846")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
-	tc.Execute("set_order ALICE BOB")
 
 	// `next draft` fails with a pointer to the manual command.
 	res := tc.Service().Execute(&game.Command{

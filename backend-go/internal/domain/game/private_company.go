@@ -17,7 +17,8 @@ type PrivateCompany struct {
 	// Treasury is the minor's starting treasury (1846 MS/BIG4: face value +
 	// the 2-train, which the tracker does not model).
 	Treasury int `json:"treasury,omitempty"`
-	// Closed marks a Phase III reminder (1846 privates close) — bookkeeping.
+	// Closed marks a private company that has closed: it no longer pays
+	// income (the roster keeps it for display/history).
 	Closed bool `json:"closed,omitempty"`
 }
 

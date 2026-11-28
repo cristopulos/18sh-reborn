@@ -3,9 +3,22 @@ package game
 
 import (
 	"encoding/json"
+	"sort"
+	"strings"
 
 	"18sh-backend/internal/domain/entity"
 )
+
+// LoanState is the broadcast snapshot of the shared loan pool. It is derived
+// from LoansTaken and the player count, so the frontend can render the pool and
+// the interest-rate ladder without duplicating the bracket math.
+type LoanState struct {
+	PoolSize        int   `json:"poolSize"`
+	Rate            int   `json:"rate"`            // per-loan interest rate now
+	NextRate        int   `json:"nextRate"`        // rate after the current bracket is exhausted (== Rate at cap)
+	LoansToNextRate int   `json:"loansToNextRate"` // loans still available in the current bracket (0 at cap)
+	Brackets        []int `json:"brackets"`        // cumulative loan counts at each rate step, e.g. [5,10,...,70]
+}
 
 // State represents the complete game state
 type State struct {
@@ -36,16 +49,17 @@ type State struct {
 	CertLimit   int            `json:"certLimit"`
 	CertCounts  map[string]int `json:"certCounts,omitempty"`
 	// Shared loan pool (18USA): total loans taken and the current $5-step rate.
-	LoansTaken   int `json:"loansTaken"`
-	InterestRate int `json:"interestRate"`
+	// LoanState is the derived broadcast block; InterestRate is kept in sync
+	// with LoanState.Rate for older consumers.
+	LoansTaken   int       `json:"loansTaken"`
+	InterestRate int       `json:"interestRate"`
+	LoanState    LoanState `json:"loanState"`
 	// Game end (E6).
 	GameOver    bool           `json:"gameOver"`
 	FinalScores map[string]int `json:"finalScores,omitempty"`
 	// Variant lock (F1): the variant freezes at the first game action so the
 	// ruleset cannot change under an in-progress game.
 	VariantLocked bool `json:"variantLocked"`
-	// Phase is the bookkeeping-only phase counter for 1830/1846 (F2/F3).
-	Phase int `json:"phase,omitempty"`
 	// EndgameTriggered is set when a corporation's price lands on an `e`
 	// (endgame) market cell; the profile's EndgameTiming decides when play
 	// actually stops.
@@ -58,6 +72,16 @@ type State struct {
 	// MarketLayout is the resolved market layout (one row for linear markets,
 	// several for grids). Omitted in tracker mode.
 	MarketLayout *MarketLayout `json:"marketLayout,omitempty"`
+	// Operating-round tracking (user-driven; the engine never infers an
+	// operating order). ORQueue is the operating order frozen at `next OR`
+	// (highest price first, engine sort_order_key order). ActiveCompany is the
+	// queue entry currently being operated; it only moves forward through the
+	// stored queue when a corporation finishes its turn (`<CO> done`) — price
+	// moves never re-sort it. "" means no corporation is left. NextSRPlayer is
+	// the player the frontend should highlight next during the stock round.
+	ORQueue       []string `json:"orQueue,omitempty"`
+	ActiveCompany string   `json:"activeCompany,omitempty"`
+	NextSRPlayer  string   `json:"nextSRPlayer,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -105,8 +129,8 @@ func NewState(gameName string, gameVariant string) *State {
 		SaleBundles:    make(map[string]string),
 		Log:            make([]LogEntry, 0),
 	}
-	state.Phase = state.Rules().Presets.InitialPhase
 	state.RefreshRulesProfile()
+	state.RefreshLoanState()
 	return state
 }
 
@@ -206,10 +230,6 @@ func (s *State) Migrate() {
 		s.CertLimit = s.Rules().Certs.LimitFor(s.PlayerCount)
 	}
 
-	// F2/F3: a save without a phase starts at the variant's first phase.
-	if s.Phase == 0 {
-		s.Phase = s.Rules().Presets.InitialPhase
-	}
 	if s.SaleBundles == nil {
 		s.SaleBundles = make(map[string]string)
 	}
@@ -227,6 +247,10 @@ func (s *State) Migrate() {
 
 	s.RefreshRulesProfile()
 	s.RefreshCertCounts()
+	// LoanState arrived later: always re-derive it on load so a legacy save
+	// (or one from before this field existed) gets a valid block — Rate floors
+	// at $5 and the pool is 70.
+	s.RefreshLoanState()
 }
 
 // IPOOwner is the reserved owner key for unissued IPO shares of
@@ -391,11 +415,12 @@ func (s *State) ClearCompanyShorts(company string) {
 	s.Shorts = kept
 }
 
-// SyncCompanyStatus derives the broadcast RED label from the market token. A
-// corporation is RED if and only if it sits on a close/liquidation cell (0l
-// for 18USA); the label is never assigned by a command. LIQUIDATED shells keep
-// their terminal status, and variants without a liquidation model never carry
-// RED.
+// SyncCompanyStatus derives the broadcast RED label from the market token and
+// makes it sticky: a corporation on a close/liquidation cell (0l for 18USA)
+// becomes RED, but moving back off the cell does NOT clear it — once RED, only
+// the Acquisition Round waterfall/reset or an explicit `unred` clears it.
+// LIQUIDATED shells keep their terminal status, and variants without a
+// liquidation model never carry RED.
 func (s *State) SyncCompanyStatus(comp *entity.Company) {
 	if comp == nil || comp.Status == CompanyStatusLiquidated {
 		return
@@ -407,11 +432,8 @@ func (s *State) SyncCompanyStatus(comp *entity.Company) {
 		return
 	}
 	ops := s.Rules().Ops()
-	onCloseCell := ops.Valid() && comp.MarketPos != NotOnMarket && ops.Zones(comp.MarketPos).Close
-	if onCloseCell {
+	if ops.Valid() && comp.MarketPos != NotOnMarket && ops.Zones(comp.MarketPos).Close {
 		comp.Status = CompanyStatusRed
-	} else if comp.Status == CompanyStatusRed {
-		comp.Status = ""
 	}
 }
 
@@ -421,6 +443,96 @@ func (s *State) SyncCompanyStatuses() {
 	for _, comp := range s.Companies {
 		s.SyncCompanyStatus(comp)
 	}
+}
+
+// SetupOperatingRound starts a fresh operating round: every corporation's done
+// flag clears and the operating queue is frozen from the current prices.
+//
+// The order mirrors 18xx.games' corporation sort_order_key
+// ([-price, -marketColumn, marketRow, positionWithinCell, name]) using the flat
+// MarketPos this state tracks: higher share price first; equal price → higher
+// MarketPos first (on a linear market, farther right; on a grid, farther along
+// the row-major flattening); ties still equal → name ascending. The queue is
+// never re-sorted mid-round, so dividends, loans and sales cannot steal the
+// spotlight.
+func (s *State) SetupOperatingRound() {
+	for _, comp := range s.Companies {
+		comp.Done = false
+	}
+	s.ORQueue = s.buildOperatingQueue()
+	if len(s.ORQueue) > 0 {
+		s.ActiveCompany = s.ORQueue[0]
+	} else {
+		s.ActiveCompany = ""
+	}
+}
+
+// buildOperatingQueue returns the eligible corporations in operating order:
+// floated and not RED/LIQUIDATED (done flags are cleared by the caller).
+func (s *State) buildOperatingQueue() []string {
+	queue := make([]string, 0, len(s.Companies))
+	for name, comp := range s.Companies {
+		if !comp.Floated {
+			continue
+		}
+		if comp.Status == CompanyStatusRed || comp.Status == CompanyStatusLiquidated {
+			continue
+		}
+		queue = append(queue, name)
+	}
+	sort.SliceStable(queue, func(i, j int) bool {
+		a, b := s.Companies[queue[i]], s.Companies[queue[j]]
+		if a.Value != b.Value {
+			return a.Value > b.Value
+		}
+		if a.MarketPos != b.MarketPos {
+			return a.MarketPos > b.MarketPos
+		}
+		return a.Name < b.Name
+	})
+	return queue
+}
+
+// AdvanceActiveCompany moves the spotlight to the next corporation in the
+// frozen ORQueue that can still operate: it stays on the current corporation
+// while that one is still eligible, otherwise it scans forward (wrapping once)
+// for an entry that is not done, RED or LIQUIDATED. No eligible entry → "".
+// This mirrors 18xx.games' start_operating, which skips entities that went into
+// liquidation; prices are never re-read.
+func (s *State) AdvanceActiveCompany() {
+	if len(s.ORQueue) == 0 {
+		s.ActiveCompany = ""
+		return
+	}
+	start := 0
+	if s.ActiveCompany != "" {
+		for i, name := range s.ORQueue {
+			if strings.EqualFold(name, s.ActiveCompany) {
+				if s.canOperate(name) {
+					return
+				}
+				start = i + 1
+				break
+			}
+		}
+	}
+	for offset := 0; offset < len(s.ORQueue); offset++ {
+		name := s.ORQueue[(start+offset)%len(s.ORQueue)]
+		if s.canOperate(name) {
+			s.ActiveCompany = name
+			return
+		}
+	}
+	s.ActiveCompany = ""
+}
+
+// canOperate reports whether a queued corporation can still take its turn.
+func (s *State) canOperate(name string) bool {
+	comp, ok := s.Companies[name]
+	if !ok || !comp.Floated || comp.Done {
+		return false
+	}
+	return comp.Status != CompanyStatusRed && comp.Status != CompanyStatusLiquidated
 }
 
 // GetPoolShares returns the number of shares of a company sitting in the bank pool.
@@ -531,10 +643,18 @@ func (s *State) Clone() *State {
 	clone.CertLimit = s.CertLimit
 	clone.VariantLocked = s.VariantLocked
 	clone.EndgameTriggered = s.EndgameTriggered
-	clone.Phase = s.Phase
 	clone.LoansTaken = s.LoansTaken
 	clone.InterestRate = s.InterestRate
+	clone.LoanState = s.LoanState
+	if s.LoanState.Brackets != nil {
+		clone.LoanState.Brackets = append([]int(nil), s.LoanState.Brackets...)
+	}
 	clone.GameOver = s.GameOver
+	clone.ActiveCompany = s.ActiveCompany
+	clone.NextSRPlayer = s.NextSRPlayer
+	if s.ORQueue != nil {
+		clone.ORQueue = append([]string(nil), s.ORQueue...)
+	}
 
 	if s.FinalScores != nil {
 		clone.FinalScores = make(map[string]int, len(s.FinalScores))

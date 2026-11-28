@@ -29,6 +29,10 @@ type Company struct {
 	// MarketCell is the row/column of a two-dimensional market (1830). It is
 	// derived from MarketPos (row*100+col) and broadcast for the grid renderer.
 	MarketCell *MarketCoords `json:"marketCell,omitempty"`
+	// Done marks that the corporation finished its actions for the current
+	// operating round. Cleared on every `next OR`; purely user-driven
+	// bookkeeping the frontend renders as a completed-operations marker.
+	Done bool `json:"done,omitempty"`
 }
 
 // MarketCoords is a row/column pair on a two-dimensional stock market.
@@ -105,5 +109,6 @@ func (c *Company) Clone() *Company {
 		TextColor:   c.TextColor,
 		Escrow:      c.Escrow,
 		MarketCell:  cloneCoords(c.MarketCell),
+		Done:        c.Done,
 	}
 }

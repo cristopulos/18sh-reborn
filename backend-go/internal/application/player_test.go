@@ -50,7 +50,6 @@ func TestBankruptPlayerStopsEarningIncome(t *testing.T) {
 	tc.Execute("player Alice 500")
 	tc.Execute("player Bob 5000")
 	tc.Execute("player Carol 5000")
-	tc.Execute("set_order Alice Bob Carol")
 	tc.Execute("Alice income 50")
 	tc.Execute("Bob income 10")
 

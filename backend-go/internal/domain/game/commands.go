@@ -29,17 +29,22 @@ const (
 	CmdLoan           CommandType = "loan"
 	CmdRepay          CommandType = "repay"
 	CmdInterest       CommandType = "interest"
-	CmdMarkRed        CommandType = "mark_red" // retired: RED is derived from the market token
+	CmdMarkRed        CommandType = "mark_red"  // manual liquidation marker (tracker override)
+	CmdClearRed       CommandType = "clear_red" // clear a pending RED marker before the AR
 	CmdLiquidate      CommandType = "liquidate"
 	CmdAcquire        CommandType = "acquire"
 	CmdEndGame        CommandType = "end_game"
 	CmdConvert        CommandType = "convert"
 	CmdMerge          CommandType = "merge"
 	CmdTransferShares CommandType = "transfer_shares"
-	CmdSetPhase       CommandType = "set_phase" // bookkeeping-only phase (1830/1846)
+	// Operating-round bookkeeping (user-driven turn tracking).
+	CmdCompanyDone CommandType = "company_done" // <CO> done — finished its actions this OR
 	// Private companies and turn order
-	CmdSetOrder   CommandType = "set_order"
-	CmdBuyPrivate CommandType = "buy_private"
+	CmdRetiredSetOrder CommandType = "retired_set_order" // set_order removed with the private draft
+	CmdBuyPrivate      CommandType = "buy_private"
+	CmdClosePrivates   CommandType = "close_privates"
+	// Player rotation order for the stock round.
+	CmdSetTurnOrder CommandType = "set_turn_order" // order <p1> <p2> ...
 )
 
 type Command struct {

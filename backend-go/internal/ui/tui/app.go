@@ -42,6 +42,16 @@ type App struct {
 	// Help overlay
 	helpView        *tview.TextView // scrollable help content (focused while shown)
 	helpReturnFocus tview.Primitive // focus to restore when help closes
+
+	// Float company picker (bare `float`)
+	companyPickerList        *tview.List
+	companyPickerHeader      *tview.TextView
+	companyPickerItems       []game.ColoredCompany
+	companyPickerQuery       string
+	companyPickerArgs        string
+	companyPickerVerb        string
+	companyPickerOriginal    string
+	companyPickerReturnFocus tview.Primitive
 }
 
 const historyMax = 50 // Maximum number of commands to keep in history
@@ -388,11 +398,11 @@ func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 			return nil
 		}
 	case tcell.KeyUp:
-		if !a.isHelpVisible() && a.navigateHistory(-1) {
+		if !a.isHelpVisible() && !a.isCompanyPickerVisible() && a.navigateHistory(-1) {
 			return nil
 		}
 	case tcell.KeyDown:
-		if !a.isHelpVisible() && a.navigateHistory(1) {
+		if !a.isHelpVisible() && !a.isCompanyPickerVisible() && a.navigateHistory(1) {
 			return nil
 		}
 	}
@@ -455,7 +465,11 @@ func (a *App) refreshData() {
 
 	row = 1
 	for _, company := range state.Companies {
-		a.companyList.SetCell(row, 0, tview.NewTableCell(company.Name))
+		nameCell := company.Name
+		if company.Done {
+			nameCell += " ✓"
+		}
+		a.companyList.SetCell(row, 0, tview.NewTableCell(nameCell))
 		a.companyList.SetCell(row, 1, tview.NewTableCell(fmt.Sprintf("%d", company.ShareSize)))
 		if company.Value > 0 {
 			a.companyList.SetCell(row, 2, tview.NewTableCell(fmt.Sprintf("$%d", company.Value)))
@@ -504,12 +518,19 @@ func (a *App) refreshData() {
 	if state.SharesToBank {
 		sharesMode = "SB:ON"
 	}
-	status := fmt.Sprintf(" %s%d | Bank: %s%d | %dP %dC | %s | WS: %d",
-		state.Round, state.RoundNumber,
+	roundLabel := fmt.Sprintf("%s%d", state.Round, state.RoundNumber)
+	if state.Round == game.RoundOR && state.ORNumber > 0 {
+		roundLabel = fmt.Sprintf("%s%d.%d", state.Round, state.RoundNumber, state.ORNumber)
+	}
+	status := fmt.Sprintf(" %s | Bank: %s%d | %dP %dC | %s | WS: %d",
+		roundLabel,
 		state.Currency, bank,
 		len(state.Players), len(state.Companies),
 		sharesMode,
 		a.wsPort)
+	if state.ActiveCompany != "" {
+		status += fmt.Sprintf(" | Active: %s", state.ActiveCompany)
+	}
 	a.statusBar.SetText(status)
 
 	// Broadcast state
@@ -565,9 +586,21 @@ func (a *App) handleCommand(input string) {
 		}
 	}
 
-	// Build command
+	// Build command. Parsing first keeps entity names that happen to match a
+	// verb intact: `<PAR> par 100` / `<F> float ...` still parse as commands.
 	command := game.ParseCommandParts(parts)
 	if command == nil {
+		// Bare `float [cash] [size]` / `par [price] [president]` opens the
+		// colored-company picker. The user may still type any custom name as
+		// `<NAME> float|par ...`; this is assist-only.
+		switch cmd {
+		case "float", "f":
+			a.showCompanyPicker(cmd, strings.Join(parts[1:], " "))
+			return
+		case "par":
+			a.showCompanyPicker("par", strings.Join(parts[1:], " "))
+			return
+		}
 		a.appendMessage("Unknown command. Type 'help' for commands.", tcell.ColorRed)
 		return
 	}
@@ -576,9 +609,52 @@ func (a *App) handleCommand(input string) {
 	result := a.service.Execute(command)
 	a.appendMessage(result.Message, a.resultColor(result))
 
+	// Passive name assist: a custom name is always allowed, but tell the player
+	// which colored corporations are still available. Shared by float (creates
+	// a tracker company) and par (opens a market company).
+	var assistedName string
+	switch command.Type {
+	case game.CmdAddCompany:
+		assistedName, _ = command.Params["name"].(string)
+	case game.CmdSetPar:
+		assistedName, _ = command.Params["company"].(string)
+	}
+	if assistedName != "" {
+		a.suggestColoredCompany(assistedName)
+	}
+
 	if result.StateChanged {
 		a.refreshData()
 	}
+}
+
+// suggestColoredCompany logs the unfloated colored tickers when a custom float
+// or par name is used. It never blocks the command (custom names stay allowed).
+func (a *App) suggestColoredCompany(name string) {
+	if a.service == nil {
+		return
+	}
+	state := a.service.GetState()
+	variant := state.GameVariant
+	name = strings.ToUpper(name)
+	if !game.HasVariantColors(variant) {
+		return // map-less variant: degrade silently
+	}
+	if _, colored := game.GetCompanyColor(variant, name); colored {
+		return
+	}
+
+	candidates := game.UnfloatedColoredCompanies(variant, state)
+	if len(candidates) == 0 {
+		a.appendMessage(fmt.Sprintf("%s is not a colored company — no unfloated colored companies remain", name), tcell.ColorYellow)
+		return
+	}
+	tickers := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		tickers = append(tickers, candidate.Ticker)
+	}
+	a.appendMessage(fmt.Sprintf("%s is not a colored company — unfloated colored companies: %s",
+		name, strings.Join(tickers, ", ")), tcell.ColorYellow)
 }
 
 // resetToGameSelector returns to the game selector screen
@@ -613,13 +689,16 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]FROM[-] [aqua]give[-] [yellow]AMOUNT[-] [aqua]to[-] [yellow]TO[-]   Transfer cash\n" +
 		"  [yellow]NAME[-] [aqua]income[-] [yellow]AMOUNT[-]         Set OR income ([aqua]i[-])\n\n" +
 		"[green]COMPANIES[-]\n" +
-		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Float company ([aqua]f[-], default 10)\n" +
-		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]PRES[-]]    IPO par (market variants)\n" +
+		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Float/legacy alias (market variants auto-float; bare [aqua]float[-] opens picker)\n" +
+		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]SIZE[-]] [[yellow]PRES[-]]  IPO par + shares (1830/1889 buy pres cert; bare [aqua]par[-] opens picker)\n" +
 		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set share price ([aqua]val[-], [aqua]v[-])\n" +
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Increase share size\n" +
-		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n\n" +
+		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
+		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +
+		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark / clear RED for the next AR\n\n" +
 		"[green]PRIVATES[-]\n" +
-		"  [aqua]buy[-] [[yellow]COMPANY[-]]               Buy a private at face value (cheapest if omitted)\n\n" +
+		"  [aqua]buy[-] [[yellow]COMPANY[-]]               Buy a private at face value (cheapest if omitted)\n" +
+		"  [aqua]closeprivates[-]              Close all privates (they stop paying income)\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
 		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +
@@ -629,24 +708,22 @@ func (a *App) createHelpModal() tview.Primitive {
 		"[green]REVENUE[-]\n" +
 		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
 		"       [cyan]DEC[-] = keep | dividend ([aqua]div[-]/[aqua]d[-]) | half ([aqua]halfdividend[-])\n" +
-		"  [yellow]NAME[-] [aqua]dividends[-] [yellow]TOTAL[-]       Pay full dividends\n" +
+		"  [yellow]NAME[-] [aqua]dividends[-] [yellow]TOTAL[-]       Pay full dividends ([aqua]div[-], [aqua]d[-])\n" +
 		"  [yellow]NAME[-] [aqua]halfdividends[-] [yellow]TOT[-]     Pay half dividends\n\n" +
 		"[green]LOANS & LIQUIDATION[-] (18USA)\n" +
-		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans ($100 each)\n" +
-		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans\n" +
-		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest due\n" +
-		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a 0l corporation (AR)\n" +
-		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a 0a corporation (AR)\n" +
+		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans ($100 each; [aqua]ln[-])\n" +
+		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans ([aqua]rep[-])\n" +
+		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest due ([aqua]int[-])\n" +
+		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a 0l corporation (AR; [aqua]liq[-])\n" +
+		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a 0a corporation (AR; [aqua]acq[-])\n" +
 		"       max [yellow]n[-] = share size; shared pool 70 (76 with 5+ players)\n" +
 		"       pool-wide rate at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
-		"[green]M&A & PHASES[-] (M&A: 18USA)\n" +
+		"[green]M&A[-] (18USA)\n" +
 		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 shares\n" +
-		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (also: merge A B)\n" +
-		"  [aqua]phase[-] [yellow]TOKEN[-]                 Record phase (1830/1846/1889)\n" +
-		"       [yellow]TOKEN[-] = [yellow]I-VI[-], [yellow]D[-], or a number\n\n" +
+		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (also: merge A B)\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
 		"  [aqua]next[-] [yellow]SR|OR|MA|AR[-]            Advance round\n" +
-		"  [aqua]set_order[-] [yellow]P1 P2 P3[-]          Set player turn order\n" +
+		"  [aqua]order[-] [yellow]P1 P2 ...[-]             Set stock-round player rotation\n" +
 		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
 		"  [aqua]sharestobank[-] [yellow]on|off[-]         Shares to bank/treasury\n" +
@@ -730,6 +807,195 @@ func (a *App) toggleHelp() {
 		return
 	}
 	a.showHelp()
+}
+
+// companyPickerPage is the tview page name of the colored-company picker.
+const companyPickerPage = "companypicker"
+
+// showCompanyPicker opens the colored-company picker for a bare company verb
+// (float or par). args preserves whatever the user typed after the verb (e.g.
+// "600 10" or "100 ALICE") so the completion can be `<TICKER> <verb> <args>`.
+// It never executes the command and never blocks a custom name.
+func (a *App) showCompanyPicker(verb, args string) {
+	if a.service == nil || a.pages == nil || a.inputField == nil || a.isCompanyPickerVisible() {
+		return
+	}
+
+	state := a.service.GetState()
+	a.companyPickerItems = game.UnfloatedColoredCompanies(state.GameVariant, state)
+	a.companyPickerQuery = ""
+	a.companyPickerVerb = strings.ToLower(strings.TrimSpace(verb))
+	a.companyPickerArgs = strings.TrimSpace(args)
+	a.companyPickerOriginal = a.inputField.GetText()
+	a.companyPickerReturnFocus = a.app.GetFocus()
+
+	header := tview.NewTextView().SetDynamicColors(true)
+	list := tview.NewList().
+		ShowSecondaryText(false).
+		SetUseStyleTags(true, false).
+		SetSelectedFunc(func(index int, mainText, secondaryText string, shortcut rune) {
+			filtered := a.filteredCompanyPickerItems()
+			if index < 0 || index >= len(filtered) {
+				return // empty-state line: Enter is a safe no-op
+			}
+			a.completeCompanyPicker(filtered[index].Ticker)
+		})
+	list.SetInputCapture(a.handleCompanyPickerKey)
+
+	a.companyPickerHeader = header
+	a.companyPickerList = list
+	a.rebuildCompanyPicker()
+
+	modal := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(header, 1, 0, false).
+		AddItem(list, 0, 1, true)
+	modal.SetBorder(true).
+		SetTitle(fmt.Sprintf(" PICK A COMPANY — %s (type to filter, Enter select, ESC cancel) ",
+			strings.ToUpper(a.companyPickerDisplayVerb())))
+
+	overlay := tview.NewFlex().
+		AddItem(nil, 0, 1, false).
+		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
+			AddItem(nil, 1, 0, false).
+			AddItem(modal, 0, 1, true).
+			AddItem(nil, 1, 0, false), 72, 1, true).
+		AddItem(nil, 0, 1, false)
+
+	a.pages.AddPage(companyPickerPage, overlay, true, true)
+	a.app.SetFocus(list)
+}
+
+// companyPickerDisplayVerb returns the canonical verb for human-readable picker
+// copy; the short float alias still completes with the token the user typed.
+func (a *App) companyPickerDisplayVerb() string {
+	if a.companyPickerVerb == "f" {
+		return "float"
+	}
+	return a.companyPickerVerb
+}
+
+// isCompanyPickerVisible reports whether the picker overlay is the front page.
+func (a *App) isCompanyPickerVisible() bool {
+	if a.pages == nil {
+		return false
+	}
+	name, _ := a.pages.GetFrontPage()
+	return name == companyPickerPage
+}
+
+// filteredCompanyPickerItems applies the type-to-filter ticker prefix.
+func (a *App) filteredCompanyPickerItems() []game.ColoredCompany {
+	query := strings.ToUpper(a.companyPickerQuery)
+	if query == "" {
+		return a.companyPickerItems
+	}
+	out := make([]game.ColoredCompany, 0, len(a.companyPickerItems))
+	for _, candidate := range a.companyPickerItems {
+		if strings.HasPrefix(strings.ToUpper(candidate.Ticker), query) {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+// rebuildCompanyPicker redraws the list for the current filter (and the empty
+// state when nothing matches).
+func (a *App) rebuildCompanyPicker() {
+	if a.companyPickerList == nil {
+		return
+	}
+	a.companyPickerList.Clear()
+
+	filtered := a.filteredCompanyPickerItems()
+	if len(filtered) == 0 {
+		a.companyPickerList.AddItem(
+			fmt.Sprintf("[gray]No colored companies available — type a name after %s to use a custom one[-]",
+				a.companyPickerDisplayVerb()),
+			"", 0, nil)
+	} else {
+		for _, candidate := range filtered {
+			a.companyPickerList.AddItem(fmt.Sprintf("[%s]████[-]  [white]%s[-]",
+				candidate.Color.Background, candidate.Ticker), "", 0, nil)
+		}
+		a.companyPickerList.SetCurrentItem(0)
+	}
+
+	if a.companyPickerHeader != nil {
+		a.companyPickerHeader.SetText(fmt.Sprintf("[yellow]Filter:[-] %s", a.companyPickerQuery))
+	}
+}
+
+// handleCompanyPickerKey implements type-to-filter, backspace and ESC; Up/Down
+// and Enter fall through to tview's List navigation/selection.
+func (a *App) handleCompanyPickerKey(event *tcell.EventKey) *tcell.EventKey {
+	switch event.Key() {
+	case tcell.KeyEsc:
+		a.cancelCompanyPicker()
+		return nil
+	case tcell.KeyBackspace, tcell.KeyBackspace2:
+		if a.companyPickerQuery != "" {
+			runes := []rune(a.companyPickerQuery)
+			a.companyPickerQuery = string(runes[:len(runes)-1])
+			a.rebuildCompanyPicker()
+		}
+		return nil
+	case tcell.KeyRune:
+		if event.Modifiers() == tcell.ModNone || event.Modifiers() == tcell.ModShift {
+			if r := event.Rune(); r != ' ' {
+				a.companyPickerQuery += string(r)
+				a.rebuildCompanyPicker()
+			}
+		}
+		return nil
+	}
+	return event
+}
+
+// clearCompanyPicker removes the overlay and its transient state.
+func (a *App) clearCompanyPicker() {
+	if a.pages != nil {
+		a.pages.RemovePage(companyPickerPage)
+	}
+	a.companyPickerList = nil
+	a.companyPickerHeader = nil
+	a.companyPickerItems = nil
+	a.companyPickerQuery = ""
+	a.companyPickerArgs = ""
+	a.companyPickerVerb = ""
+	a.companyPickerOriginal = ""
+}
+
+// completeCompanyPicker prefills the input with `<TICKER> <verb> <args>` and
+// returns focus to the input. It deliberately does not execute the command.
+func (a *App) completeCompanyPicker(ticker string) {
+	if !a.isCompanyPickerVisible() {
+		return
+	}
+	command := ticker + " " + a.companyPickerVerb
+	if args := a.companyPickerArgs; args != "" {
+		command += " " + args
+	}
+	a.clearCompanyPicker()
+	a.companyPickerReturnFocus = nil
+	a.inputField.SetText(command)
+	a.app.SetFocus(a.inputField)
+}
+
+// cancelCompanyPicker closes the picker, restoring the original input text and
+// focus (ESC semantics).
+func (a *App) cancelCompanyPicker() {
+	if !a.isCompanyPickerVisible() {
+		return
+	}
+	original := a.companyPickerOriginal
+	target := a.companyPickerReturnFocus
+	a.clearCompanyPicker()
+	a.companyPickerReturnFocus = nil
+	a.inputField.SetText(original)
+	if target == nil {
+		target = a.inputField
+	}
+	a.app.SetFocus(target)
 }
 
 // showColorsModal displays a panel showing company colors for the current game variant
@@ -872,6 +1138,8 @@ func (a *App) appendMessage(text string, color tcell.Color) {
 		colorTag = "[red]"
 	case tcell.ColorGray, tcell.ColorDarkGray:
 		colorTag = "[gray]"
+	case tcell.ColorYellow:
+		colorTag = "[yellow]"
 	default:
 		colorTag = "[white]"
 	}

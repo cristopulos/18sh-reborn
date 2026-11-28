@@ -5,12 +5,16 @@
 //
 // Rules model (source: tobymao/18xx g_1817 machinery inherited by g_18_usa):
 //
-//   - RED is derived, never set by hand: a corporation is RED iff its market
-//     token sits on 0l. Ordinary price movement stops at the first 0a cell;
-//     only the forced liquidation path writes 0l.
+//   - RED is derived from reaching 0l and is sticky: ordinary price movement
+//     (sales, loan draws, pool drops) may slide a corporation onto 0l, which
+//     sets RED; moving back off 0l does NOT clear it. Only the AR waterfall,
+//     the liquidation reset, or an explicit tracker `unred` clears the marker.
+//     A manual `<CO> red` override marks any corporation RED for mechanics the
+//     tracker cannot infer; the next AR resolves it through the same waterfall.
 //   - Modelable triggers: interest that cannot be paid even after taking the
-//     maximum loans (T2), and president bankruptcy (T4). Trainless and
-//     missing-station triggers (T1/T3) cannot fire in this tracker.
+//     maximum loans (T2), president bankruptcy (T4), and an organic 0l slide.
+//     Trainless and missing-station triggers (T1/T3) cannot fire in this
+//     tracker; the manual marker covers other table mechanics.
 //   - A liquidation/acquisition settles the whole corporation in the
 //     Acquisition Round: cash → pot (0l) or buyer (0a), loans → pot (0l) or
 //     buyer (0a), privates transferred/closed, and a player-only final
@@ -33,7 +37,8 @@
 //  8. Shorts in the target are extinguished with no payment.
 //  9. Corporate privates transfer to a named acquirer; on the bank path they
 //     close with the shell.
-//  10. Normal market movement stops at 0a; 0l is forced-only.
+//  10. Market movement may reach 0l organically (the leftmost 0a cell is not a
+//     floor); the manual red/unred marker is a tracker-only override.
 //  11. Interest auto-draws loans before giving up (T2).
 //  12. Acquired loans above the buyer's cap are auto-repaid only while the
 //     buyer has cash; any remainder stays and drops the price 2 each
@@ -70,19 +75,58 @@ func (gs *GameService) requireARRound() *game.Result {
 	return nil
 }
 
-// markCompanyRed is RETIRED as a status toggle. RED is derived from the market
-// token (0l), so the command now explains the automatic triggers instead of
-// setting Company.Status.
+// markCompanyRed is the tracker's manual liquidation override: some table
+// mechanics can force liquidation without the modelable interest/bankruptcy
+// triggers. It sets exactly the marker the organic 0l inference sets, so the
+// existing Acquisition Round waterfall processes the company unchanged.
 func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Result {
+	if !gs.rules().LiquidationEnabled {
+		return game.NewResult(false, "RED/liquidation is only available in 18USA", false)
+	}
 	company := strings.ToUpper(getString(params, "company"))
-	if _, exists := gs.state.Companies[company]; !exists {
+	comp, exists := gs.state.Companies[company]
+	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
-	return game.NewResult(false,
-		"RED is derived from the market token and cannot be set manually. "+
-			"A corporation enters liquidation automatically when it cannot pay interest "+
-			"(even after taking loans) or when its president goes bankrupt. "+
-			"Record the Acquisition Round outcome with: <company> liquidate <bid> [<acquirer>]", false)
+	if comp.Status == game.CompanyStatusLiquidated {
+		return game.NewResult(false, fmt.Sprintf("%s is already liquidated", company), false)
+	}
+	if comp.Status == game.CompanyStatusRed {
+		res := game.NewResult(true, fmt.Sprintf("%s is already marked RED", company), false)
+		res.Actor = company
+		return res
+	}
+	comp.Status = game.CompanyStatusRed
+	res := game.NewResult(true, fmt.Sprintf("%s marked RED — liquidation pending (resolve it in the Acquisition Round)", company), true)
+	res.Actor = company
+	res.Effects = []string{fmt.Sprintf("%s status RED", company)}
+	return res
+}
+
+// clearCompanyRed removes a manually-set RED marker before the Acquisition
+// Round resolves it. Liquidated shells cannot be un-red.
+func (gs *GameService) clearCompanyRed(params map[string]interface{}) *game.Result {
+	if !gs.rules().LiquidationEnabled {
+		return game.NewResult(false, "RED/liquidation is only available in 18USA", false)
+	}
+	company := strings.ToUpper(getString(params, "company"))
+	comp, exists := gs.state.Companies[company]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+	if comp.Status == game.CompanyStatusLiquidated {
+		return game.NewResult(false, fmt.Sprintf("%s is already liquidated — RED cannot be cleared", company), false)
+	}
+	if comp.Status != game.CompanyStatusRed {
+		res := game.NewResult(true, fmt.Sprintf("%s is not marked RED", company), false)
+		res.Actor = company
+		return res
+	}
+	comp.Status = ""
+	res := game.NewResult(true, fmt.Sprintf("%s RED marker cleared", company), true)
+	res.Actor = company
+	res.Effects = []string{fmt.Sprintf("%s status cleared", company)}
+	return res
 }
 
 // liquidateCompany settles a 0l corporation in the Acquisition Round.
@@ -105,12 +149,14 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 	if comp.Status == game.CompanyStatusLiquidated {
 		return game.NewResult(false, fmt.Sprintf("%s is already liquidated", company), false)
 	}
-	if !comp.Floated {
-		return game.NewResult(false, fmt.Sprintf("%s is not a floated corporation", company), false)
-	}
 	ops := gs.rules().Ops()
-	if !ops.Valid() || comp.MarketPos == game.NotOnMarket || !ops.Zones(comp.MarketPos).Close {
-		return game.NewResult(false, fmt.Sprintf("%s is not in liquidation (its token must be on 0l)", company), false)
+	onLiquidationCell := ops.Valid() && comp.MarketPos != game.NotOnMarket && ops.Zones(comp.MarketPos).Close
+	manualRed := comp.Status == game.CompanyStatusRed
+	if !onLiquidationCell && !manualRed {
+		return game.NewResult(false, fmt.Sprintf("%s is not in liquidation (its token must be on 0l or the company must be marked RED)", company), false)
+	}
+	if !comp.Floated && !manualRed {
+		return game.NewResult(false, fmt.Sprintf("%s is not a floated corporation", company), false)
 	}
 
 	bid := getInt(params, "bid")
@@ -154,6 +200,7 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 		}
 		effects = append(effects, fmt.Sprintf("%s loans $%d settled from the pot", company, debt))
 		comp.Loans = 0
+		gs.state.RefreshLoanState()
 	}
 
 	if acquirer != nil {
@@ -259,6 +306,7 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	}
 	if repaid > 0 {
 		effects = append(effects, fmt.Sprintf("%s repays %d excess loan(s)", acquirer.Name, repaid))
+		gs.state.RefreshLoanState()
 	}
 
 	// 4. Every still-unpaid acquired loan drops the buyer's price 2 columns.
@@ -363,9 +411,17 @@ func (gs *GameService) drawLoanInternal(comp *entity.Company, reason string) (st
 	if comp == nil || comp.Loans >= gs.state.MaxLoansFor(comp.Name) || gs.state.LoansTaken >= gs.state.LoanPoolSize() {
 		return "", false
 	}
+	frozenRate := gs.state.InterestRate
 	comp.Loans++
 	gs.state.LoansTaken++
 	comp.AdjustCash(game.LoanValue)
+	// Interest accrues immediately at the rate frozen for the current OR
+	// (g_1817: owed = interest_rate × loans, evaluated at the corp's turn
+	// end — loans taken this OR are included at this OR's rate).
+	comp.InterestDue += frozenRate
+	// Keep the broadcast block correct for mid-command draws (interest
+	// auto-loans, acquisition bids) before the Execute choke point runs.
+	gs.state.RefreshLoanState()
 	line := fmt.Sprintf("%s takes 1 loan (+$100, %s)", comp.Name, reason)
 	if move, moved := gs.moveMarketPrice(comp, -2); moved {
 		line += " | " + move
@@ -477,10 +533,15 @@ func (gs *GameService) resetCorporation(company string) []string {
 	return []string{fmt.Sprintf("%s reset (unparred, unfloated)", company)}
 }
 
-// forceLiquidation writes the 0l token (the ONLY writer of index 0) and lets
-// syncCompanyStatus derive RED.
+// forceLiquidation writes the 0l token and lets syncCompanyStatus derive RED.
+// If the corporation is already on 0l (organic slide or a manual RED mark),
+// this is a no-op so the organic path is never double-processed.
 func (gs *GameService) forceLiquidation(comp *entity.Company) []string {
-	if comp == nil {
+	if comp == nil || comp.Status == game.CompanyStatusLiquidated {
+		return nil
+	}
+	if comp.MarketPos == 0 {
+		gs.syncCompanyStatus(comp)
 		return nil
 	}
 	gs.setMarketPos(comp, 0)

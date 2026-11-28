@@ -49,7 +49,7 @@ func TestLogAppendedPerCommandType(t *testing.T) {
 		{"pay_revenue", "SR", "PRR", "PRR generates $100 revenue"},
 		{"short_shares", "SR", "BOB", "BOB shorts 1 PRR"},
 		{"transfer_cash", "SR", "ALICE", "ALICE gives $50 to BOB"},
-		{"next_round", "OR", "", "Next OR 1"},
+		{"next_round", "OR", "", "Next OR 1.1"},
 		{"next_round", "SR", "", "Next SR 2"},
 	}
 

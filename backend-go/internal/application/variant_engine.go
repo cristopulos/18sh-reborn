@@ -2,7 +2,7 @@
 //
 // Phase F2/F3 engine helpers: 1830 full-capitalization float, 1846 incremental
 // float, profile-driven sale/dividend/end-of-SR movement, certificate and
-// ownership limits, and phase bookkeeping.
+// ownership limits, and private-company closing.
 //
 // All rule constants come from
 // Agents/2026-11-14-18xx-18usa-compliance-scan/1830-1846-constants.md.
@@ -11,8 +11,6 @@ package application
 import (
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
@@ -239,37 +237,9 @@ func (gs *GameService) applySaleMarketMovement(comp *entity.Company, count int, 
 // Float
 // ---------------------------------------------------------------------------
 
-// floatFullCapitalization floats a 1830 corporation: treasury receives
-// shareSize × par in one go; any pre-float escrow is subsumed by that amount.
-func (gs *GameService) floatFullCapitalization(comp *entity.Company) *game.Result {
-	rules := gs.rules()
-	threshold := floatThreshold(comp.ShareSize, rules.Float.Percent)
-	held := gs.playerHeld(comp.Name)
-	if held < threshold {
-		return game.NewResult(false, fmt.Sprintf(
-			"%s floats automatically at %d%% (%d of %d shares) — %d held",
-			comp.Name, rules.Float.Percent, threshold, comp.ShareSize, held), false)
-	}
-	if comp.Floated {
-		return game.NewResult(false, fmt.Sprintf("%s is already floated", comp.Name), false)
-	}
-
-	comp.Floated = true
-	capital := comp.ShareSize * comp.Par
-	comp.AdjustCash(capital)
-	comp.Escrow = 0
-
-	res := game.NewResult(true, fmt.Sprintf(
-		"%s floats (full capitalization): treasury $%d (%d × par $%d)",
-		comp.Name, capital, comp.ShareSize, comp.Par), true)
-	res.Actor = comp.Name
-	res.Effects = append(res.Effects, gs.refreshCompanyHoldings(comp.Name)...)
-	gs.state.RefreshCertLimit()
-	return res
-}
-
 // maybeAutoFloat floats a company when a purchase reaches the profile's float
-// percentage (1830 60%, 1846 20%).
+// condition: 1830 60%, 1889 50%, 1846 20% player-held, or — for FloatByCert
+// profiles (18USA) — when the president reaches the president-certificate size.
 func (gs *GameService) maybeAutoFloat(company string) []string {
 	rules := gs.rules()
 	comp := gs.state.Companies[company]
@@ -279,8 +249,14 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 	if comp.MarketPos == game.NotOnMarket || comp.Par == 0 {
 		return nil
 	}
-	threshold := floatThreshold(comp.ShareSize, rules.Float.Percent)
-	if gs.playerHeld(company) < threshold {
+	if rules.Float.FloatByCert {
+		// 18USA: only the president's certificate purchase floats; a
+		// non-president can never trigger the float.
+		president := comp.President
+		if president == "" || gs.state.GetSharesHeld(president, company) < floatCertShares(comp.ShareSize) {
+			return nil
+		}
+	} else if gs.playerHeld(company) < floatThreshold(comp.ShareSize, rules.Float.Percent) {
 		return nil
 	}
 
@@ -288,12 +264,34 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 	var effects []string
 	switch rules.Float.Mode {
 	case game.FloatFull:
-		capital := comp.ShareSize * comp.Par
-		comp.AdjustCash(capital)
+		// Full capitalization: the treasury receives the escrow total, topped
+		// up by the bank to shareSize × par only when the escrow is short.
+		// Explicit pre-float buy prices are honored, so the escrow can exceed
+		// the target; in that case the treasury receives the whole escrow
+		// (no money minted or destroyed).
+		//
+		// Simplification: explicit buy prices are the player's rules
+		// authority — pre-float IPO purchases may deviate from par; the float
+		// treasury is escrow + bank top-up to ParMultiplier×par when short.
+		target := comp.ShareSize * comp.Par
+		escrow := comp.Escrow
+		received := escrow
+		topUp := 0
+		if received < target {
+			topUp = target - received
+			received = target
+		}
+		comp.AdjustCash(received)
 		comp.Escrow = 0
-		effects = append(effects, fmt.Sprintf(
-			"%s floats (%d%% held) — full capitalization, treasury $%d (%d × par $%d)",
-			company, rules.Float.Percent, capital, comp.ShareSize, comp.Par))
+		if topUp > 0 {
+			effects = append(effects, fmt.Sprintf(
+				"%s floats (%d%% held) — full capitalization, treasury $%d (escrow $%d + bank top-up $%d)",
+				company, rules.Float.Percent, received, escrow, topUp))
+		} else {
+			effects = append(effects, fmt.Sprintf(
+				"%s floats (%d%% held) — full capitalization, treasury $%d (escrow $%d)",
+				company, rules.Float.Percent, received, escrow))
+		}
 	case game.FloatIncremental:
 		effects = append(effects, fmt.Sprintf(
 			"%s floats (%d%% held) — incremental capitalization, treasury $%d",
@@ -301,6 +299,16 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 	}
 	gs.state.RefreshCertLimit()
 	return effects
+}
+
+// floatCertShares returns the number of shares a president must hold to float
+// a FloatByCert corporation (18USA): 1 share for 2-share corps, 2 shares for
+// 5- and 10-share corps.
+func floatCertShares(shareSize int) int {
+	if shareSize <= 2 {
+		return 1
+	}
+	return 2
 }
 
 // ---------------------------------------------------------------------------
@@ -384,89 +392,33 @@ func (gs *GameService) applyBankPreset(playerCount int) int {
 }
 
 // ---------------------------------------------------------------------------
-// Phase bookkeeping
+// Private closing
 // ---------------------------------------------------------------------------
 
-// parsePhase converts a phase token ("3", "III", "D") into a number.
-func parsePhase(raw string) (int, bool) {
-	token := strings.ToUpper(strings.TrimSpace(raw))
-	switch token {
-	case "I":
-		return 1, true
-	case "II":
-		return 2, true
-	case "III":
-		return 3, true
-	case "IV":
-		return 4, true
-	case "V":
-		return 5, true
-	case "VI":
-		return 6, true
-	case "D":
-		return 7, true
-	}
-	n, err := strconv.Atoi(token)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
-}
-
-// validPhase reports whether the phase exists in the variant's phase list.
-func validPhase(rules game.RulesProfile, phase int) bool {
-	return rules.PhaseValid(phase)
-}
-
-// ---------------------------------------------------------------------------
-// Phase command
-// ---------------------------------------------------------------------------
-
-// setPhase records the current game phase (bookkeeping only — the tracker has
-// no trains/tiles, so phases gate nothing but the 1846 private closing).
-func (gs *GameService) setPhase(params map[string]interface{}) *game.Result {
+// closeAllPrivates marks every open private company closed — the convenience
+// replacement for the retired phase bookkeeping. Profiles can exempt privates
+// that never close and privates that stay open while a corporation owns them.
+func (gs *GameService) closeAllPrivates() *game.Result {
 	rules := gs.rules()
-	if !rules.PhasesEnabled {
-		return game.NewResult(false, fmt.Sprintf("Phases are only tracked for 1830, 1846 and 1889 (variant is %s)", rules.Variant), false)
-	}
-	raw := getString(params, "phase")
-	phase, ok := parsePhase(raw)
-	if !ok || !validPhase(rules, phase) {
-		return game.NewResult(false, fmt.Sprintf("Unknown phase %q for %s", raw, rules.Variant), false)
-	}
-
-	gs.state.Phase = phase
-	line := fmt.Sprintf("Phase %d", phase)
-	var effects []string
-
-	// Profiles with a private-closing phase mark them closed as a bookkeeping
-	// reminder (1846 Phase III, 1889 first 5-train). No income/train effects.
-	if rules.PrivateClosePhase > 0 && phase >= rules.PrivateClosePhase {
-		closed := 0
-		for _, private := range gs.state.Privates {
-			if rules.PrivateNeverCloses(private.Name) {
+	closed := 0
+	for _, private := range gs.state.Privates {
+		if private.Closed {
+			continue
+		}
+		if rules.PrivateNeverCloses(private.Name) {
+			continue
+		}
+		if rules.PrivateSurvivesCorporateOwner(private.Name) {
+			// The Mail Contract survives when a corporation owns it.
+			if _, ownedByCompany := gs.state.Companies[private.Owner]; ownedByCompany {
 				continue
 			}
-			if rules.PrivateSurvivesCorporateOwner(private.Name) {
-				// The Mail Contract survives when a corporation owns it.
-				if _, ownedByCompany := gs.state.Companies[private.Owner]; ownedByCompany {
-					continue
-				}
-			}
-			if !private.Closed {
-				private.Closed = true
-				closed++
-			}
 		}
-		if closed > 0 {
-			effects = append(effects, fmt.Sprintf("Phase %d: %d private company/companies close (bookkeeping only)", phase, closed))
-		}
+		private.Closed = true
+		closed++
 	}
-
-	res := game.NewResult(true, line, true)
-	res.Effects = effects
-	if len(effects) > 0 {
-		res.Message += " | " + strings.Join(effects, " | ")
+	if closed == 0 {
+		return game.NewResult(true, "All privates already closed", false)
 	}
-	return res
+	return game.NewResult(true, fmt.Sprintf("Closed %d private(s) — they no longer pay income", closed), true)
 }

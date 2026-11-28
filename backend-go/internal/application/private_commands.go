@@ -1,7 +1,7 @@
 // internal/application/private_commands.go
 //
-// Manual private-company acquisition and turn-order commands. Handlers live
-// here to keep game_service.go navigable; dispatch stays in executeCommand.
+// Manual private-company acquisition. Handlers live here to keep
+// game_service.go navigable; dispatch stays in executeCommand.
 package application
 
 import (
@@ -12,44 +12,6 @@ import (
 	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/domain/game/variants"
 )
-
-func (gs *GameService) setOrder(params map[string]interface{}) *game.Result {
-	orderRaw := params["order"]
-	if orderRaw == nil {
-		return game.NewResult(false, "Order required", false)
-	}
-
-	var order []string
-	switch v := orderRaw.(type) {
-	case []string:
-		order = v
-	case []interface{}:
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				order = append(order, s)
-			}
-		}
-	default:
-		return game.NewResult(false, "Invalid order format", false)
-	}
-
-	// Validate all players exist and normalize to uppercase
-	var normalizedOrder []string
-	for _, name := range order {
-		upperName := strings.ToUpper(name)
-		if _, exists := gs.state.Players[upperName]; !exists {
-			return game.NewResult(false, fmt.Sprintf("Player %s not found", name), false)
-		}
-		normalizedOrder = append(normalizedOrder, upperName)
-	}
-
-	gs.state.TurnOrder = normalizedOrder
-	if len(normalizedOrder) > 0 {
-		gs.state.PriorityDeal = normalizedOrder[0]
-	}
-
-	return game.NewResult(true, fmt.Sprintf("Turn order set: %s", strings.Join(order, " → ")), true)
-}
 
 // buyPrivateDirect records a manual private acquisition for any variant with a
 // private roster (1830, 1846, 18USA, 1889). The private draft/auction is played
@@ -102,7 +64,7 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	}
 	player := gs.state.Players[buyer]
 	if player == nil {
-		return game.NewResult(false, "No player available to buy the private (add a player or set_order)", false)
+		return game.NewResult(false, "No player available to buy the private (add a player first)", false)
 	}
 
 	price := company.FaceValue

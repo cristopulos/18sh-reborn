@@ -1,10 +1,12 @@
 // internal/domain/game/loans.go
 package game
 
-// 18USA loans and company status (Phase E4, scan U9).
+// 18USA loans and company status (Phase E, scan U9).
 //
-// Source: 18usa-constants.md — loans are $100 each; the shared pool is 70
-// (<5 players) or 76 (5+ players); taking a loan moves the price 2 left and
+// Source: 18usa-constants.md + tobymao/18xx g_18_usa/game.rb (loans_per_increment,
+// max_loan overrides) and g_1817/game.rb#init_loans — loans are $100 each; the
+// shared pool is 70 loans for EVERY player count (2–4p: 14 brackets × 5; 5+p:
+// first bracket 4 then 11 × 6); taking a loan moves the price 2 left and
 // repaying moves it 2 right; interest is charged in $5 steps as the pool is
 // drawn down.
 
@@ -12,9 +14,10 @@ const (
 	// LoanValue is the face value of one loan.
 	LoanValue = 100
 
-	// LoanPoolSmall / LoanPoolLarge are the shared loan pool sizes.
-	LoanPoolSmall = 70
-	LoanPoolLarge = 76
+	// LoanPoolSize is the shared loan pool: 70 for every player count
+	// (verified against g_18_usa/game.rb — the EXTENDED_MAX_LOAN/EXTENDED_
+	// LOANS_PER_INCREMENT constants suggesting 76 are defined but unused).
+	LoanPoolSize = 70
 )
 
 // Company status markers (E5).
@@ -23,24 +26,23 @@ const (
 	CompanyStatusLiquidated = "LIQUIDATED"
 )
 
-// LoanPoolSize returns the shared loan pool for the current roster.
+// LoanPoolSize returns the shared loan pool: 70 loans for every player count.
 func (s *State) LoanPoolSize() int {
-	if s.PlayerCountForLimit() >= 5 {
-		return LoanPoolLarge
-	}
-	return LoanPoolSmall
+	return LoanPoolSize
 }
 
 // LoanInterestRate returns the per-loan interest rate for the given number of
 // loans taken from the pool.
 //
-// The rate starts at $5 and rises by $5 per bracket:
-//   - fewer than 5 players: brackets of 5 loans (70 = 14 × 5),
-//   - 5+ players: a first bracket of 4 loans, then brackets of 6
-//     (76 = 4 + 12 × 6).
+// The rate is the bracket threshold reached as the pool is drawn down
+// (g_1817/game.rb#future_interest_rate): $5 per bracket, brackets of 5 loans
+// for 2–4 players and a first bracket of 4 then brackets of 6 for 5+ players.
+// The pool size self-caps the rate ($70 / $60 at the last bracket).
 func LoanInterestRate(loansTaken, playerCount int) int {
+	// The rate floors at min_loan ($5) even with no loans taken
+	// (g_1817#future_interest_rate: [[min_loan, interest].max, max_loan].min).
 	if loansTaken <= 0 {
-		return 0
+		return 5
 	}
 	if playerCount >= 5 {
 		if loansTaken <= 4 {
@@ -51,6 +53,68 @@ func LoanInterestRate(loansTaken, playerCount int) int {
 	}
 	bracket := (loansTaken + 4) / 5 // ceil(n/5)
 	return bracket * 5
+}
+
+// LoanBrackets returns the cumulative loan counts at each rate step: 14 × 5
+// for 2–4 players ([5,10,…,70]) and 4 + 11 × 6 for 5+ players
+// ([4,10,16,…,70]). The last entry is always the full pool (70).
+func LoanBrackets(playerCount int) []int {
+	step, first := 5, 5
+	if playerCount >= 5 {
+		step, first = 6, 4
+	}
+	brackets := make([]int, 0, (LoanPoolSize-first)/step+1)
+	for n := first; n <= LoanPoolSize; n += step {
+		brackets = append(brackets, n)
+	}
+	return brackets
+}
+
+// RefreshLoanState re-derives the broadcast loan block from LoansTaken and the
+// effective player count, and mirrors the current rate onto the legacy
+// InterestRate field so the two can never disagree. It must run after every
+// change to LoansTaken or PlayerCount.
+func (s *State) RefreshLoanState() {
+	playerCount := s.PlayerCountForLimit()
+
+	loans := s.LoansTaken
+	if loans < 0 {
+		loans = 0
+	}
+	if loans > LoanPoolSize {
+		loans = LoanPoolSize
+	}
+
+	brackets := LoanBrackets(playerCount)
+	rate := LoanInterestRate(loans, playerCount)
+
+	// NextRate/LoansToNextRate describe the bracket the pool is currently in:
+	// how many loans remain before the rate steps up, and what that step is.
+	// At the cap there is no next bracket, so both collapse onto the cap rate.
+	nextRate := rate
+	loansToNext := 0
+	if loans < LoanPoolSize {
+		for _, boundary := range brackets {
+			if loans <= boundary {
+				loansToNext = boundary - loans
+				if boundary >= LoanPoolSize {
+					nextRate = LoanInterestRate(LoanPoolSize, playerCount)
+				} else {
+					nextRate = LoanInterestRate(boundary+1, playerCount)
+				}
+				break
+			}
+		}
+	}
+
+	s.LoanState = LoanState{
+		PoolSize:        LoanPoolSize,
+		Rate:            rate,
+		NextRate:        nextRate,
+		LoansToNextRate: loansToNext,
+		Brackets:        brackets,
+	}
+	s.InterestRate = rate
 }
 
 // MaxLoansFor returns the per-company loan cap: one per share (2/5/10), plus

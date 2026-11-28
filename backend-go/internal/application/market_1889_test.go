@@ -130,8 +130,13 @@ func Test1889ParMenu(t *testing.T) {
 	if comp.MarketPos != game.GridPos(2, 3) || comp.Value != 80 || comp.Par != 80 {
 		t.Errorf("par 80: got pos %v value %d par %d", comp.MarketPos, comp.Value, comp.Par)
 	}
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 10 {
-		t.Errorf("expected 10 IPO shares, got %d", held)
+	// The paring player buys the 2-share president certificate as part of par.
+	tc.Assert().
+		PlayerShares("BOB", "PRR", 2).
+		PlayerCash("BOB", 1000-2*80).
+		President("PRR", "BOB")
+	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 8 {
+		t.Errorf("expected 8 IPO shares after the president cert, got %d", held)
 	}
 }
 
@@ -258,7 +263,6 @@ func Test1889PrivatesComposition(t *testing.T) {
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("player Carol 1000")
-	tc.Execute("set_order ALICE BOB CAROL")
 	tc.Execute("buy")
 	if privates := tc.State().Privates; len(privates) != 6 {
 		t.Errorf("3p buy must materialise 6 privates, got %d", len(privates))
@@ -302,7 +306,6 @@ func Test1889CertLimit(t *testing.T) {
 	tc.Assert().CertCount("ALICE", 1)
 
 	// Player-owned privates count as certificates.
-	tc.Execute("set_order ALICE BOB CAROL DAVE")
 	tc.Execute("buy") // cheapest private (TR, ¥20)
 	tc.Assert().CertCount("ALICE", 2)
 }
@@ -315,9 +318,6 @@ func Test1889RegistryProfile(t *testing.T) {
 	}
 	if profile.Float.Mode != game.FloatFull || profile.Float.Percent != 50 || !profile.Float.AutoFloatOnBuy {
 		t.Errorf("1889 float: got %+v", profile.Float)
-	}
-	if !profile.PhasesEnabled || profile.PrivateClosePhase != 5 {
-		t.Errorf("1889 phases: got enabled=%v close=%d", profile.PhasesEnabled, profile.PrivateClosePhase)
 	}
 	if profile.Currency != "¥" {
 		t.Errorf("1889 currency: got %q", profile.Currency)
@@ -333,22 +333,18 @@ func Test1889RegistryProfile(t *testing.T) {
 	}
 }
 
-// Test1889PhaseClosing verifies the phase command and the 5-train private
-// closing reminder (UTF never closes).
-func Test1889PhaseClosing(t *testing.T) {
+// Test1889ClosePrivates verifies the convenience command closes every private
+// except the UTF, which never closes.
+func Test1889ClosePrivates(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1889 Shikkoku")
-	if tc.State().Phase != 2 {
-		t.Fatalf("1889 starts in phase 2, got %d", tc.State().Phase)
-	}
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("player Carol 1000")
 	tc.Execute("player Dave 1000")
-	tc.Execute("set_order ALICE BOB CAROL DAVE")
 	tc.Execute("buy") // materialise the roster; the buy itself is irrelevant here
 
-	tc.Execute("phase 5")
+	tc.Execute("closeprivates")
 	closed := 0
 	var utfClosed bool
 	for _, private := range tc.State().Privates {
@@ -363,13 +359,15 @@ func Test1889PhaseClosing(t *testing.T) {
 		t.Error("UTF must never close")
 	}
 	if closed != 6 {
-		t.Errorf("phase 5 must close the 6 non-UTF privates, got %d", closed)
+		t.Errorf("closeprivates must close the 6 non-UTF privates, got %d", closed)
 	}
-	if tc.ExecuteSilent("phase 1") {
-		t.Error("1889 has no phase 1")
-	}
-	tc.Execute("phase D")
-	if tc.State().Phase != 7 {
-		t.Errorf("phase D: want 7, got %d", tc.State().Phase)
+
+	// Idempotent: nothing left to close.
+	res := tc.Service().Execute(&game.Command{
+		Type:   game.CmdClosePrivates,
+		Params: map[string]interface{}{},
+	})
+	if !res.Success || res.Message != "All privates already closed" {
+		t.Errorf("second closeprivates: got success=%v message=%q", res.Success, res.Message)
 	}
 }
