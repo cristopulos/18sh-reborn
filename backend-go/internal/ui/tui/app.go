@@ -697,8 +697,9 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +
 		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark/clear pending liquidation (liquidate needs 0l or RED)\n\n" +
 		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
-		"  [aqua]buy[-] [[yellow]COMPANY[-]]               Buy a private at face value (cheapest if omitted)\n" +
-		"       buyer = priority-deal seat (rotation head, else first player)\n" +
+		"  [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]     Buy a private at face value (cheapest if omitted)\n" +
+		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]]       Same, naming the buyer first\n" +
+		"       buyer omitted = priority-deal seat (rotation head, else first player)\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates — income stops ([aqua]closeprivs[-])\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +

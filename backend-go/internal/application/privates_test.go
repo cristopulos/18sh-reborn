@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/domain/game/variants"
 	"18sh-backend/internal/infrastructure/persistence"
 	"18sh-backend/internal/testutil"
@@ -122,6 +123,39 @@ func TestBuyPrivateManualAcrossVariants(t *testing.T) {
 				PlayerCash("ALICE", 1000-tt.face).
 				PlayerIncome("ALICE", tt.revenue)
 		})
+	}
+}
+
+// TestBuyPrivateNamedBuyer verifies both explicit-buyer forms: the global
+// `buy <private> <player>` and the entity form `<player> buy <private>`, plus
+// the unknown-buyer error naming the roster.
+func TestBuyPrivateNamedBuyer(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("player Alice 1000")
+	tc.Execute("player Bob 1000")
+
+	tc.Execute("buy P15 Bob")
+	private := tc.State().GetPrivate("P15")
+	if private == nil || private.Owner != "BOB" {
+		t.Fatalf("buy P15 Bob: owner = %v, want BOB", private)
+	}
+	tc.Assert().PlayerCash("BOB", 1000-private.SoldFor)
+
+	tc.Execute("Alice buy P14")
+	gt := tc.State().GetPrivate("P14")
+	if gt == nil || gt.Owner != "ALICE" {
+		t.Fatalf("Alice buy P14: owner = %v, want ALICE", gt)
+	}
+	tc.Assert().PlayerCash("ALICE", 1000-gt.SoldFor)
+
+	cmd := game.ParseCommandParts(strings.Fields("buy P16 CAROL"))
+	res := tc.Service().Execute(cmd)
+	if res.Success {
+		t.Fatal("buy with an unknown buyer should fail")
+	}
+	if !strings.Contains(res.Message, `Unknown player "CAROL"`) {
+		t.Errorf("unknown-buyer message = %q", res.Message)
 	}
 }
 

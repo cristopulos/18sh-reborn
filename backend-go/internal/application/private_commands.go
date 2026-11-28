@@ -64,6 +64,14 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	}
 	player := gs.state.Players[buyer]
 	if player == nil {
+		if params["player"] != nil {
+			names := make([]string, 0, len(gs.state.Players))
+			for name := range gs.state.Players {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			return game.NewResult(false, fmt.Sprintf("Unknown player %q — registered players: %s", buyer, strings.Join(names, ", ")), false)
+		}
 		return game.NewResult(false, "No player available to buy the private (add a player first)", false)
 	}
 

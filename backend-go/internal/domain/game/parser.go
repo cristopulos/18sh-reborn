@@ -194,11 +194,14 @@ func ParseCommandParts(parts []string) *Command {
 			Params: map[string]interface{}{},
 		}
 	case "buy":
-		// buy [private] - Buy a named private, or the cheapest unsold one at
-		// face value when no name is given.
+		// buy [private] [player] - Buy a named private (or the cheapest unsold
+		// one at face value), optionally naming the buying player.
 		params := map[string]interface{}{}
 		if len(parts) >= 2 {
 			params["company"] = parts[1]
+		}
+		if len(parts) >= 3 {
+			params["player"] = parts[2]
 		}
 		return &Command{
 			Type:   CmdBuyPrivate,
@@ -212,6 +215,19 @@ func ParseCommandParts(parts []string) *Command {
 		cmd := strings.ToLower(parts[1])
 
 		switch cmd {
+		case "buy":
+			// <player> buy [private] — a named player acquires a private
+			// (companies cannot own privates in this tracker).
+			c := &Command{
+				Type: CmdBuyPrivate,
+				Params: map[string]interface{}{
+					"player": entity,
+				},
+			}
+			if len(parts) >= 3 {
+				c.Params["company"] = parts[2]
+			}
+			return c
 		case "float", "f":
 			if len(parts) >= 3 {
 				shareSize := 10

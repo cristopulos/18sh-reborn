@@ -168,6 +168,8 @@ PRR halfdividends 200     # Legacy: pay half dividends (half)
 ```
 buy                       # Buy the cheapest unsold private at face value
 buy P15                   # Buy a named private (buyer = priority-deal seat)
+buy P15 Alice             # Buy a named private, naming the buyer
+Alice buy P15             # Same, buyer named first
 closeprivates             # Close all closable privates — income stops
 ```
 
