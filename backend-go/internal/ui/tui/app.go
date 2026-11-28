@@ -689,22 +689,23 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]FROM[-] [aqua]give[-] [yellow]AMOUNT[-] [aqua]to[-] [yellow]TO[-]   Transfer cash\n" +
 		"  [yellow]NAME[-] [aqua]income[-] [yellow]AMOUNT[-]         Set OR income ([aqua]i[-])\n\n" +
 		"[green]COMPANIES[-]\n" +
-		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Float/legacy alias (market variants auto-float; bare [aqua]float[-] opens picker)\n" +
-		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]SIZE[-]] [[yellow]PRES[-]]  IPO par + shares (1830/1889 buy pres cert; bare [aqua]par[-] opens picker)\n" +
-		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set share price ([aqua]val[-], [aqua]v[-])\n" +
-		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Increase share size\n" +
+		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Create/float (market: CASH 0 + par first; bare [aqua]float[-] = picker)\n" +
+		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]SIZE[-]] [[yellow]PRES[-]]  Par + issue (1830/1889 buy pres cert; bare [aqua]par[-] = picker)\n" +
+		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set price ([aqua]val[-], [aqua]v[-]; trackers/off-market only)\n" +
+		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Raise share size (tracker issuance; market: [aqua]float 0 SIZE[-])\n" +
 		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +
-		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark / clear RED (forces liquidation entry)\n\n" +
-		"[green]PRIVATES[-]\n" +
+		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark/clear pending liquidation (liquidate needs 0l or RED)\n\n" +
+		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
 		"  [aqua]buy[-] [[yellow]COMPANY[-]]               Buy a private at face value (cheapest if omitted)\n" +
-		"  [aqua]closeprivates[-]              Close all privates (they stop paying income)\n\n" +
+		"       buyer = priority-deal seat (rotation head, else first player)\n" +
+		"  [aqua]closeprivates[-]              Close all closable privates — income stops ([aqua]closeprivs[-])\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
 		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +
 		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-][[yellow]@price[-]]       Short shares (18USA/trackers)\n" +
-		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy from IPO/treasury (SRC = [aqua]BANK[-]/[yellow]CORP[-])\n" +
-		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A)\n\n" +
+		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy unsold stock or pool (SRC = [yellow]CORP[-]/[aqua]BANK[-])\n" +
+		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A round)\n\n" +
 		"[green]REVENUE[-]\n" +
 		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
 		"       [cyan]DEC[-] = keep | dividend ([aqua]div[-]/[aqua]d[-]) | half ([aqua]halfdividend[-])\n" +
@@ -713,26 +714,26 @@ func (a *App) createHelpModal() tview.Primitive {
 		"[green]LOANS & LIQUIDATION[-] (18USA)\n" +
 		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans ($100 each; [aqua]ln[-])\n" +
 		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans ([aqua]rep[-])\n" +
-		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest due ([aqua]int[-])\n" +
+		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest ([aqua]int[-]; shortfall → loans → RED)\n" +
 		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a RED/0l corporation ([aqua]liq[-])\n" +
 		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a corporation (waterfall; [aqua]acq[-])\n" +
 		"       max [yellow]n[-] = share size; shared pool 70 (14x5 / 4+11x6 brackets)\n" +
 		"       rate frozen at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
-		"[green]M&A[-] (18USA)\n" +
-		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 shares\n" +
-		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (also: merge A B)\n\n" +
+		"[green]M&A[-] (18USA, M&A round)\n" +
+		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 (new shares → treasury, price kept)\n" +
+		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (merge A B; presidency = largest holder)\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
-		"  [aqua]next[-] [yellow]SR|OR|MA[-]              Advance round (acquisitions: record directly)\n" +
-		"  [aqua]order[-] [yellow]P1 P2 ...[-]             Set stock-round player rotation\n" +
+		"  [aqua]next[-] [yellow]SR|OR|MA[-]              Advance round (AR/draft retired — record results directly)\n" +
+		"  [aqua]order[-] [yellow]P1 P2 ...[-]             Set stock-round rotation ([aqua]turnorder[-]; every player once)\n" +
 		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
-		"  [aqua]sharestobank[-] [yellow]on|off[-]         Shares to bank/treasury\n" +
-		"  [aqua]companycredits[-]             Toggle (affects bank calc)\n" +
+		"  [aqua]sharestobank[-] [yellow]on|off[-]         New stock: on = bank, off = treasury (trackers)\n" +
+		"  [aqua]companycredits[-]             Toggle: on = company cash not counted in bank\n" +
 		"  [aqua]undo[-]                       Undo last command ([aqua]u[-])\n" +
 		"  [aqua]end_game[-]                   Finish game and score\n\n" +
 		"[green]NAVIGATION[-]\n" +
 		"  [yellow]↑[-]/[yellow]↓[-] arrow keys           Recall command history (last 50)\n" +
-		"  [yellow]F1[-] or [yellow]?[-]                  Show/hide help\n" +
+		"  [yellow]F1[-] or [yellow]?[-] or [aqua]help[-]              Show/hide help\n" +
 		"  [yellow]ESC[-]                         Close help\n" +
 		"  [aqua]colors[-] or [aqua]c[-]                  Show company colors\n" +
 		"  [aqua]variant[-] [[yellow]NAME[-]]              Change variant (e.g. 18USA; [aqua]v[-] = picker)\n" +
