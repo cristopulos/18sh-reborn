@@ -6,7 +6,7 @@
  *
  *  - the planned summary (`marketType: 'linear' | 'grid' | ''`,
  *    `certRule: '18usa' | '1830' | '1846'`, `presidentRule: '60-security' | '20-cert'`,
- *    `features: ['loans','ma','liquidation','draft']`), and
+ *    `features: ['loans','ma','liquidation','shorts']`), and
  *  - the Go engine's actual summary (`marketType: 'none' | 'linear' | 'grid'`,
  *    `certRule: 'none' | 'table' | 'fixed 6' | 'corps'`,
  *    `presidentRule: 'none' | '60%-secure' | 'president-20'`,
@@ -113,8 +113,15 @@ export function formatMarketPrice(value: number, symbol: string): string {
   return suffix ? `${value.toLocaleString()}${suffix}` : value.toLocaleString();
 }
 
-/** Flags already covered by the market/cert facts — hidden from the badge row. */
-const HIDDEN_FEATURES = new Set(['market', 'par', 'certlimits']);
+/**
+ * Flags never rendered as badges:
+ *  - market/par/cert limits are already spelled out by the market/cert facts;
+ *  - `draft` is retired (the 1846 private draft is no longer supported), but a
+ *    legacy payload may still carry it, so it stays silently ignored;
+ *  - `auction` is retired too (the 1830-style private auction was removed from
+ *    the engine); a stale payload must not grow a stray "Auction" chip.
+ */
+const HIDDEN_FEATURES = new Set(['market', 'par', 'certlimits', 'draft', 'auction', 'auctions']);
 
 /** Feature key aliases folded into one badge. */
 const FEATURE_ALIASES: Record<string, string> = {
@@ -129,7 +136,6 @@ const FEATURE_LABELS: Record<string, string> = {
   ma: 'M&A',
   liquidation: 'Liquidation',
   shorts: 'Shorts',
-  draft: 'Draft',
   phases: 'Phases',
 };
 
@@ -138,7 +144,6 @@ const FEATURE_TITLES: Record<string, string> = {
   ma: 'Mergers and acquisitions (including share conversions) are in play',
   liquidation: 'Companies can be liquidated when they cannot pay',
   shorts: 'Players can take short positions',
-  draft: 'Privates are drafted in snake order instead of auctioned',
   phases: 'Train-less phase counter runs the game clock',
 };
 
@@ -147,7 +152,6 @@ const FEATURE_RANK: Record<string, number> = {
   ma: 2,
   liquidation: 3,
   shorts: 4,
-  draft: 5,
   phases: 6,
 };
 

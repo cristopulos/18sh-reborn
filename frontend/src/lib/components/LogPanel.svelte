@@ -4,8 +4,12 @@
   import { roundTypeLabel } from '../roundLabel';
   import type { LogEntry } from '../types';
 
-  // Perf cap: render at most this many entries (newest first).
+  // Perf cap: never build more than this many rows.
   const MAX_RENDERED = 200;
+
+  // Every entry row is exactly this tall (round separators are shorter), so
+  // the rail can render as many rows as fit and never needs a scrollbar.
+  const ROW_HEIGHT = 42;
 
   let variant = $derived($gameState?.gameVariant || '1846');
 
@@ -14,6 +18,7 @@
     separator: boolean;
     label: string;
     time: string;
+    effects: string;
     dotColor: string;
     kind: 'player' | 'company' | 'system';
   }
@@ -28,10 +33,15 @@
     return out;
   });
 
+  // Height of the list body, measured by the browser (bind:clientHeight).
+  let bodyHeight = $state(0);
+  let capacity = $derived(Math.max(1, Math.floor((bodyHeight - 6) / ROW_HEIGHT)));
+  let visibleRows = $derived(rows.slice(0, capacity));
+
   function isRoundBoundary(entry: LogEntry): boolean {
     if (!entry.actor) return true;
     const cmd = (entry.command ?? '').trim().toLowerCase();
-    return cmd === 'next sr' || cmd === 'next or' || cmd === 'next ma';
+    return cmd === 'next sr' || cmd === 'next or' || cmd === 'next ma' || cmd === 'next ar';
   }
 
   function roundLabel(entry: LogEntry): string {
@@ -79,6 +89,7 @@
       separator,
       label: separator ? `— ${roundLabel(entry)} —` : '',
       time: shortTime(entry.time),
+      effects: (entry.effects ?? []).join(' · '),
       dotColor: dot.color,
       kind: dot.kind,
     };
@@ -94,24 +105,18 @@
     }
   }
 
-  // Keep the newest entry visible when new events arrive and the user is already at the top.
-  let listEl: HTMLDivElement | undefined = $state();
-  let lastSeq = 0;
-  $effect(() => {
-    const newest = $logEntries[$logEntries.length - 1]?.seq ?? 0;
-    if (newest !== lastSeq) {
-      lastSeq = newest;
-      if (listEl && listEl.scrollTop < 24) listEl.scrollTop = 0;
-    }
-  });
+  function tooltip(row: LogRow): string {
+    const parts = [row.time, row.entry.command, row.effects].filter(Boolean);
+    return parts.join(' · ');
+  }
 </script>
 
 <div class="log-panel">
   {#if rows.length === 0}
     <div class="log-empty">No events yet.</div>
   {:else}
-    <div class="log-entries" bind:this={listEl}>
-      {#each rows as row (row.entry.seq)}
+    <div class="log-entries" bind:clientHeight={bodyHeight}>
+      {#each visibleRows as row (row.entry.seq)}
         {#if row.separator}
           <div class="log-separator" role="separator">
             <span>{row.label}</span>
@@ -121,14 +126,13 @@
             type="button"
             class="log-entry kind-{row.kind}"
             onclick={() => onEntryClick(row)}
-            title="Highlight {row.kind === 'company' ? 'company' : 'player'} {row.entry.actor}"
+            title={tooltip(row) || `Highlight ${row.entry.actor}`}
           >
             <span class="entry-dot" style="background-color: {row.dotColor};"></span>
-            <span class="entry-time">{row.time}</span>
             <span class="entry-actor">{row.entry.actor}</span>
             <span class="entry-summary">{row.entry.summary}</span>
-            {#if row.entry.effects?.length}
-              <span class="entry-effects">{row.entry.effects.join(' · ')}</span>
+            {#if row.effects}
+              <span class="entry-effects">{row.effects}</span>
             {/if}
           </button>
         {/if}
@@ -152,25 +156,26 @@
     text-align: center;
   }
 
+  /* Rows are fixed-height and clipped by count, never by a scrollbar. */
   .log-entries {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 0.25rem;
+    padding: 3px 0;
   }
 
-  /* Round boundary separators */
   .log-separator {
+    flex: 0 0 26px;
+    height: 26px;
     display: flex;
     align-items: center;
-    gap: 0.75rem;
-    margin: 0.5rem 0.25rem 0.35rem;
+    gap: 0.5rem;
     color: #2c3e50;
     font-weight: 700;
-    font-size: 0.85rem;
-    letter-spacing: 0.5px;
+    font-size: 0.72rem;
+    letter-spacing: 0.4px;
     white-space: nowrap;
     user-select: none;
   }
@@ -179,7 +184,7 @@
   .log-separator::after {
     content: '';
     height: 1px;
-    background: #b9c4cc;
+    background: #c3ced5;
     flex: 1;
   }
 
@@ -187,25 +192,32 @@
     flex-shrink: 0;
   }
 
-  /* Log rows */
+  /* Log rows: dot + actor + summary on the first line, cash/price effects
+     underneath in a muted second line. Fixed height keeps the row count
+     predictable, which is what lets the rail avoid a scrollbar. */
   .log-entry {
+    flex: 0 0 42px;
+    height: 42px;
     display: grid;
-    grid-template-columns: auto auto minmax(70px, auto) 1fr;
+    grid-template-columns: 9px minmax(48px, 90px) minmax(0, 1fr);
     grid-template-areas:
-      'dot time actor summary'
-      '. effects effects effects';
-    align-items: baseline;
-    column-gap: 0.6rem;
-    padding: 0.4rem 0.5rem;
+      'dot actor summary'
+      '. effects effects';
+    align-content: center;
+    align-items: center;
+    column-gap: 0.45rem;
+    row-gap: 1px;
+    padding: 0 0.4rem;
     background: transparent;
     border: none;
-    border-radius: 6px;
+    border-radius: 5px;
     cursor: pointer;
     text-align: left;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.9rem;
+    font-size: 0.88rem;
     color: #333;
     width: 100%;
+    overflow: hidden;
     transition: background-color 0.15s ease;
   }
 
@@ -220,18 +232,10 @@
 
   .entry-dot {
     grid-area: dot;
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
-    align-self: center;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
-  }
-
-  .entry-time {
-    grid-area: time;
-    color: #95a5a6;
-    font-size: 0.8rem;
-    white-space: nowrap;
   }
 
   .entry-actor {
@@ -259,22 +263,10 @@
 
   .entry-effects {
     grid-area: effects;
-    color: #95a5a6;
-    font-size: 0.78rem;
-    white-space: nowrap;
+    color: #9aa7ad;
+    font-size: 0.75rem;
     overflow: hidden;
     text-overflow: ellipsis;
-    margin-top: 0.15rem;
-  }
-
-  /* Narrow screens: drop the fixed actor column so summaries stay readable */
-  @media (max-width: 600px) {
-    .log-entry {
-      grid-template-columns: auto auto 1fr;
-      grid-template-areas:
-        'dot time summary'
-        '. actor actor'
-        '. effects effects';
-    }
+    white-space: nowrap;
   }
 </style>

@@ -3,12 +3,34 @@
   import PlayerList from './PlayerList.svelte';
   import CompanyGrid from './CompanyGrid.svelte';
   import HoldingsTable from './HoldingsTable.svelte';
-  import AuctionPanel from './AuctionPanel.svelte';
   import LogPanel from './LogPanel.svelte';
   import MarketPanel from './MarketPanel.svelte';
-  import DraftPanel from './DraftPanel.svelte';
+  import { bankRemaining } from '../stores';
   import { roundTypeLabel } from '../roundLabel';
   import { buildFeatureBadges, buildRuleFacts } from '../rulesProfile';
+
+  /**
+   * Read-only wall display — no tabs, no interaction.
+   *
+   * Three permanent zones are on screen at all times:
+   *
+   *   ┌ players ────────┬ stock market ───────────┬ history ──────┐
+   *   │ scoreboard rows │ price board (half the   │ newest-first  │
+   *   │ portfolio       │ centre column)          │ event rail    │
+   *   │ rules footer    ├─────────────────────────┤               │
+   *   │                 │ corporations (half)     │               │
+   *   │                 │                         │               │
+   *   └─────────────────┴─────────────────────────┴───────────────┘
+   *
+   * The market and the corporations split the centre column 50/50: the market
+   * keeps its resolved board in the top tile, the company grid fills the bottom
+   * tile. The company density ladder is driven by the measured height of that
+   * tile, so 15+ corporations get shorter cards instead of stealing space from
+   * the price board. Every zone is sized by the viewport:
+   * the market solves its own column / row count, the history rail renders
+   * exactly the rows that fit. Nothing scrolls and nothing is hidden behind a
+   * control.
+   */
 
   interface Props {
     gameState: GameState | null;
@@ -47,9 +69,9 @@
   let round = $derived.by(() => {
     const state = gameState;
     if (!state) return '';
-    // 18USA M&A round: always spelled "M&A", never "MA".
-    if (state.round === 'MA') {
-      return `${roundTypeLabel('MA')} ${state.roundNumber}`;
+    // Named 18USA rounds are spelled out and always spaced: "M&A 3", "Acquisition 2".
+    if (state.round === 'MA' || state.round === 'AR') {
+      return `${roundTypeLabel(state.round)} ${state.roundNumber}`;
     }
     // 18USA-style sub-round counter present → "OR 3.2" / "SR 3"; legacy payloads keep the old format.
     if (state.orNumber != null) {
@@ -84,29 +106,14 @@
     return Array.isArray(rows) ? rows.length : 0;
   });
 
-  let auctionActive = $derived(gameState?.auction?.active === true);
-
-  // 1846 private draft: only when the profile enables it *and* the payload has state.
-  // Accepts both the planned `draftState` summary and the engine's `draft` block.
-  let showDraft = $derived.by(() => {
-    const features = gameState?.rulesProfile?.features;
-    if (!Array.isArray(features) || !features.includes('draft')) return false;
-
-    const summary = gameState?.draftState;
-    const summaryAvailable = summary && Array.isArray(summary.available) ? summary.available.length : 0;
-    const summaryTaken = summary?.takenBy ? Object.keys(summary.takenBy).length : 0;
-
-    const engine = gameState?.draft;
-    const engineVisible = engine && Array.isArray(engine.visible) ? engine.visible.length : 0;
-    const engineDeck = engine && Array.isArray(engine.deck) ? engine.deck.length : 0;
-
-    return summaryAvailable + summaryTaken + engineVisible + engineDeck > 0;
-  });
-
   // Loan pool: 70 loans at up to 4 players, 76 at 5+.
   let loanPoolSize = $derived((gameState?.playerCount ?? 0) >= 5 ? 76 : 70);
   let showLoansTaken = $derived(typeof gameState?.loansTaken === 'number');
   let showInterestRate = $derived(typeof gameState?.interestRate === 'number');
+
+  let playerCount = $derived(Object.keys(gameState?.players ?? {}).length);
+  let companyCount = $derived(Object.keys(gameState?.companies ?? {}).length);
+  let logCount = $derived(gameState?.log?.length ?? 0);
 
   interface FinalScoreRow {
     name: string;
@@ -138,10 +145,9 @@
       })
       .sort((a, b) => b.netWorth - a.netWorth);
   });
-
 </script>
 
-<div class="game-dashboard" class:has-notice={showDraft || auctionActive}>
+<div class="game-dashboard">
   <header class="dashboard-header">
     <div class="header-left">
       <h1>{displayGameName}</h1>
@@ -151,13 +157,31 @@
       {#if gameOver}
         <span class="final-badge">Final</span>
       {/if}
+
+      {#if gameState}
+        <div class="header-stats">
+          <span class="hstat hstat-bank" title="Cash still in the bank">
+            Bank {currency}{$bankRemaining.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+          </span>
+          {#if showLoansTaken}
+            <span class="hstat hstat-loans" title="Loans taken / loan pool">
+              Loans {gameState.loansTaken}/{loanPoolSize}
+            </span>
+          {/if}
+          {#if showInterestRate}
+            <span class="hstat hstat-interest" title="Interest charged per loan">
+              Interest {currency}{(gameState.interestRate ?? 0).toLocaleString()}
+            </span>
+          {/if}
+        </div>
+      {/if}
     </div>
-    
+
     <div class="header-right">
-      <button class="icon-btn" onclick={onRefresh} title="Refresh connection">
+      <button class="icon-btn" onclick={onRefresh} title="Refresh connection" aria-label="Refresh connection">
         <span class="refresh-icon">↻</span>
       </button>
-      <button class="icon-btn" onclick={onShowSettings} title="Settings">
+      <button class="icon-btn" onclick={onShowSettings} title="Settings" aria-label="Settings">
         <span class="settings-icon">⚙</span>
       </button>
       <div class="connection-status" style="color: {getStatusColor(connectionStatus)}">
@@ -167,84 +191,6 @@
     </div>
   </header>
 
-  {#if gameState?.gameOver && finalScores.length > 0}
-    <section class="game-over-band" aria-label="Game over — final scores">
-      <div class="game-over-heading">
-        <span class="game-over-kicker">Game over</span>
-        <h2>Final scores</h2>
-      </div>
-      <div class="final-scores-wrap">
-        <table class="final-scores">
-          <thead>
-            <tr>
-              <th class="col-rank">#</th>
-              <th class="col-player">Player</th>
-              <th class="col-money">Cash</th>
-              <th class="col-money">Shares</th>
-              <th class="col-money">Net worth</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each finalScores as row, index (row.name)}
-              <tr class="final-row {index === 0 ? 'is-winner' : ''}">
-                <td class="col-rank rank-cell">
-                  {#if index === 0}
-                    <span class="winner-crown" aria-label="Winner" title="Winner">👑</span>
-                  {:else}
-                    <span class="rank-number">{index + 1}</span>
-                  {/if}
-                </td>
-                <td class="col-player">
-                  <span class="final-player">
-                    <span class="final-dot" style="background-color: {row.color};"></span>
-                    <span class="final-name">{row.name}</span>
-                    {#if row.bankrupt}
-                      <span class="final-bankrupt">bankrupt</span>
-                    {/if}
-                  </span>
-                </td>
-                <td class="col-money">{currency}{row.cash.toLocaleString()}</td>
-                <td class="col-money">{currency}{row.shares.toLocaleString()}</td>
-                <td class="col-money net-worth">{currency}{row.netWorth.toLocaleString()}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  {/if}
-
-  {#if showRulesBand}
-    <section class="rules-band" aria-label="Rules in this game">
-      <span class="rules-kicker">Rules</span>
-      <div class="rules-features">
-        {#if rulesFeatures.length > 0}
-          {#each rulesFeatures as feature, index (feature.key)}
-            {#if index > 0}
-              <span class="feature-sep" aria-hidden="true">·</span>
-            {/if}
-            <span class="feature-pill" data-feature={feature.key} title={feature.title}>{feature.label}</span>
-          {/each}
-        {:else}
-          <span class="rules-plain">Standard rules</span>
-        {/if}
-      </div>
-      {#if ruleFacts.length > 0}
-        <div class="rule-facts">
-          {#each ruleFacts as fact (fact.key)}
-            <span class="rule-fact" data-fact={fact.key} title={fact.title}>{fact.label}</span>
-          {/each}
-        </div>
-      {/if}
-    </section>
-  {/if}
-
-  {#if marketRowCount > 0}
-    <section class="market-band" aria-label="Stock market">
-      <MarketPanel />
-    </section>
-  {/if}
-
   {#if !gameState}
     <div class="loading-overlay">
       <div class="loading-content">
@@ -253,95 +199,129 @@
       </div>
     </div>
   {:else}
-    <div class="dashboard-content">
-      {#if showDraft || auctionActive}
-        <div class="notice-stack">
-          {#if showDraft}
-            <section class="draft-section">
-              <DraftPanel />
-            </section>
-          {/if}
-
-          {#if auctionActive}
-            <section class="auction-section">
-              <AuctionPanel />
-            </section>
-          {/if}
+    <div class="dashboard-body">
+      <!-- ── Zone 1: players + portfolio ─────────────────────────────── -->
+      <section class="zone-card players-card" aria-label="Players">
+        <div class="zone-head">
+          <h2>{gameOver ? 'Final scores' : 'Players'}</h2>
+          <span class="zone-chip">{playerCount}</span>
         </div>
-      {/if}
+        <div class="zone-body">
+          {#if gameOver && finalScores.length > 0}
+            <ol class="final-list">
+              {#each finalScores as row, index (row.name)}
+                <li class="final-row {index === 0 ? 'is-winner' : ''}">
+                  <span class="final-rank">{index === 0 ? '👑' : index + 1}</span>
+                  <span class="final-name" style="color: {row.color};">
+                    <span class="player-dot" style="background-color: {row.color};"></span>
+                    {row.name}
+                    {#if row.bankrupt}<span class="bankrupt-tag">bankrupt</span>{/if}
+                  </span>
+                  <span class="final-net">{currency}{row.netWorth.toLocaleString()}</span>
+                </li>
+              {/each}
+            </ol>
+          {:else}
+            <PlayerList />
+          {/if}
 
-      <section class="players-section">
-        <div class="section-header">
-          <h2>Players</h2>
-          {#if gameState}
-            <div class="bank-stats">
-              <span class="bank-info">
-                Bank: {currency}{gameState.bankSize.toLocaleString()}
-              </span>
-              {#if showLoansTaken}
-                <span class="bank-stat loans-stat" title="Loans taken / loan pool">
-                  Loans taken: {gameState.loansTaken}/{loanPoolSize}
-                </span>
-              {/if}
-              {#if showInterestRate}
-                <span class="bank-stat interest-stat" title="Interest charged per loan">
-                  Interest rate: {currency}{(gameState.interestRate ?? 0).toLocaleString()}
+          <HoldingsTable />
+
+          {#if gameState.turnOrder?.length}
+            <div class="turn-foot">
+              <span class="turn-label">Turn</span>
+              <span class="turn-list">{gameState.turnOrder.join(' → ')}</span>
+              {#if gameState.priorityDeal}
+                <span class="turn-priority" title="Priority deal — first pick in the next share round">
+                  ★ {gameState.priorityDeal}
                 </span>
               {/if}
             </div>
           {/if}
-        </div>
-        <div class="section-content">
-          <PlayerList />
-        </div>
-      </section>
 
-      <section class="companies-section">
-        <div class="section-header">
-          <h2>Companies</h2>
-        </div>
-        <div class="section-content">
-          <CompanyGrid />
-        </div>
-      </section>
-
-      <section class="holdings-section">
-        <div class="section-header">
-          <h2>Share Holdings</h2>
-        </div>
-        <div class="section-content">
-          <HoldingsTable />
-        </div>
-      </section>
-
-      <section class="log-section">
-        <div class="section-header">
-          <h2>History</h2>
-          {#if gameState?.log?.length}
-            <span class="log-count">{gameState.log.length} event{gameState.log.length === 1 ? '' : 's'}</span>
+          {#if showRulesBand}
+            <section class="rules-foot" aria-label="Rules in this game">
+              <span class="rules-kicker">Rules</span>
+              <div class="rules-features">
+                {#if rulesFeatures.length > 0}
+                  {#each rulesFeatures as feature (feature.key)}
+                    <span class="feature-pill" data-feature={feature.key} title={feature.title}>{feature.label}</span>
+                  {/each}
+                {:else}
+                  <span class="rules-plain">Standard rules</span>
+                {/if}
+              </div>
+              {#if ruleFacts.length > 0}
+                <div class="rule-facts">
+                  {#each ruleFacts as fact (fact.key)}
+                    <span class="rule-fact" data-fact={fact.key} title={fact.title}>{fact.label}</span>
+                  {/each}
+                </div>
+              {/if}
+            </section>
           {/if}
         </div>
-        <div class="section-content">
+      </section>
+
+      <!-- ── Zone 2: companies over the market ───────────────────────── -->
+      <div class="center-column">
+        {#if marketRowCount > 0}
+          <section class="zone-card market-card" aria-label="Stock market">
+            <div class="zone-body market-body">
+              <MarketPanel />
+            </div>
+          </section>
+        {/if}
+
+        <section class="zone-card companies-card" aria-label="Companies">
+          <div class="zone-head">
+            <h2>Companies</h2>
+            <span class="zone-chip">{companyCount}</span>
+          </div>
+          <div class="zone-body">
+            {#if companyCount > 0}
+              <CompanyGrid />
+            {:else}
+              <div class="companies-empty">
+                <p class="empty-title">No corporations yet</p>
+                <p class="empty-hint">Companies and their stock market appear here as soon as the game creates them.</p>
+              </div>
+            {/if}
+          </div>
+        </section>
+      </div>
+
+      <!-- ── Zone 3: permanent event history ─────────────────────────── -->
+      <aside class="zone-card history-card" aria-label="History">
+        <div class="zone-head">
+          <h2>History</h2>
+          <span class="zone-chip">{logCount} event{logCount === 1 ? '' : 's'}</span>
+        </div>
+        <div class="zone-body history-body">
           <LogPanel />
         </div>
-      </section>
+      </aside>
     </div>
   {/if}
 </div>
 
 <style>
+  /* --- shell: pinned to the viewport, never scrolls ---------------------- */
   .game-dashboard {
     display: flex;
     flex-direction: column;
     height: 100vh;
-    background: #f5f5f5;
+    background: #eef1f3;
+    overflow: hidden;
   }
 
+  /* --- header ------------------------------------------------------------ */
   .dashboard-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0.75rem 1.5rem;
+    gap: 1rem;
+    padding: 0.4rem 0.9rem;
     background: #2c3e50;
     color: white;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
@@ -351,291 +331,101 @@
   .header-left {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    gap: 0.75rem;
+    min-width: 0;
+    flex-wrap: wrap;
   }
 
   .header-left h1 {
     margin: 0;
-    font-size: var(--font-size-xl, 1.75rem);
-    font-weight: 700;
+    font-size: 1.4rem;
+    font-weight: 800;
     color: #ecf0f1;
+    letter-spacing: -0.2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .round-badge {
-    background: var(--color-primary, #3498db);
+    background: #3498db;
     color: white;
-    padding: 0.375rem 0.875rem;
+    padding: 0.2rem 0.7rem;
     border-radius: 4px;
-    font-weight: 700;
-    font-size: var(--font-size-lg, 1.25rem);
+    font-weight: 800;
+    font-size: 1.05rem;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
   }
 
   .final-badge {
     background: #e6c96a;
     color: #4a3a10;
-    padding: 0.375rem 0.875rem;
+    padding: 0.2rem 0.7rem;
     border-radius: 4px;
     font-weight: 800;
-    font-size: var(--font-size-base, 1rem);
+    font-size: 0.8rem;
     letter-spacing: 2px;
     text-transform: uppercase;
   }
 
-  /* Game-over final-scores band */
-  .game-over-band {
-    flex-shrink: 0;
+  .header-stats {
     display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin: 0.75rem 1rem 0;
-    padding: 0.9rem 1.25rem 1rem;
-    background: linear-gradient(135deg, #fffdf5 0%, #fdf1cf 100%);
-    border: 1px solid #e6c96a;
-    border-left: 6px solid #c9a227;
-    border-radius: 10px;
-    box-shadow: 0 2px 10px rgba(160, 128, 30, 0.15);
-  }
-
-  .game-over-heading {
-    display: flex;
-    align-items: baseline;
-    gap: 0.75rem;
+    align-items: center;
+    gap: 0.4rem;
     flex-wrap: wrap;
   }
 
-  .game-over-kicker {
-    font-size: 0.72rem;
-    font-weight: 800;
-    letter-spacing: 2px;
-    text-transform: uppercase;
-    color: #8a6d12;
-  }
-
-  .game-over-heading h2 {
-    margin: 0;
-    font-size: var(--font-size-lg, 1.25rem);
-    font-weight: 800;
-    color: #3d3208;
-  }
-
-  .final-scores-wrap {
-    overflow-x: auto;
-    max-height: 40vh;
-  }
-
-  .final-scores {
-    width: 100%;
-    border-collapse: collapse;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.95rem;
-  }
-
-  .final-scores th {
-    text-align: left;
-    font-size: 0.72rem;
-    letter-spacing: 0.75px;
-    text-transform: uppercase;
-    color: #8a6d12;
-    padding: 0.3rem 0.65rem;
-    border-bottom: 1px solid #e6d9a8;
-    white-space: nowrap;
-  }
-
-  .final-scores td {
-    padding: 0.45rem 0.65rem;
-    border-bottom: 1px solid rgba(230, 217, 168, 0.7);
-    white-space: nowrap;
-  }
-
-  .final-scores tbody tr:last-child td {
-    border-bottom: none;
-  }
-
-  .final-scores .col-rank {
-    width: 2.5rem;
-    text-align: center;
-  }
-
-  .final-scores .col-money {
-    text-align: right;
-  }
-
-  .final-player {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-family: inherit;
+  .hstat {
+    font-size: 0.8rem;
     font-weight: 700;
-    color: #3d3208;
-  }
-
-  .final-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
-  }
-
-  .final-row.is-winner .final-name {
-    font-size: 1.05rem;
-  }
-
-  .final-row.is-winner td {
-    background: rgba(230, 201, 106, 0.22);
-  }
-
-  .winner-crown {
-    font-size: 1.1rem;
-    line-height: 1;
-  }
-
-  .rank-number {
-    color: #8a6d12;
-    font-weight: 700;
-  }
-
-  .net-worth {
-    font-weight: 800;
-    color: #3d3208;
-  }
-
-  .final-bankrupt {
-    font-family: inherit;
-    font-size: 0.62rem;
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    color: #fff;
-    background: #7f8c8d;
-    border-radius: 4px;
-    padding: 0.08rem 0.3rem;
-  }
-
-  /* Phase F: rules summary band (features + resolved ruleset facts) */
-  .rules-band {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem 0.7rem;
-    margin: 0.75rem 1rem 0;
-    padding: 0.45rem 0.9rem;
-    background: linear-gradient(135deg, #ffffff 0%, #f2f5f7 100%);
-    border: 1px solid #dde4e8;
-    border-left: 4px solid #34495e;
-    border-radius: 8px;
-  }
-
-  .rules-kicker {
-    font-size: 0.62rem;
-    font-weight: 800;
-    letter-spacing: 2px;
-    text-transform: uppercase;
-    color: #7f8c8d;
-  }
-
-  .rules-features {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-
-  .feature-pill {
-    font-size: 0.74rem;
-    font-weight: 700;
-    color: #1d5c8a;
-    background: rgba(52, 152, 219, 0.12);
-    border: 1px solid rgba(52, 152, 219, 0.28);
-    padding: 0.12rem 0.5rem;
-    border-radius: 999px;
+    padding: 0.16rem 0.5rem;
+    border-radius: 5px;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
-  .feature-pill[data-feature='draft'] {
-    color: #5b3f7a;
-    background: rgba(155, 89, 182, 0.12);
-    border-color: rgba(155, 89, 182, 0.3);
+  .hstat-bank {
+    color: #a7f3c9;
+    background: rgba(46, 204, 113, 0.16);
   }
 
-  .feature-pill[data-feature='ma'] {
-    color: #8a5a12;
-    background: rgba(243, 156, 18, 0.14);
-    border-color: rgba(243, 156, 18, 0.32);
+  .hstat-loans {
+    color: #ffd9a3;
+    background: rgba(243, 156, 18, 0.18);
   }
 
-  .feature-sep {
-    color: #b3bcc1;
-    font-weight: 700;
-    line-height: 1;
-  }
-
-  .rules-plain {
-    font-size: 0.74rem;
-    font-weight: 600;
-    color: #7f8c8d;
-  }
-
-  .rule-facts {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-    margin-left: auto;
-    padding-left: 0.7rem;
-    border-left: 1px solid #e3e9ec;
-  }
-
-  .rule-fact {
-    font-size: 0.68rem;
-    font-weight: 600;
-    color: #5f6b70;
-    background: #fff;
-    border: 1px solid #e1e7ea;
-    padding: 0.1rem 0.45rem;
-    border-radius: 4px;
-    white-space: nowrap;
-  }
-
-  /* Market band: full-width strip above the dashboard grid */
-  .market-band {
-    flex-shrink: 0;
-    margin: 0.5rem 1rem 0;
-    min-width: 0;
-  }
-
-  .draft-section {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: column;
+  .hstat-interest {
+    color: #ddc4f5;
+    background: rgba(155, 89, 182, 0.2);
   }
 
   .header-right {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.5rem;
+    flex-shrink: 0;
   }
 
   .icon-btn {
     background: rgba(255, 255, 255, 0.15);
     border: none;
     color: white;
-    padding: 0.5rem;
+    padding: 0;
     border-radius: 6px;
     cursor: pointer;
-    font-size: var(--font-size-lg, 1.25rem);
+    font-size: 1.05rem;
     line-height: 1;
     transition: background 0.2s, transform 0.1s;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 2.5rem;
-    height: 2.5rem;
+    width: 2rem;
+    height: 2rem;
   }
 
   .icon-btn:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.28);
     transform: scale(1.05);
   }
 
@@ -646,190 +436,337 @@
   .connection-status {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    font-size: var(--font-size-base, 1rem);
-    font-weight: 500;
-    padding: 0.5rem 0.75rem;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.3rem 0.6rem;
     background: rgba(255, 255, 255, 0.1);
     border-radius: 6px;
+    white-space: nowrap;
   }
 
   .status-dot {
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
     background: currentColor;
     box-shadow: 0 0 8px currentColor;
   }
 
-  .dashboard-content {
+  /* --- three-zone mosaic -------------------------------------------------- */
+  .dashboard-body {
     display: grid;
-    grid-template-columns: minmax(320px, 38%) 1fr;
-    grid-template-rows: 1fr auto auto;
-    gap: 1rem;
-    padding: 1rem;
+    grid-template-columns: minmax(396px, 23%) minmax(0, 1fr) clamp(360px, 26vw, 520px);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
     flex: 1;
-    overflow: hidden;
-  }
-
-  /* Full-width notice stack (draft / auction panels) above the two-column row.
-     With a notice panel the dashboard grows past the viewport and the page
-     scrolls, so the players/companies sections keep their natural height
-     instead of collapsing into the leftover grid row. */
-  .notice-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
     min-height: 0;
   }
 
-  .game-dashboard.has-notice {
-    height: auto;
-    min-height: 100vh;
-  }
-
-  .game-dashboard.has-notice .dashboard-content {
-    display: block;
-    flex: none;
-    overflow: visible;
-  }
-
-  .game-dashboard.has-notice .notice-stack {
-    margin-bottom: 0.75rem;
-  }
-
-  .game-dashboard.has-notice .players-section,
-  .game-dashboard.has-notice .companies-section,
-  .game-dashboard.has-notice .holdings-section,
-  .game-dashboard.has-notice .log-section {
-    margin-bottom: 0.75rem;
-    max-height: none;
-  }
-
-  .game-dashboard.has-notice .section-content {
-    overflow-y: visible;
-  }
-
-  /* Keep a long history bounded inside the stacked layout. */
-  .game-dashboard.has-notice .log-section .section-content {
-    max-height: 60vh;
-    overflow-y: auto;
-  }
-
-  .auction-section {
+  .zone-card {
     display: flex;
     flex-direction: column;
-  }
-
-  .players-section {
-    grid-row: 1 / 2;
-    display: flex;
-    flex-direction: column;
-    background: white;
+    min-width: 0;
+    min-height: 0;
+    background: #fff;
     border-radius: 12px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     overflow: hidden;
   }
 
-  .companies-section {
-    grid-row: 1 / 2;
+  .zone-head {
     display: flex;
-    flex-direction: column;
-    background: white;
-    border-radius: 12px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    overflow: hidden;
-  }
-
-  .holdings-section {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: column;
-    background: white;
-    border-radius: 12px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    overflow: hidden;
-    max-height: 30vh;
-  }
-
-  .log-section {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: column;
-    background: white;
-    border-radius: 12px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    overflow: hidden;
-    max-height: 40vh;
-  }
-
-  .log-count {
-    font-size: var(--font-size-base, 1rem);
-    font-weight: 600;
-    color: #5a6a5c;
-    background: rgba(90, 106, 92, 0.1);
-    padding: 0.375rem 0.75rem;
-    border-radius: 6px;
-  }
-
-  .section-header {
-    display: flex;
+    align-items: baseline;
     justify-content: space-between;
-    align-items: center;
-    padding: 0.875rem 1.25rem;
-    background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
-    border-bottom: 2px solid #dee2e6;
+    gap: 0.5rem;
+    padding: 0.4rem 0.7rem 0.35rem;
+    border-bottom: 1px solid #e6eaed;
     flex-shrink: 0;
   }
 
-  .section-header h2 {
+  .zone-head h2 {
     margin: 0;
-    font-size: var(--font-size-lg, 1.25rem);
-    font-weight: 700;
+    font-size: 0.82rem;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
     color: #2c3e50;
   }
 
-  .bank-info {
-    font-size: var(--font-size-base, 1rem);
-    font-weight: 600;
-    color: #27ae60;
-    background: rgba(39, 174, 96, 0.1);
-    padding: 0.375rem 0.75rem;
-    border-radius: 6px;
-  }
-
-  .bank-stats {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .bank-stat {
-    font-size: var(--font-size-sm, 0.875rem);
-    font-weight: 600;
-    padding: 0.375rem 0.65rem;
-    border-radius: 6px;
+  .zone-chip {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #6d7b82;
+    background: #eef1f3;
+    padding: 0.08rem 0.4rem;
+    border-radius: 4px;
     white-space: nowrap;
   }
 
-  .loans-stat {
-    color: #b35c00;
-    background: rgba(243, 156, 18, 0.14);
-  }
-
-  .interest-stat {
-    color: #6c4b8e;
-    background: rgba(155, 89, 182, 0.12);
-  }
-
-  .section-content {
+  .zone-body {
     flex: 1;
-    overflow-y: auto;
-    padding: 0.75rem;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0.45rem 0.55rem;
+    overflow: hidden;
   }
 
+  /* Zone 1: players */
+  .players-card .zone-body {
+    gap: 0.35rem;
+  }
+
+  /* Zone 2: companies over market */
+  .center-column {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  /* Equal tiles: the price board and the corporations each take half of the
+     centre column. The cards' density ladder is driven by the measured tile
+     height, so the split never changes with the number of corporations. */
+  .companies-card {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .companies-card .zone-body {
+    padding: 0.5rem 0.55rem;
+  }
+
+  .market-card {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .market-body {
+    padding: 0.45rem 0.55rem 0.5rem;
+  }
+
+  /* Pre-game / tracker mode: the companies tile is always on screen, so an
+     empty roster gets a centred placeholder instead of a blank card. */
+  .companies-empty {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.35rem;
+  }
+
+  .empty-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #8798a0;
+  }
+
+  .empty-hint {
+    margin: 0;
+    max-width: 34ch;
+    font-size: 0.85rem;
+    color: #a7b3b9;
+  }
+
+  /* Zone 3: history */
+  .history-body {
+    padding: 0.15rem 0.3rem 0.25rem;
+  }
+
+  /* --- final standings (players zone, game over) ------------------------- */
+  .final-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .final-row {
+    display: grid;
+    grid-template-columns: 1.6rem minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 0.45rem;
+    padding: 0.4rem 0.35rem;
+    border-radius: 6px;
+    background: #f7f9fa;
+  }
+
+  .final-row.is-winner {
+    background: linear-gradient(90deg, rgba(230, 201, 106, 0.35), rgba(230, 201, 106, 0.12));
+  }
+
+  .final-rank {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.85rem;
+    font-weight: 800;
+    color: #8a6d12;
+    text-align: center;
+  }
+
+  .final-name {
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    font-size: 1rem;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .final-row.is-winner .final-name {
+    font-size: 1.08rem;
+  }
+
+  .player-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+  }
+
+  .final-net {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #2c3e50;
+    white-space: nowrap;
+  }
+
+  .bankrupt-tag {
+    font-size: 0.55rem;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #fff;
+    background: #7f8c8d;
+    border-radius: 4px;
+    padding: 0.06rem 0.26rem;
+  }
+
+  /* --- turn order / priority (players zone footer) ----------------------- */
+  .turn-foot {
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    padding-top: 0.35rem;
+    border-top: 1px solid #edf0f2;
+    flex-shrink: 0;
+  }
+
+  .turn-label {
+    font-size: 0.56rem;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: #95a5a6;
+  }
+
+  .turn-list {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #55636a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .turn-priority {
+    margin-left: auto;
+    font-size: 0.68rem;
+    font-weight: 800;
+    color: #8a6d12;
+    background: rgba(230, 201, 106, 0.28);
+    border-radius: 4px;
+    padding: 0.04rem 0.32rem;
+    white-space: nowrap;
+  }
+
+  /* --- rules footer (bottom of the players zone) ------------------------- */
+  .rules-foot {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid #edf0f2;
+    flex-shrink: 0;
+  }
+
+  .rules-kicker {
+    font-size: 0.56rem;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: #95a5a6;
+  }
+
+  .rules-features {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+  }
+
+  .feature-pill {
+    font-size: 0.64rem;
+    font-weight: 700;
+    color: #1d5c8a;
+    background: rgba(52, 152, 219, 0.12);
+    border: 1px solid rgba(52, 152, 219, 0.28);
+    padding: 0.02rem 0.35rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .feature-pill[data-feature='ma'] {
+    color: #8a5a12;
+    background: rgba(243, 156, 18, 0.14);
+    border-color: rgba(243, 156, 18, 0.32);
+  }
+
+  .rules-plain {
+    font-size: 0.64rem;
+    font-weight: 600;
+    color: #7f8c8d;
+  }
+
+  .rule-facts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+    width: 100%;
+  }
+
+  .rule-fact {
+    font-size: 0.6rem;
+    font-weight: 600;
+    color: #5f6b70;
+    background: #f6f8f9;
+    border: 1px solid #e6ebee;
+    padding: 0.02rem 0.32rem;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  /* --- loading ----------------------------------------------------------- */
   .loading-overlay {
     display: flex;
     align-items: center;
@@ -844,156 +781,88 @@
   }
 
   .loading-title {
-    font-size: var(--font-size-xl, 1.5rem);
+    font-size: 1.5rem;
     font-weight: 600;
     color: #2c3e50;
     margin: 0 0 0.5rem 0;
   }
 
   .loading-hint {
-    font-size: var(--font-size-base, 1rem);
+    font-size: 1rem;
     color: #7f8c8d;
     margin: 0;
   }
 
-  /* Responsive adjustments */
-  @media (max-width: 1200px) {
-    .dashboard-content {
-      grid-template-columns: 42% 1fr;
+  /* --- narrower desktops -------------------------------------------------- */
+  @media (max-width: 1400px) {
+    .dashboard-body {
+      grid-template-columns: minmax(364px, 26%) minmax(0, 1fr) minmax(340px, 25%);
+    }
+
+    .zone-head h2 {
+      letter-spacing: 1px;
     }
   }
 
+  /* Short viewports: the rules footer is the first thing to go, so the
+     scoreboard and portfolio keep their full row height. */
+  @media (max-height: 840px) {
+    .rules-foot {
+      display: none;
+    }
+  }
+
+  /* --- below fullHD the page may scroll again (deliberate fallback) ------- */
   @media (max-width: 900px) {
-    /* Single-column stack: let the page scroll instead of each section collapsing
-       (a flex/grid section whose body is a scroll container has zero intrinsic height). */
-    .dashboard-content {
-      display: block;
-      overflow-y: auto;
+    .game-dashboard {
+      height: auto;
+      min-height: 100vh;
+      overflow: visible;
     }
 
-    .auction-section,
-    .draft-section,
-    .players-section,
-    .companies-section,
-    .holdings-section,
-    .log-section {
-      margin-bottom: 0.75rem;
+    .dashboard-header {
+      flex-wrap: wrap;
+      gap: 0.5rem;
     }
 
-    .notice-stack {
-      margin-bottom: 0.75rem;
+    .dashboard-body {
+      display: flex;
+      flex-direction: column;
+      padding: 8px;
     }
 
-    .notice-stack .auction-section,
-    .notice-stack .draft-section {
-      margin-bottom: 0;
+    /* Below 900px the mosaic stacks: give each tile a real height instead of
+       letting the 50/50 desktop flex basis collapse them to their headers. */
+    .center-column {
+      flex: 0 0 auto;
     }
 
-    .rules-band,
-    .market-band {
-      margin: 0.5rem 0.75rem 0;
+    .market-card,
+    .companies-card {
+      flex: 0 0 auto;
+      height: 46vh;
+      min-height: 340px;
     }
 
-    .rule-facts {
-      margin-left: 0;
-      padding-left: 0;
-      border-left: none;
-      width: 100%;
+    .zone-card {
+      overflow: visible;
     }
 
-    .game-over-band {
-      margin: 0.5rem 0.75rem 0;
+    .history-card {
+      height: 60vh;
     }
 
-    .final-scores-wrap {
-      max-height: none;
-    }
-
-    .players-section,
-    .companies-section,
-    .holdings-section,
-    .log-section {
-      grid-row: auto;
-      max-height: none;
-    }
-
-    .section-content {
-      overflow-y: visible;
-    }
-
-    /* Keep the history bounded so a 200-entry log doesn't stretch the page. */
-    .log-section .section-content {
-      max-height: 60vh;
-      overflow-y: auto;
+    .rules-foot {
+      display: flex;
     }
   }
 
   @media (max-width: 600px) {
-    .dashboard-header {
-      flex-direction: column;
-      gap: 0.75rem;
-      padding: 0.75rem 1rem;
-    }
-
     .header-left h1 {
-      font-size: 1.25rem;
+      font-size: 1.15rem;
     }
 
-    .dashboard-content {
-      padding: 0.5rem;
-      gap: 0.5rem;
-    }
-
-    .game-over-band {
-      margin: 0.5rem 0.5rem 0;
-      padding: 0.75rem 0.85rem;
-    }
-
-    .rules-band {
-      margin: 0.5rem 0.5rem 0;
-      padding: 0.4rem 0.6rem;
-      gap: 0.3rem 0.5rem;
-    }
-
-    .feature-pill {
-      font-size: 0.68rem;
-      padding: 0.1rem 0.42rem;
-    }
-
-    .rule-fact {
-      font-size: 0.62rem;
-      padding: 0.08rem 0.38rem;
-    }
-
-    .market-band {
-      margin: 0.5rem 0.5rem 0;
-    }
-
-    .section-header {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.5rem;
-      padding: 0.75rem 0.85rem;
-    }
-
-    .bank-stats {
-      width: 100%;
-      justify-content: flex-start;
-      gap: 0.35rem;
-    }
-
-    .bank-stat {
-      font-size: 0.78rem;
-      padding: 0.3rem 0.5rem;
-    }
-
-    .final-scores {
-      font-size: 0.85rem;
-    }
-
-    /* Narrow screens: drop the shares column, net worth is what matters. */
-    .final-scores .col-money:nth-child(4),
-    .final-scores td:nth-child(4) {
+    .header-stats {
       display: none;
     }
   }

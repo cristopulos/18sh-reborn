@@ -1,7 +1,7 @@
 // types.ts - Frontend types (copied from backend)
 
-/** 'MA' is the 18USA merger/acquisition round; old payloads only ever send SR/OR. */
-export type RoundType = 'SR' | 'OR' | 'MA';
+/** 'MA' is the 18USA merger/acquisition round; 'AR' the acquisition round. Old payloads only ever send SR/OR. */
+export type RoundType = 'SR' | 'OR' | 'MA' | 'AR';
 
 export type RoundingMethod = 'default' | 'up' | '1837';
 
@@ -181,32 +181,17 @@ export interface Share {
   count: number;      // can be negative for short positions
 }
 
-export type AuctionStatus = '' | 'active' | 'paused' | 'complete';
-
-export interface Bid {
-  player: string;
-  amount: number;
-}
-
+/**
+ * Private-company roster entry (backend `State.Privates`). The engine records
+ * ownership from the manual `buy <private>` console command; the display does
+ * not render the roster, the type just mirrors the wire payload.
+ */
 export interface PrivateCompany {
   name: string;
   faceValue: number;
   revenue: number;
   owner: string;   // "" if unsold
   soldFor: number; // 0 if unsold
-}
-
-export interface AuctionState {
-  active: boolean;
-  companies: PrivateCompany[];  // all private companies in the auction
-  currentOffer: string;  // name of currently offered company (for bid command default)
-  bids: Record<string, Bid[]>;  // company name -> array of all bids
-  bidderCash: Record<string, number>; // player name -> committed cash
-  turnIndex: number;
-  status: AuctionStatus;
-  statusMessage: string;  // for error/success messages to display
-  passCount: number;
-  lastBuyer: string;  // for Priority Deal tracking
 }
 
 /** One command executed in the game, mirrored from backend State.Log (ring-capped at 500 backend-side, newest last). */
@@ -266,7 +251,8 @@ export interface GameState {
   sharesToBank: boolean;
   turnOrder: string[];
   priorityDeal: string;
-  auction: AuctionState | null;
+  /** Private-company roster and ownership (manual `buy <private>`). Optional — absent without privates. */
+  privates?: PrivateCompany[];
 }
 
 export interface WebSocketMessage {

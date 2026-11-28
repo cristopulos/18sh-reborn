@@ -34,7 +34,6 @@ const baseState: GameState = {
   sharesToBank: false,
   turnOrder: ['Alice', 'Bob'],
   priorityDeal: '',
-  auction: null,
 };
 
 /** Full game with log + orNumber + shorts (new backend shape). */

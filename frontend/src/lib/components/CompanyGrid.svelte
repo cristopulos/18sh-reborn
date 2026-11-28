@@ -76,171 +76,262 @@
       : `${currency}${par.toLocaleString()}`;
   }
 
-  // Phase F: capitalization wording follows the resolved rules profile.
-  interface FloatHint {
-    label: string;
-    title: string;
-  }
-
-  let floatHint = $derived.by((): FloatHint | null => {
-    switch ($gameState?.rulesProfile?.floatMode) {
-      case 'full':
-        return {
-          label: 'Full cap',
-          title: 'Full capitalization — floats at 60% sold; the treasury receives 10× par at float',
-        };
-      case 'incremental':
-        return {
-          label: 'Incremental',
-          title: 'Incremental capitalization — floats at 60% sold; treasury shares are issued as they are bought',
-        };
-      default:
-        return null;
-    }
-  });
-
   let highlightedCompany = $derived(
     $highlightTarget?.kind === 'company' ? $highlightTarget.name : ''
   );
+
+  /**
+   * Density ladder for a half-height tile.
+   *
+   * The corporations tile is exactly half of the centre column, so its height
+   * is fixed by the viewport — the grid measures that height and derives the
+   * card height from the row count instead of the other way round. Tiers are
+   * tried richest-first; the first one whose minimum legible height fits the
+   * tile wins, and the cards then stretch to fill the tile exactly.
+   *
+   *   full     ≥242px wide, 162–240px tall
+   *            name + cash/income, president · secured · par chips,
+   *            labelled share price / shares / revenue, loans + interest
+   *   compact  ≥212px, 112–150px
+   *            same fields, tighter type (labels 0.56rem, values ~1.05rem)
+   *   slim     ≥180px, 78–112px
+   *            line 1: name + cash · line 2: president dot+name, share price
+   *            (bold), shares · line 3: revenue + loans badge, no labels
+   *            (one legend line above the grid explains the value order)
+   *   dense    ≥160px, 60–88px
+   *            name + president dot + cash, then the three values inline and
+   *            a compact loans badge — no labels, no president name
+   *
+   * The column count is computed here (not by `auto-fit`) so the row estimate
+   * and the rendered grid can never disagree.
+   */
+  interface Tier {
+    key: 'full' | 'compact' | 'slim' | 'dense';
+    minWidth: number;
+    minHeight: number;
+    maxHeight: number;
+    maxColumns: number;
+  }
+
+  const TIERS: Tier[] = [
+    { key: 'full', minWidth: 242, minHeight: 162, maxHeight: 240, maxColumns: 4 },
+    { key: 'compact', minWidth: 212, minHeight: 112, maxHeight: 150, maxColumns: 4 },
+    { key: 'slim', minWidth: 180, minHeight: 78, maxHeight: 112, maxColumns: 4 },
+    { key: 'dense', minWidth: 160, minHeight: 60, maxHeight: 88, maxColumns: 5 },
+  ];
+
+  const GAP = 6;
+  const LEGEND_HEIGHT = 16;
+
+  let gridWidth = $state(0);
+  let tileHeight = $state(0);
+
+  let layout = $derived.by((): { density: Tier['key']; columns: number; cardHeight: number } => {
+    const count = companies.length;
+    const width = gridWidth;
+    const budget = Math.max(120, (tileHeight || 0) - LEGEND_HEIGHT);
+
+    if (count === 0 || width <= 0) {
+      return { density: 'full', columns: 1, cardHeight: 172 };
+    }
+
+    for (const tier of TIERS) {
+      const columns = Math.max(
+        1,
+        Math.min(tier.maxColumns, Math.floor((width + GAP) / (tier.minWidth + GAP)))
+      );
+      const rows = Math.ceil(count / columns);
+      if (rows * tier.minHeight + (rows - 1) * GAP > budget) continue;
+
+      // Stretch the cards to fill the tile, but never below the tier's legible
+      // minimum and never above its maximum (a single row should not become a
+      // 400px-tall card).
+      const stretch = (budget - (rows - 1) * GAP) / rows;
+      const cardHeight = Math.round(Math.max(tier.minHeight, Math.min(tier.maxHeight, stretch)));
+      return { density: tier.key, columns, cardHeight };
+    }
+
+    // Nothing fits at the tier's preferred column count (small screen + a very
+    // large roster): stay on the densest tier and add columns until the rows
+    // fit the tile. Cards get narrower; the container query steps the type
+    // down with them, so nothing is ever clipped.
+    const densest = TIERS[TIERS.length - 1];
+    const maxRows = Math.max(1, Math.floor((budget + GAP) / (densest.minHeight + GAP)));
+    const columns = Math.max(1, Math.min(8, Math.ceil(count / maxRows)));
+    return { density: densest.key, columns, cardHeight: densest.minHeight };
+  });
+
+  let density = $derived(layout.density);
+  let columns = $derived(layout.columns);
+  let cardHeight = $derived(layout.cardHeight);
+  let showLegend = $derived(density === 'slim' || density === 'dense');
 </script>
 
-<div class="company-grid">
-  <h2>Companies</h2>
-
-  <div class="companies">
-    {#each companies as { name, company, treasuryShares, colors, presidentColor, status, interestAmount }}
-      {@const hasPresident = !!company.president}
-      {@const secureKnown = typeof company.secure === 'boolean'}
-      {@const hasLoans = typeof company.loans === 'number' && company.loans > 0}
-      {@const hasPar = typeof company.par === 'number' && company.par > 0}
-      {@const hasMeta = hasPresident || secureKnown || hasPar || floatHint !== null}
-      <div
-        class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''}"
-        style="background-color: {colors.background}; color: {colors.text};"
-      >
-        <div class="company-header" style="border-bottom-color: {colors.text}20;">
-          <span class="company-title">
-            <span class="company-name" style="color: {colors.text};">{name}</span>
-            {#if status}
-              <span class="status-tag status-{status.toLowerCase()}" style="color: {colors.text};">
-                {status === 'RED' ? 'RED ZONE' : 'LIQUIDATED'}
-              </span>
+<div class="companies-root" bind:clientWidth={gridWidth} bind:clientHeight={tileHeight}>
+  {#if showLegend}
+    <div class="dense-legend" aria-hidden="true">share price · shares · revenue</div>
+  {/if}
+  <div
+    class="companies"
+    data-density={density}
+    style="--company-columns: {columns}; --card-height: {cardHeight}px;"
+  >
+  {#each companies as { name, company, treasuryShares, colors, presidentColor, status, interestAmount }}
+    {@const hasPresident = !!company.president}
+    {@const secureKnown = typeof company.secure === 'boolean'}
+    {@const hasLoans = typeof company.loans === 'number' && company.loans > 0}
+    {@const hasPar = typeof company.par === 'number' && company.par > 0}
+    {@const hasMeta = hasPresident || secureKnown || hasPar}
+    <div
+      class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''}"
+      style="background-color: {colors.background}; color: {colors.text};"
+    >
+      <div class="company-header" style="border-bottom-color: {colors.text}20;">
+        <span class="company-title">
+          <span class="company-name" style="color: {colors.text};">{name}</span>
+          {#if status}
+            <span class="status-tag status-{status.toLowerCase()}" style="color: {colors.text};">
+              {status === 'RED' ? 'RED ZONE' : 'LIQUIDATED'}
+            </span>
+          {/if}
+        </span>
+        <span class="header-cash" style="color: {colors.text};">
+          {#if company.cash === 0 && company.income === 0}
+            <span style="color: {colors.text};">—</span>
+          {:else}
+            {#if company.cash > 0}
+              <span class="cash-value">{currency}{company.cash.toLocaleString()}</span>
             {/if}
-          </span>
-          <span class="header-cash" style="color: {colors.text};">
-            {#if company.cash === 0 && company.income === 0}
-              <span style="color: {colors.text};">—</span>
+            {#if company.cash > 0 && company.income > 0}
+              <span class="plus"> + </span>
+            {/if}
+            {#if company.income > 0}
+              <span class="income-value">{company.income.toLocaleString()}{currency}</span><span class="per-turn">/t</span>
+            {/if}
+          {/if}
+        </span>
+      </div>
+
+      {#if hasMeta}
+        <div class="company-meta">
+          {#if hasPresident}
+            <span class="meta-chip president-chip" title="President: {company.president}">
+              {#if presidentColor}
+                <span class="president-dot" style="background-color: {presidentColor};"></span>
+              {/if}
+              <span class="president-name">{company.president}</span>
+            </span>
+          {/if}
+          {#if secureKnown}
+            {#if company.secure}
+              <span class="meta-chip secure-chip is-secure" title="President holds at least 60% — protected from shorts">
+                <span class="chip-icon" aria-hidden="true">✓</span> Secured
+              </span>
             {:else}
-              {#if company.cash > 0}
-                <span class="cash-value">{currency}{company.cash.toLocaleString()}</span>
-              {/if}
-              {#if company.cash > 0 && company.income > 0}
-                <span class="plus"> + </span>
-              {/if}
-              {#if company.income > 0}
-                <span class="income-value">{company.income.toLocaleString()}{currency}</span><span class="per-turn">/t</span>
-              {/if}
+              <span class="meta-chip secure-chip is-unsecured" title="President holds less than 60% — open to a short attack">
+                <span class="chip-icon" aria-hidden="true">⚠</span> Unsecured
+              </span>
+            {/if}
+          {/if}
+          {#if hasPar}
+            <span class="meta-chip par-chip" title="IPO par price — the company started on this market cell">
+              <span class="par-label">Par</span>
+              <span class="par-value">{parPrice(company.par ?? 0)}</span>
+            </span>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="company-stats">
+        <div class="stat share-price-stat">
+          <span class="label" style="color: {colors.text}cc;">Share Price</span>
+          <span class="value share-price-value" style="color: {colors.text};">{currency}{company.value}</span>
+        </div>
+        <div class="stat shares">
+          <span class="label" style="color: {colors.text}cc;">Shares</span>
+          <span class="value" style="color: {colors.text};">
+            <span class="treasury-count">{treasuryShares > 0 ? treasuryShares : '—'}</span><span class="divider">/</span><span class="share-size">{company.shareSize}</span>
+          </span>
+        </div>
+        <div class="stat revenue-stat">
+          <span class="label" style="color: {colors.text}cc;">Revenue</span>
+          <span class="value revenue-value" style="color: {colors.text};">{company.lastRevenue > 0 ? `${currency}${company.lastRevenue.toLocaleString()}` : '—'}</span>
+        </div>
+      </div>
+
+      {#if hasLoans}
+        <div class="company-loans" style="border-top-color: {colors.text}20;">
+          <span class="loans-label" style="color: {colors.text}cc;">Loans:</span>
+          <span class="loans-value" style="color: {colors.text};">
+            <span class="loan-count">{company.loans}</span>
+            {#if interestAmount !== null && interestAmount > 0}
+              <span class="loans-sep">·</span>
+              <span class="loan-interest">Interest due {currency}{interestAmount.toLocaleString()}</span>
             {/if}
           </span>
         </div>
-
-        {#if hasMeta}
-          <div class="company-meta">
-            {#if hasPresident}
-              <span class="meta-chip president-chip" title="President: {company.president}">
-                {#if presidentColor}
-                  <span class="president-dot" style="background-color: {presidentColor};"></span>
-                {/if}
-                <span class="president-name">{company.president}</span>
-              </span>
-            {/if}
-            {#if secureKnown}
-              {#if company.secure}
-                <span class="meta-chip secure-chip is-secure" title="President holds at least 60% — protected from shorts">
-                  <span class="chip-icon" aria-hidden="true">✓</span> Secured
-                </span>
-              {:else}
-                <span class="meta-chip secure-chip is-unsecured" title="President holds less than 60% — open to a short attack">
-                  <span class="chip-icon" aria-hidden="true">⚠</span> Unsecured
-                </span>
-              {/if}
-            {/if}
-            {#if hasPar}
-              <span class="meta-chip par-chip" title="IPO par price — the company started on this market cell">
-                <span class="par-label">Par</span>
-                <span class="par-value">{parPrice(company.par ?? 0)}</span>
-              </span>
-            {/if}
-            {#if floatHint}
-              <span class="meta-chip float-chip" title={floatHint.title}>{floatHint.label}</span>
-            {/if}
-          </div>
-        {/if}
-
-        <div class="company-stats">
-          <div class="stat share-price-stat">
-            <span class="label" style="color: {colors.text}cc;">Share Price</span>
-            <span class="value share-price-value" style="color: {colors.text};">{currency}{company.value}</span>
-          </div>
-          <div class="stat shares">
-            <span class="label" style="color: {colors.text}cc;">Shares</span>
-            <span class="value" style="color: {colors.text};">
-              <span class="treasury-count">{treasuryShares > 0 ? treasuryShares : '—'}</span>
-              <span class="divider">/</span>
-              <span class="share-size">{company.shareSize}</span>
-            </span>
-          </div>
-          <div class="stat revenue-stat">
-            <span class="label" style="color: {colors.text}cc;">Revenue</span>
-            <span class="value revenue-value" style="color: {colors.text};">{company.lastRevenue > 0 ? `${currency}${company.lastRevenue.toLocaleString()}` : '—'}</span>
-          </div>
-        </div>
-
-        {#if hasLoans}
-          <div class="company-loans" style="border-top-color: {colors.text}20;">
-            <span class="loans-label" style="color: {colors.text}cc;">Loans:</span>
-            <span class="loans-value" style="color: {colors.text};">
-              <span class="loan-count">{company.loans}</span>
-              {#if interestAmount !== null && interestAmount > 0}
-                <span class="loans-sep">·</span>
-                <span class="loan-interest">Interest due {currency}{interestAmount.toLocaleString()}</span>
-              {/if}
-            </span>
-          </div>
-        {/if}
+      {/if}
       </div>
     {/each}
   </div>
 </div>
 
 <style>
-  .company-grid {
-    padding: 1.25rem;
+  /* Fills the tab panel; cards pack from the top and never need scrolling
+     for a normal board (4 columns × 3 rows at 1920px). */
+  .companies-root {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
   }
 
-  h2 {
-    margin: 0 0 1rem 0;
-    color: #333;
-    font-size: 1.4rem;
+  .dense-legend {
+    flex-shrink: 0;
+    font-size: 0.56rem;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: #a7b3b9;
+    text-align: right;
   }
 
   .companies {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(var(--company-columns, 3), minmax(0, 1fr));
+    /* The ladder has already sized the rows to the tile; fixing their height
+       keeps the browser from stretching or squeezing them on its own. */
+    grid-auto-rows: var(--card-height, 172px);
+    align-content: safe center;
+    gap: 6px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
   }
 
   .company-card {
+    /* Flex column so a card that is stretched by the ladder centres its content
+       instead of leaving a pad of empty space at the bottom. */
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    /* Lets a card react to its own width (dense cards on small desktops are
+       narrower than the type scale assumes). */
+    container-type: inline-size;
     background: white;
-    border-radius: 8px;
-    padding: 1.25rem;
+    border-radius: 10px;
+    padding: 0.8rem 0.95rem 0.7rem;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     border-left: 4px solid rgba(0, 0, 0, 0.2);
     transition: transform 0.1s ease, box-shadow 0.1s ease;
+    min-width: 0;
   }
 
   .company-card:hover {
-    transform: translateY(-2px);
+    transform: translateY(-1px);
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
   }
 
@@ -259,7 +350,6 @@
 
   .company-card.is-liquidated:hover {
     transform: none;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     opacity: 0.75;
   }
 
@@ -280,31 +370,32 @@
   .company-header {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: baseline;
     gap: 0.5rem;
-    margin-bottom: 1rem;
-    padding-bottom: 0.75rem;
+    margin-bottom: 0.4rem;
+    padding-bottom: 0.35rem;
     border-bottom: 2px solid;
   }
 
   .company-title {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
     min-width: 0;
   }
 
   .company-name {
-    font-size: 1.5rem;
-    font-weight: bold;
+    font-size: 1.55rem;
+    font-weight: 800;
+    letter-spacing: -0.2px;
   }
 
   .status-tag {
-    font-size: 0.65rem;
+    font-size: 0.6rem;
     font-weight: 800;
     letter-spacing: 0.75px;
     text-transform: uppercase;
-    padding: 0.15rem 0.4rem;
+    padding: 0.12rem 0.35rem;
     border-radius: 4px;
     border: 1px solid currentColor;
     white-space: nowrap;
@@ -325,9 +416,11 @@
 
   .header-cash {
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 1.5rem;
-    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.45rem;
+    font-weight: 800;
     flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .header-cash .cash-value,
@@ -341,18 +434,18 @@
   .company-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
-    margin: -0.25rem 0 0.85rem;
+    gap: 0.25rem;
+    margin-bottom: 0.4rem;
   }
 
   .meta-chip {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    font-size: 0.78rem;
+    gap: 0.28rem;
+    font-size: 0.68rem;
     font-weight: 600;
     line-height: 1;
-    padding: 0.3rem 0.55rem;
+    padding: 0.18rem 0.4rem;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.88);
     color: #2c3e50;
@@ -367,15 +460,15 @@
   }
 
   .president-dot {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     flex-shrink: 0;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
   }
 
   .chip-icon {
-    font-size: 0.85rem;
+    font-size: 0.8rem;
     line-height: 1;
   }
 
@@ -389,15 +482,13 @@
     background: rgba(255, 246, 224, 0.95);
   }
 
-  /* Phase F: par price + capitalization wording (opaque so they stay legible on
-     any company background, including payload-assigned colors) */
   .par-chip {
     color: #1d5c8a;
     background: rgba(255, 255, 255, 0.94);
   }
 
   .par-label {
-    font-size: 0.66rem;
+    font-size: 0.6rem;
     text-transform: uppercase;
     letter-spacing: 0.5px;
     opacity: 0.85;
@@ -408,65 +499,59 @@
     font-weight: 700;
   }
 
-  .float-chip {
-    color: #4f5b60;
-    background: rgba(255, 255, 255, 0.82);
-    font-weight: 600;
-  }
-
   .company-stats {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
-    gap: 1rem;
+    gap: 0.6rem;
     align-items: start;
   }
 
   .stat {
     display: flex;
     flex-direction: column;
+    min-width: 0;
   }
 
   .stat .label {
-    font-size: 0.85rem;
+    font-size: 0.68rem;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    margin-bottom: 0.25rem;
-    opacity: 0.8;
+    margin-bottom: 0.1rem;
+    opacity: 0.85;
+    white-space: nowrap;
   }
 
   .stat .value {
     font-family: 'SF Mono', Monaco, monospace;
-    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    white-space: nowrap;
   }
 
-  /* Share Price - prominent in stats section */
   .stat.share-price-stat .share-price-value {
     font-size: 1.4rem;
-    font-weight: 700;
+    font-weight: 800;
   }
 
-  /* Shares combined - treasury / total */
   .stat.shares .value {
     font-size: 1.3rem;
-    font-weight: 600;
   }
 
   .treasury-count {
-    font-weight: 700;
+    font-weight: 800;
   }
 
   .divider {
     opacity: 0.4;
+    margin: 0 0.1em;
   }
 
   .share-size {
     opacity: 0.8;
   }
 
-  /* Revenue - prominent */
   .stat.revenue-stat .revenue-value {
     font-size: 1.3rem;
-    font-weight: 700;
   }
 
   /* Loans row */
@@ -474,14 +559,14 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 0.75rem;
-    margin-top: 0.9rem;
-    padding-top: 0.6rem;
+    gap: 0.6rem;
+    margin-top: 0.45rem;
+    padding-top: 0.35rem;
     border-top: 1px solid;
   }
 
   .loans-label {
-    font-size: 0.78rem;
+    font-size: 0.7rem;
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }
@@ -489,13 +574,14 @@
   .loans-value {
     font-family: 'SF Mono', Monaco, monospace;
     font-weight: 700;
-    font-size: 0.95rem;
+    font-size: 0.85rem;
     text-align: right;
+    white-space: nowrap;
   }
 
   .loans-sep {
     opacity: 0.45;
-    margin: 0 0.2rem;
+    margin: 0 0.15rem;
   }
 
   .loan-interest {
@@ -503,30 +589,287 @@
     opacity: 0.9;
   }
 
-  @media (max-width: 600px) {
-    .company-grid {
-      padding: 0.75rem;
+  /* A narrow desktop column still has to hold three stats side by side. */
+  @media (max-width: 1500px) {
+    .companies[data-density='full'] .stat.share-price-stat .share-price-value,
+    .companies[data-density='full'] .stat.revenue-stat .revenue-value {
+      font-size: 1.18rem;
     }
 
-    .companies {
-      grid-template-columns: 1fr;
+    .companies[data-density='full'] .stat.shares .value {
+      font-size: 1.1rem;
+    }
+  }
+
+  /* ── compact cards (7+ corporations) ─────────────────────────────────── */
+  .companies[data-density='compact'] {
+    gap: 0.45rem;
+  }
+
+  .companies[data-density='compact'] .company-card {
+    padding: 0.45rem 0.62rem 0.4rem;
+  }
+
+  .companies[data-density='compact'] .company-header {
+    margin-bottom: 0.25rem;
+    padding-bottom: 0.2rem;
+  }
+
+  .companies[data-density='compact'] .company-name {
+    font-size: 1.15rem;
+  }
+
+  .companies[data-density='compact'] .header-cash {
+    font-size: 1.1rem;
+  }
+
+  .companies[data-density='compact'] .company-meta {
+    gap: 0.2rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .companies[data-density='compact'] .meta-chip {
+    font-size: 0.6rem;
+    padding: 0.1rem 0.32rem;
+    gap: 0.2rem;
+  }
+
+  .companies[data-density='compact'] .stat .label {
+    font-size: 0.56rem;
+    margin-bottom: 0;
+  }
+
+  .companies[data-density='compact'] .stat.share-price-stat .share-price-value,
+  .companies[data-density='compact'] .stat.revenue-stat .revenue-value {
+    font-size: 1.02rem;
+  }
+
+  .companies[data-density='compact'] .stat.shares .value {
+    font-size: 0.98rem;
+  }
+
+  .companies[data-density='compact'] .company-loans {
+    margin-top: 0.2rem;
+    padding-top: 0.15rem;
+  }
+
+  .companies[data-density='compact'] .loans-label,
+  .companies[data-density='compact'] .loans-value {
+    font-size: 0.66rem;
+  }
+
+  .companies[data-density='compact'] .status-tag {
+    font-size: 0.52rem;
+    padding: 0.06rem 0.24rem;
+  }
+
+  /* ── slim cards (mid-game: 15+ corporations in a half-height tile) ────── */
+  .companies[data-density='slim'] {
+    gap: 5px;
+  }
+
+  .companies[data-density='slim'] .company-card {
+    padding: 0.3rem 0.5rem 0.26rem;
+    border-left-width: 3px;
+  }
+
+  .companies[data-density='slim'] .company-header {
+    margin-bottom: 0.1rem;
+    padding-bottom: 0.08rem;
+    border-bottom-width: 1px;
+  }
+
+  .companies[data-density='slim'] .company-name {
+    font-size: 1.02rem;
+  }
+
+  .companies[data-density='slim'] .header-cash {
+    font-size: 1rem;
+  }
+
+  /* Slim keeps the president's name (control at a glance) but drops the
+     security/par chips — both are on the rules footer / the market tile. */
+  .companies[data-density='slim'] .company-meta {
+    gap: 0.15rem;
+    margin-bottom: 0.1rem;
+  }
+
+  .companies[data-density='slim'] .meta-chip:not(.president-chip) {
+    display: none;
+  }
+
+  .companies[data-density='slim'] .meta-chip {
+    font-size: 0.64rem;
+    padding: 0.05rem 0.26rem;
+    gap: 0.18rem;
+  }
+
+  .companies[data-density='slim'] .president-dot {
+    width: 7px;
+    height: 7px;
+  }
+
+  .companies[data-density='slim'] .company-stats {
+    gap: 0.3rem;
+  }
+
+  /* Values only: the one-line legend above the grid carries the labels. */
+  .companies[data-density='slim'] .stat .label {
+    display: none;
+  }
+
+  .companies[data-density='slim'] .stat .value,
+  .companies[data-density='slim'] .stat.revenue-stat .revenue-value,
+  .companies[data-density='slim'] .stat.shares .value {
+    font-size: 0.9rem;
+  }
+
+  .companies[data-density='slim'] .stat.share-price-stat .share-price-value {
+    font-size: 1rem;
+  }
+
+  .companies[data-density='slim'] .company-loans {
+    margin-top: 0.1rem;
+    padding-top: 0.08rem;
+  }
+
+  .companies[data-density='slim'] .loans-label,
+  .companies[data-density='slim'] .loans-value {
+    font-size: 0.58rem;
+    letter-spacing: 0;
+  }
+
+  .companies[data-density='slim'] .status-tag {
+    display: none;
+  }
+
+  /* ── dense cards (last resort: many corporations in a short tile) ─────── */
+  .companies[data-density='dense'] {
+    gap: 0.35rem;
+  }
+
+  .companies[data-density='dense'] .company-card {
+    padding: 0.28rem 0.45rem 0.24rem;
+    border-left-width: 3px;
+  }
+
+  .companies[data-density='dense'] .company-header {
+    margin-bottom: 0.1rem;
+    padding-bottom: 0.08rem;
+    border-bottom-width: 1px;
+  }
+
+  .companies[data-density='dense'] .company-name {
+    font-size: 1rem;
+  }
+
+  .companies[data-density='dense'] .header-cash {
+    font-size: 0.98rem;
+  }
+
+  /* Dense cards keep only the president: the colour dot is how you read
+     ownership at a glance, everything else in the meta row is redundant with
+     the rules footer or the market. */
+  .companies[data-density='dense'] .company-meta {
+    gap: 0.15rem;
+    margin-bottom: 0.1rem;
+  }
+
+  .companies[data-density='dense'] .meta-chip:not(.president-chip) {
+    display: none;
+  }
+
+  .companies[data-density='dense'] .meta-chip {
+    font-size: 0.6rem;
+    padding: 0.05rem 0.25rem;
+    gap: 0.15rem;
+  }
+
+  .companies[data-density='dense'] .president-dot {
+    width: 7px;
+    height: 7px;
+  }
+
+  .companies[data-density='dense'] .company-stats {
+    gap: 0.25rem;
+  }
+
+  /* Dense cards drop the per-card labels: the one-line legend above the grid
+     explains the value order, so the numbers stay at a readable 1rem. */
+  .companies[data-density='dense'] .stat .label {
+    display: none;
+  }
+
+  .companies[data-density='dense'] .stat .value,
+  .companies[data-density='dense'] .stat.share-price-stat .share-price-value,
+  .companies[data-density='dense'] .stat.revenue-stat .revenue-value,
+  .companies[data-density='dense'] .stat.shares .value {
+    font-size: 0.92rem;
+  }
+
+  .companies[data-density='dense'] .company-loans {
+    margin-top: 0.1rem;
+    padding-top: 0.08rem;
+  }
+
+  .companies[data-density='dense'] .loans-label,
+  .companies[data-density='dense'] .loans-value {
+    font-size: 0.6rem;
+    letter-spacing: 0;
+  }
+
+  .companies[data-density='dense'] .status-tag {
+    display: none;
+  }
+
+  /* Narrow *full* cards (a three-across centre column on a 1600px screen):
+     tighten the stat labels and the loans line instead of dropping to two
+     columns, so the market keeps the height. */
+  @container (max-width: 252px) {
+    .companies[data-density='full'] .stat .label {
+      font-size: 0.58rem;
+      letter-spacing: 0.3px;
     }
 
-    .company-card {
-      padding: 1rem;
+    .companies[data-density='full'] .loans-value {
+      font-size: 0.72rem;
     }
 
-    .company-name {
-      font-size: 1.25rem;
+    .companies[data-density='full'] .loans-label {
+      font-size: 0.6rem;
+    }
+  }
+
+  /* Narrowest dense cards (small desktops, many corporations): one type step
+     down instead of letting a stat or the loans line overflow the card.
+     Selectors carry the density attribute so they outrank the dense scale. */
+  @container (max-width: 185px) {
+    .companies[data-density='dense'] .stat .value,
+    .companies[data-density='dense'] .stat.share-price-stat .share-price-value,
+    .companies[data-density='dense'] .stat.revenue-stat .revenue-value,
+    .companies[data-density='dense'] .stat.shares .value {
+      font-size: 0.8rem;
     }
 
-    .header-cash {
-      font-size: 1.25rem;
+    .companies[data-density='dense'] .loans-label,
+    .companies[data-density='dense'] .loans-value {
+      font-size: 0.5rem;
     }
 
-    .meta-chip {
-      font-size: 0.7rem;
-      padding: 0.25rem 0.45rem;
+    /* At this width the interest amount no longer fits beside the count:
+       keep "LOANS: 3" as a compact left-aligned pair and drop the money tail. */
+    .companies[data-density='dense'] .loans-sep,
+    .companies[data-density='dense'] .loan-interest {
+      display: none;
+    }
+
+    .companies[data-density='dense'] .company-loans {
+      justify-content: flex-start;
+      gap: 0.3rem;
+    }
+
+    .companies[data-density='dense'] .company-card {
+      padding-bottom: 0.3rem;
     }
   }
 </style>

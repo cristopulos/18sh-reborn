@@ -1,532 +1,311 @@
 <script lang="ts">
-  import type { Player } from '../types';
-  import { bankRemaining, gameState, playerShorts, playerShortLiability, highlightTarget } from '../stores';
+  import { gameState, highlightTarget } from '../stores';
   import { certRuleInfo } from '../rulesProfile';
   import { hexToRgbaBackground } from '../companyColors';
+  import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
-  interface ShortDisplay {
-    company: string;
-    count: number;
-  }
+  /**
+   * The players zone of the wall display: one line per player, sorted by net
+   * worth. Cash and net worth are the big numbers; certificates sit as a small
+   * badge next to the name and open shorts as chips in the last column, so a
+   * short position never adds a second line to the table.
+   *
+   * The table is `table-layout: fixed` with a measured column width, so the
+   * number of short chips is derived from the space actually available — no
+   * horizontal overflow and no clipped chips.
+   */
 
-  interface PlayerDisplay {
-    name: string;
-    player: Player;
-    shareValue: number;
-    total: number;
-    shorts: ShortDisplay[];
-    shortLiability: number;
-    certCount: number;
-    overCertLimit: boolean;
-  }
-
-  // Certificate limit (Phase E). Absent or 0 → the whole cert column is hidden, so old
-  // payloads keep the exact five-column layout.
-  let certLimit = $derived.by(() => {
-    const limit = $gameState?.certLimit;
-    return typeof limit === 'number' && limit > 0 ? limit : 0;
-  });
-  let showCerts = $derived(certLimit > 0);
-  let colSpan = $derived(showCerts ? 6 : 5);
-
-  // Cert rule wording (Phase F). The counting itself stays backend-side
-  // (`certCounts` already reflects the variant); this only explains the column.
-  let certRuleHint = $derived(certRuleInfo($gameState?.rulesProfile));
-
-  let certTitle = $derived(
-    certRuleHint?.title ?? 'Certificates held / certificate limit'
-  );
-
-  // Shorts come from either a separate `shorts` structure (new backend) or legacy
-  // negative Share.count values inside `shares` — both handled here.
-  let shortsByPlayer = $derived.by(() => {
-    const map = new Map<string, ShortDisplay[]>();
-    for (const short of $playerShorts) {
-      const list = map.get(short.player) ?? [];
-      list.push({ company: short.company, count: short.count });
-      map.set(short.player, list);
-    }
-    return map;
-  });
-
-  let players = $derived.by(() => {
-    const state = $gameState;
-    if (!state) return [];
-
-    const result: PlayerDisplay[] = [];
-
-    // (owner|company) pairs already carried by the `shorts` structure, so the
-    // matching legacy negative share counts are not netted in a second time.
-    const legacyCovered = new Set(
-      (state.shorts ?? [])
-        .filter((s) => s.count > 0)
-        .map((s) => `${s.owner}|${s.company}`)
-    );
-
-    for (const [name, player] of Object.entries(state.players)) {
-      let shareValue = 0;
-
-      for (const share of state.shares ?? []) {
-        if (share.owner === name) {
-          const company = state.companies?.[share.company];
-          if (company) {
-            // Legacy short positions arrive as negative counts and net in here.
-            // Skip a legacy negative count that is also present in `shorts` —
-            // its liability is subtracted below exactly once (same dedupe as
-            // collectShortPositions in stores.ts), otherwise it counts twice.
-            if (
-              (share.count ?? 0) < 0 &&
-              legacyCovered.has(`${share.owner}|${share.company}`)
-            ) {
-              continue;
-            }
-            shareValue += company.value * (share.count ?? 0);
-          }
-        }
-      }
-
-      // Shorts from the separate `shorts` structure are liabilities; legacy
-      // negative counts above already netted out.
-      const shortLiability = $playerShortLiability[name] ?? 0;
-      shareValue -= shortLiability;
-
-      const certCount = state.certCounts?.[name] ?? 0;
-
-      result.push({
-        name,
-        player,
-        shareValue,
-        total: player.cash + shareValue,
-        shorts: shortsByPlayer.get(name) ?? [],
-        shortLiability,
-        certCount,
-        overCertLimit: certLimit > 0 && certCount > certLimit,
-      });
-    }
-
-    return result.sort((a, b) => b.total - a.total);
-  });
+  let summaries = $derived(buildPlayerSummaries($gameState));
 
   let currency = $derived($gameState?.currency ?? '$');
+
+  let showCerts = $derived(summaries.some((s) => s.certLimit > 0));
+  let showShorts = $derived(summaries.some((s) => s.shorts.length > 0));
+
+  let certRuleHint = $derived(certRuleInfo($gameState?.rulesProfile));
+  let certTitle = $derived(certRuleHint?.title ?? 'Certificates held / certificate limit');
 
   let highlightedPlayer = $derived(
     $highlightTarget?.kind === 'player' ? $highlightTarget.name : ''
   );
 
-  function formatCurrency(value: number): string {
-    return value === 0 ? '—' : `${currency}${value.toLocaleString()}`;
+  // Measured table width drives the short-chip budget (the last column is 30%).
+  let tableWidth = $state(0);
+  const CHIP_PX = 54;
+  let visibleShorts = $derived(
+    Math.max(1, Math.floor((tableWidth * 0.28 - 8) / CHIP_PX))
+  );
+
+  // Money type scales with the measured column so the widest realistic figure
+  // ("$100,000") never has to be truncated.
+  let moneySize = $derived(
+    Math.max(0.9, Math.min(1.06, tableWidth / 400))
+  );
+
+  function shortTitle(name: string, summary: (typeof summaries)[number]): string {
+    const parts = summary.shorts.map((s) => `${s.company} short ${s.count}`);
+    if (summary.shortLiability > 0) {
+      parts.push(`liability ${currency}${summary.shortLiability.toLocaleString()}`);
+    }
+    return `${name}: ${parts.join(' · ')}`;
   }
 </script>
 
-<div class="player-list">
-  <h2>Players</h2>
-  
-  {#if $bankRemaining > 0}
-    <div class="bank-status">
-      Bank: {currency}{$bankRemaining.toLocaleString()}
-    </div>
-  {/if}
-
-  <div class="table-container">
-    <table class="players-table">
-      <thead>
-        <tr>
-          <th class="col-name">Player</th>
-          <th class="col-cash">Cash</th>
-          <th class="col-total">Total</th>
-          <th class="col-shares">Shares</th>
-          <th class="col-income">Income</th>
-          {#if showCerts}
-            <th class="col-certs" title={certTitle}>
-              Certs{#if certRuleHint}<span class="cert-rule-badge">{certRuleHint.badge}</span>{/if}
-            </th>
+<div class="players-table-wrap" bind:clientWidth={tableWidth} style="--money-size: {moneySize.toFixed(2)}rem;">
+  <table class="players-table">
+    <thead>
+      <tr>
+        <th class="col-name">Player</th>
+        <th class="col-money">Cash</th>
+        <th class="col-money">Net worth</th>
+        {#if showShorts}
+          <th class="col-shorts">Shorts</th>
+        {/if}
+      </tr>
+    </thead>
+    <tbody>
+      {#each summaries as summary (summary.name)}
+        {@const player = summary.player}
+        {@const bgColor = hexToRgbaBackground(player.color || '#888888')}
+        {@const textColor = player.color || '#666666'}
+        {@const isHighlighted = highlightedPlayer === summary.name}
+        {@const isBankrupt = player.bankrupt === true}
+        {@const shortList = summary.shorts.slice(0, visibleShorts)}
+        {@const extraShorts = summary.shorts.length - shortList.length}
+        <tr
+          class="player-row {isHighlighted ? 'card-flash' : ''} {isBankrupt ? 'is-bankrupt' : ''}"
+          style="background-color: {bgColor};"
+        >
+          <td class="col-name player-name" style="color: {textColor};"><span class="player-dot" style="background-color: {textColor};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts}<span
+                class="cert-badge {summary.overCertLimit ? 'is-over' : ''}"
+                title="{certTitle} — {summary.certCount} of {summary.certLimit}"
+              >{summary.certCount}/{summary.certLimit}</span>{/if}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}</td>
+          <td class="col-money cash-value">{formatMoney(currency, summary.cash)}</td>
+          <td class="col-money total-value">{formatMoney(currency, summary.total)}</td>
+          {#if showShorts}
+            <td class="col-shorts">
+              <div class="shorts-cell" title={shortTitle(summary.name, summary)}>
+                {#if summary.shorts.length === 0}
+                  <span class="shorts-none">—</span>
+                {:else}
+                  {#each shortList as short}
+                    <span class="short-chip" style="border-color: {textColor}; color: {textColor};">
+                      {short.company}<span class="short-x">×{short.count}</span>
+                    </span>
+                  {/each}
+                  {#if extraShorts > 0}
+                    <span class="short-more">+{extraShorts}</span>
+                  {/if}
+                {/if}
+              </div>
+            </td>
           {/if}
         </tr>
-      </thead>
-      <tbody>
-        {#each players as { name, player, shareValue, total, shorts, shortLiability, certCount, overCertLimit }}
-          {@const bgColor = hexToRgbaBackground(player.color || '#888888')}
-          {@const textColor = player.color || '#666666'}
-          {@const isHighlighted = highlightedPlayer === name}
-          {@const isBankrupt = player.bankrupt === true}
-          <tr
-            class="player-row {isHighlighted ? 'card-flash' : ''} {isBankrupt ? 'is-bankrupt' : ''}"
-            style="background-color: {bgColor};"
-          >
-            <td class="col-name player-name" style="color: {textColor};">
-              <span class="player-name-text">{name}</span>
-              {#if isBankrupt}
-                <span class="bankrupt-tag">Bankrupt</span>
-              {/if}
-            </td>
-            <td class="col-cash cash-value">{formatCurrency(player.cash)}</td>
-            <td class="col-total total-value">{formatCurrency(total)}</td>
-            <td class="col-shares shares-value">{formatCurrency(shareValue)}</td>
-            <td class="col-income income-value">{player.income > 0 ? `+${currency}${player.income.toLocaleString()}` : '—'}</td>
-            {#if showCerts}
-              <td
-                class="col-certs certs-value {overCertLimit ? 'is-over-limit' : ''}"
-                title={overCertLimit ? 'Over the certificate limit' : 'Certificates held'}
-              >
-                <span class="cert-count">{certCount}</span><span class="cert-divider">/</span><span class="cert-limit">{certLimit}</span>
-              </td>
-            {/if}
-          </tr>
-          {#if shorts.length > 0}
-            <tr class="short-row {isHighlighted ? 'card-flash' : ''}" style="background-color: {bgColor};">
-              <td colspan={colSpan} class="short-cell">
-                <span class="short-badge" style="color: {textColor}; border-color: {textColor};">short</span>
-                {#each shorts as s, i}{#if i > 0}<span class="short-sep">·</span>{/if}<span class="short-pos">{s.company} ×{s.count}</span>{/each}
-                <span class="short-liability">({currency}-{shortLiability.toLocaleString()})</span>
-              </td>
-            </tr>
-          {/if}
-        {/each}
-      </tbody>
-    </table>
-  </div>
+      {/each}
+    </tbody>
+  </table>
 </div>
 
 <style>
-  .player-list {
-    padding: 1.25rem;
-    background: #f5f5f5;
-    border-radius: 8px;
-  }
-
-  h2 {
-    margin: 0 0 1rem 0;
-    color: #333;
-    font-size: 1.4rem;
-  }
-
-  .bank-status {
-    font-size: 1.2rem;
-    font-weight: bold;
-    color: #666;
-    margin-bottom: 1rem;
-    padding: 0.5rem;
-    background: white;
-    border-radius: 4px;
-    text-align: center;
-  }
-
-  .table-container {
-    overflow-x: auto;
+  .players-table-wrap {
+    min-height: 0;
+    flex-shrink: 0;
   }
 
   .players-table {
     width: 100%;
     border-collapse: collapse;
+    table-layout: fixed;
     background: white;
-    border-radius: 8px;
-    overflow: hidden;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
   }
 
   thead {
-    background: #e0e0e0;
+    background: #eef1f3;
   }
 
   th {
-    padding: 0.55rem;
+    padding: 0.3rem 0.35rem;
     text-align: left;
-    font-size: 0.9rem;
-    font-weight: 600;
-    color: #555;
+    font-size: 0.68rem;
+    font-weight: 800;
+    color: #5a6a70;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.6px;
+    white-space: nowrap;
+    border-bottom: 2px solid #dde3e7;
+  }
+
+  .col-name {
+    width: 28%;
+  }
+
+  .col-money {
+    width: 22%;
+    text-align: right;
+  }
+
+  .col-shorts {
+    width: 28%;
+    text-align: left;
   }
 
   td {
-    padding: 0.8rem 0.6rem;
-    border-bottom: 1px solid #eee;
+    padding: 0.45rem 0.3rem;
+    border-bottom: 1px solid #eceff1;
     font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  tr:last-child td {
+  tbody tr:last-child td {
     border-bottom: none;
   }
 
-  /* Column alignment: money columns size to their content (no fixed min-widths) so the
-     cert column fits beside them instead of pushing the table into horizontal scroll. */
-  .col-name {
-    width: 1%;
-    min-width: 96px;
-    white-space: nowrap;
-  }
-
-  .col-cash,
-  .col-total,
-  .col-shares,
-  .col-income,
-  .col-certs {
-    text-align: right;
-    white-space: nowrap;
-  }
-
-  .col-certs {
-    min-width: 64px;
-  }
-
-  /* Phase F: variant cert-rule note in the column header */
-  .cert-rule-badge {
-    display: inline-block;
-    margin-left: 0.3rem;
-    padding: 0.05rem 0.3rem;
-    border-radius: 3px;
-    background: rgba(52, 152, 219, 0.14);
-    color: #1d5c8a;
-    font-size: 0.55rem;
-    font-weight: 800;
-    letter-spacing: 0.3px;
-    text-transform: uppercase;
-    white-space: nowrap;
-    vertical-align: middle;
-  }
-
-  /* Player name styling */
   .player-name {
     font-family: inherit;
-    font-size: 1.1rem;
-    font-weight: 600;
+    font-size: 0.9rem;
+    font-weight: 700;
     color: #333;
+  }
+
+  .player-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 0.22rem;
+    vertical-align: 1px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22);
   }
 
   .player-name-text {
     vertical-align: middle;
   }
 
-  /* Cash - large and prominent */
+  /* Certificates as a compact badge beside the name */
+  .cert-badge {
+    display: inline-block;
+    margin-left: 0.22rem;
+    padding: 0.02rem 0.2rem;
+    border-radius: 4px;
+    background: rgba(44, 62, 80, 0.09);
+    color: #55636a;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.6rem;
+    font-weight: 700;
+    vertical-align: 1px;
+  }
+
+  .cert-badge.is-over {
+    background: #e74c3c;
+    color: #fff;
+  }
+
   .cash-value {
-    font-size: 1.4rem;
+    font-size: var(--money-size, 1.02rem);
     font-weight: 700;
-    color: #333;
+    color: #2c3e50;
   }
 
-  /* Total - large with accent color */
   .total-value {
-    font-size: 1.3rem;
-    font-weight: 700;
-    color: #9b59b6;
-  }
-
-  /* Shares - medium size */
-  .shares-value {
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: #666;
-  }
-
-  /* Income - medium size with accent */
-  .income-value {
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: #2ecc71;
-  }
-
-  /* Certificates */
-  .certs-value {
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: #555;
-    white-space: nowrap;
-  }
-
-  .cert-divider {
-    opacity: 0.4;
-    margin: 0 0.1rem;
-  }
-
-  .cert-limit {
-    opacity: 0.75;
-  }
-
-  .certs-value.is-over-limit {
-    color: #e74c3c;
+    font-size: var(--money-size, 1.02rem);
     font-weight: 800;
-    background: rgba(231, 76, 60, 0.12);
+    color: #8e44ad;
   }
 
-  /* Bankrupt player — muted and struck through */
+  /* Shorts: inline chips only, never a sub-row.
+     The flex container lives inside the cell — a `display:flex` on the <td>
+     itself would take it out of the fixed table layout and collapse the column. */
+  .shorts-cell {
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    overflow: hidden;
+  }
+
+  .short-chip {
+    display: inline-block;
+    flex-shrink: 0;
+    padding: 0.04rem 0.28rem;
+    border: 1px solid;
+    border-radius: 999px;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.25;
+    background: rgba(255, 255, 255, 0.75);
+  }
+
+  .short-x {
+    font-weight: 800;
+    margin-left: 0.1rem;
+  }
+
+  .short-more {
+    flex-shrink: 0;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: #b35c00;
+    background: rgba(243, 156, 18, 0.16);
+    border-radius: 999px;
+    padding: 0.04rem 0.28rem;
+  }
+
+  .shorts-none {
+    color: #b6c0c5;
+  }
+
   .player-row.is-bankrupt {
     opacity: 0.55;
   }
 
   .player-row.is-bankrupt .player-name-text,
   .player-row.is-bankrupt .cash-value,
-  .player-row.is-bankrupt .total-value,
-  .player-row.is-bankrupt .shares-value,
-  .player-row.is-bankrupt .income-value,
-  .player-row.is-bankrupt .certs-value {
+  .player-row.is-bankrupt .total-value {
     text-decoration: line-through;
     text-decoration-thickness: 1px;
   }
 
   .bankrupt-tag {
     display: inline-block;
-    margin-left: 0.4rem;
-    vertical-align: middle;
-    font-size: 0.62rem;
+    margin-left: 0.25rem;
+    vertical-align: 1px;
+    font-family: inherit;
+    font-size: 0.56rem;
     font-weight: 800;
-    letter-spacing: 0.6px;
+    letter-spacing: 0.4px;
     text-transform: uppercase;
     color: #fff;
     background: #7f8c8d;
     border-radius: 4px;
-    padding: 0.1rem 0.35rem;
-    text-decoration: none;
+    padding: 0.04rem 0.24rem;
   }
 
-  /* Short exposure sub-row */
-  .short-row td {
-    border-bottom: 1px solid #eee;
-    padding: 0.4rem 0.55rem 0.75rem;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.85rem;
+  /* Narrower desktops: give the name column the extra room it needs. */
+  @media (max-width: 1400px) {
+    .col-name {
+      width: 30%;
+    }
+
+    .col-shorts {
+      width: 26%;
+    }
   }
 
-  .short-row + tr.player-row td {
-    border-top: none;
-  }
-
-  .short-cell {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    color: #555;
-  }
-
-  .short-badge {
-    font-size: 0.7rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    border: 1px solid;
-    border-radius: 4px;
-    padding: 0.05rem 0.4rem;
-    opacity: 0.85;
-  }
-
-  .short-sep {
-    opacity: 0.4;
-  }
-
-  .short-liability {
-    color: #e74c3c;
-    margin-left: 0.25rem;
-  }
-
-  /* Flash highlight (triggered by clicking a matching log entry) */
   @keyframes card-flash {
     0%, 100% {
       box-shadow: none;
     }
     40% {
-      box-shadow: 0 0 0 4px rgba(52, 152, 219, 0.65);
+      box-shadow: inset 0 0 0 2px rgba(52, 152, 219, 0.7);
     }
   }
 
   .card-flash {
     animation: card-flash 1.2s ease-in-out 2;
-  }
-
-  /* Narrow desktop band (901–1200px): the players panel keeps a 42% column, so tighten
-     the table instead of letting the cert column scroll out of view. */
-  @media (max-width: 1200px) {
-    td {
-      padding: 0.45rem 0.4rem;
-    }
-
-    th {
-      padding: 0.45rem 0.4rem;
-      font-size: 0.72rem;
-    }
-
-    .col-name {
-      min-width: 64px;
-    }
-
-    .player-name {
-      font-size: 0.95rem;
-    }
-
-    .cash-value {
-      font-size: 1.1rem;
-    }
-
-    .total-value {
-      font-size: 1.05rem;
-    }
-
-    .shares-value,
-    .income-value {
-      font-size: 0.9rem;
-    }
-
-    .certs-value {
-      font-size: 0.85rem;
-    }
-
-    .col-certs {
-      min-width: 46px;
-    }
-
-    /* The rules band already spells out the cert rule on narrow layouts. */
-    .cert-rule-badge {
-      display: none;
-    }
-  }
-
-  @media (max-width: 600px) {
-    .player-list {
-      padding: 0.75rem;
-    }
-
-    td {
-      padding: 0.4rem 0.25rem;
-    }
-
-    th {
-      padding: 0.4rem 0.25rem;
-      letter-spacing: 0.2px;
-    }
-
-    .col-name {
-      min-width: 60px;
-      padding-left: 0.4rem;
-      white-space: normal;
-    }
-
-    /* Let the bankrupt tag wrap under the name instead of widening the column. */
-    .bankrupt-tag {
-      margin-left: 0.25rem;
-      padding: 0.08rem 0.25rem;
-      font-size: 0.55rem;
-      letter-spacing: 0.3px;
-    }
-
-    .player-name {
-      font-size: 0.9rem;
-    }
-
-    .cash-value {
-      font-size: 1rem;
-    }
-
-    .total-value {
-      font-size: 0.95rem;
-    }
-
-    .shares-value,
-    .income-value {
-      font-size: 0.8rem;
-    }
-
-    .certs-value {
-      font-size: 0.75rem;
-    }
   }
 </style>
