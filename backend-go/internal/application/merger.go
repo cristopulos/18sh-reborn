@@ -90,7 +90,7 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		}
 		if fill := 10 - held - gs.state.GetPoolShares(company); fill > 0 {
 			gs.state.AddShares(company, company, fill)
-			effects = append(effects, fmt.Sprintf("%s: %d new 10%% share(s) to the %s treasury", company, fill, company))
+			effects = append(effects, fmt.Sprintf("%s: %d new 10%% %s to the %s treasury", company, fill, plural(fill, "share", "shares"), company))
 		}
 
 		oldValue := comp.Value
@@ -187,14 +187,14 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 				// The absorbed company's own unsold stock passes to the
 				// survivor's treasury (the survivor is the accounting entity).
 				gs.state.AddShares(survivor, survivor, h.count)
-				effects = append(effects, fmt.Sprintf("%d %s treasury share(s) → %s treasury", h.count, absorbed, survivor))
+				effects = append(effects, fmt.Sprintf("%d %s treasury %s → %s treasury", h.count, absorbed, plural(h.count, "share", "shares"), survivor))
 				continue
 			}
 			gs.state.AddShares(h.owner, survivor, h.count)
 			if !isMarketOwner(h.owner) {
 				effects = append(effects, fmt.Sprintf("%s: %d %s → %d %s", h.owner, h.count, absorbed, h.count, survivor))
 			} else {
-				effects = append(effects, fmt.Sprintf("%d %s pool share(s) → %s POOL", h.count, absorbed, survivor))
+				effects = append(effects, fmt.Sprintf("%d %s pool %s → %s POOL", h.count, absorbed, plural(h.count, "share", "shares"), survivor))
 			}
 		}
 	} else {
@@ -212,7 +212,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		for _, h := range holders {
 			if h.owner == absorbed {
 				gs.state.AddShares(survivor, survivor, h.count)
-				effects = append(effects, fmt.Sprintf("%d %s treasury share(s) → %s treasury", h.count, absorbed, survivor))
+				effects = append(effects, fmt.Sprintf("%d %s treasury %s → %s treasury", h.count, absorbed, plural(h.count, "share", "shares"), survivor))
 				continue
 			}
 			gs.state.AddShares(h.owner, survivor, h.count)
@@ -230,7 +230,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	}
 	if a.Loans > 0 {
 		b.Loans += a.Loans
-		effects = append(effects, fmt.Sprintf("%d loan(s) transferred to %s", a.Loans, survivor))
+		effects = append(effects, fmt.Sprintf("%d %s transferred to %s", a.Loans, plural(a.Loans, "loan", "loans"), survivor))
 		a.Loans = 0
 	}
 
@@ -249,7 +249,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	}
 	if fill := newSize - (heldB + gs.state.GetPoolShares(survivor)); fill > 0 {
 		gs.state.AddShares(survivor, survivor, fill)
-		effects = append(effects, fmt.Sprintf("%d share(s) to the %s treasury", fill, survivor))
+		effects = append(effects, fmt.Sprintf("%d %s to the %s treasury", fill, plural(fill, "share", "shares"), survivor))
 	}
 
 	// Presidency: the acting player (priority deal) takes over if they hold

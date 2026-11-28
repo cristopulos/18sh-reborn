@@ -111,9 +111,8 @@ func (gs *GameService) Undo() *game.Result {
 	preservedLog := gs.state.Log
 	undone := "previous command"
 	for i := len(preservedLog) - 1; i >= 0; i-- {
-		if !strings.EqualFold(gs.state.Log[i].Command, string(game.CmdUndo)) {
-			entry := preservedLog[i]
-			undone = strings.TrimSpace(entry.Actor + " " + entry.Summary)
+		if !strings.EqualFold(preservedLog[i].Command, string(game.CmdUndo)) {
+			undone = undoneAction(preservedLog[i])
 			break
 		}
 	}
@@ -180,6 +179,19 @@ func (gs *GameService) appendLog(cmd *game.Command, result *game.Result) {
 		Summary:     result.Message,
 		Effects:     result.Effects,
 	})
+}
+
+// undoneAction names a reverted log entry from its structured fields. Undo
+// must not re-echo the stored summary: a save can hold pre-convention prose,
+// and copying it into a fresh undo row would republish old wording instead of
+// following the current message/effect convention. The command label plus the
+// recorded actor identifies the action without quoting it.
+func undoneAction(entry game.LogEntry) string {
+	label := strings.ReplaceAll(entry.Command, "_", " ")
+	if entry.Actor != "" {
+		return entry.Actor + " " + label
+	}
+	return label
 }
 
 // commandActor derives the acting player/company from the command params.
@@ -445,12 +457,12 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 	// Set treasury shares based on SharesToBank setting
 	if !gs.state.SharesToBank {
 		gs.state.AddShares(name, name, shareSize)
-		res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d shares to treasury)", name, cash, shareSize), true)
+		res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d %s to treasury)", name, cash, shareSize, plural(shareSize, "share", "shares")), true)
 		res.Effects = append(res.Effects, lockEffects...)
 		return res
 	}
 
-	res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d shares to bank)", name, cash, shareSize), true)
+	res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d %s to bank)", name, cash, shareSize, plural(shareSize, "share", "shares")), true)
 	res.Effects = append(res.Effects, lockEffects...)
 	return res
 }
@@ -506,7 +518,7 @@ func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *gam
 	}
 
 	if comp.Floated {
-		return game.NewResult(true, fmt.Sprintf("%s already floated at par $%d (%d shares)", name, comp.Par, comp.ShareSize), true)
+		return game.NewResult(true, fmt.Sprintf("%s already floated at par $%d (%d %s)", name, comp.Par, comp.ShareSize, plural(comp.ShareSize, "share", "shares")), true)
 	}
 	return game.NewResult(true, fmt.Sprintf(
 		"%s float: floating is automatic — %s", name, gs.floatRuleDescription(rules, comp)), true)
@@ -516,8 +528,8 @@ func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *gam
 // compatibility command's message.
 func (gs *GameService) floatRuleDescription(rules game.RulesProfile, comp *entity.Company) string {
 	if rules.Float.FloatByCert {
-		return fmt.Sprintf("%s floats when the president holds %d share(s)",
-			comp.Name, floatCertShares(comp.ShareSize))
+		return fmt.Sprintf("%s floats when the president holds %d %s",
+			comp.Name, floatCertShares(comp.ShareSize), plural(floatCertShares(comp.ShareSize), "share", "shares"))
 	}
 	return fmt.Sprintf("%s floats when %d%% of shares are player-held", comp.Name, rules.Float.Percent)
 }
@@ -555,7 +567,7 @@ func (gs *GameService) resizeUnsoldIPO(comp *entity.Company, newSize int) []stri
 	old := comp.ShareSize
 	comp.ShareSize = newSize
 	gs.state.IssueInitialShares(comp)
-	return []string{fmt.Sprintf("%s share size %d → %d (unsold shares re-issued)", comp.Name, old, newSize)}
+	return []string{fmt.Sprintf("%s share size %d → %d", comp.Name, old, newSize)}
 }
 
 func (gs *GameService) adjustCash(params map[string]interface{}) *game.Result {
@@ -795,7 +807,7 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	res.Effects = append(res.Effects, lockEffects...)
 	res.Effects = append(res.Effects, fmt.Sprintf("%s opens at market position %d", company, idx))
 	if newCorporation && rules.Float.FloatByCert {
-		res.Effects = append(res.Effects, fmt.Sprintf("%s issued %d share(s) to its treasury", company, comp.ShareSize))
+		res.Effects = append(res.Effects, fmt.Sprintf("%s issued %d %s to its treasury", company, comp.ShareSize, plural(comp.ShareSize, "share", "shares")))
 	}
 	if presidentBuy != nil {
 		res.Effects = append(res.Effects, presidentBuy.Message)
@@ -879,7 +891,7 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 
 	remaining := gs.state.LoanPoolSize() - gs.state.LoansTaken
 	if count > remaining {
-		return game.NewResult(false, fmt.Sprintf("The loan pool has only %d loan(s) left", remaining), false)
+		return game.NewResult(false, fmt.Sprintf("The loan pool has only %d %s left", remaining, plural(remaining, "loan", "loans")), false)
 	}
 
 	comp.Loans += count
@@ -887,8 +899,8 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 	comp.AdjustCash(game.LoanValue * count)
 	gs.state.RefreshLoanState()
 
-	res := game.NewResult(true, fmt.Sprintf("%s takes %d loan(s) (+$%d)",
-		company, count, game.LoanValue*count), true)
+	res := game.NewResult(true, fmt.Sprintf("%s takes %d %s (+$%d)",
+		company, count, plural(count, "loan", "loans"), game.LoanValue*count), true)
 	res.Actor = company
 	if line, moved := gs.moveMarketPrice(comp, -2*count); moved {
 		res.Effects = append(res.Effects, line)
@@ -915,11 +927,11 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, "Repayment count must be positive", false)
 	}
 	if count > comp.Loans {
-		return game.NewResult(false, fmt.Sprintf("%s has only %d loan(s) to repay", company, comp.Loans), false)
+		return game.NewResult(false, fmt.Sprintf("%s has only %d %s to repay", company, comp.Loans, plural(comp.Loans, "loan", "loans")), false)
 	}
 	cost := game.LoanValue * count
 	if comp.Cash < cost {
-		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay %d loan(s) (has $%d)", company, cost, count, comp.Cash), false)
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay %d %s (has $%d)", company, cost, count, plural(count, "loan", "loans"), comp.Cash), false)
 	}
 
 	comp.AdjustCash(-cost)
@@ -927,8 +939,8 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 	gs.state.LoansTaken -= count
 	gs.state.RefreshLoanState()
 
-	res := game.NewResult(true, fmt.Sprintf("%s repays %d loan(s) (-$%d)",
-		company, count, cost), true)
+	res := game.NewResult(true, fmt.Sprintf("%s repays %d %s (-$%d)",
+		company, count, plural(count, "loan", "loans"), cost), true)
 	res.Actor = company
 	if line, moved := gs.moveMarketPrice(comp, 2*count); moved {
 		res.Effects = append(res.Effects, line)
@@ -1028,8 +1040,8 @@ func (gs *GameService) refreshInterest() []string {
 		comp := gs.state.Companies[name]
 		if comp.Loans > 0 {
 			comp.InterestDue = gs.state.InterestRate * comp.Loans
-			effects = append(effects, fmt.Sprintf("%s owes $%d interest (%d loan(s) @ $%d)",
-				name, comp.InterestDue, comp.Loans, gs.state.InterestRate))
+			effects = append(effects, fmt.Sprintf("%s owes $%d interest (%d %s @ $%d)",
+				name, comp.InterestDue, comp.Loans, plural(comp.Loans, "loan", "loans"), gs.state.InterestRate))
 			continue
 		}
 		comp.InterestDue = 0
@@ -1533,7 +1545,7 @@ func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 		msg += fmt.Sprintf(" (bank $%d preset)", bank)
 	}
 	if recolored > 0 {
-		msg += fmt.Sprintf(" (%d company color(s) updated)", recolored)
+		msg += fmt.Sprintf(" (%d %s updated)", recolored, plural(recolored, "company color", "company colors"))
 	}
 	return game.NewResult(true, msg, true)
 }

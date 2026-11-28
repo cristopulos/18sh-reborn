@@ -102,7 +102,7 @@ func TestBuyFeedbackAvailabilityAndHints(t *testing.T) {
 		tc.Execute("KCS par 100")
 
 		res := tc.Service().Execute(mustParse(t, "Bob b 99 KCS from KCS"))
-		if res.Success || !strings.Contains(res.Message, "Only 10 KCS share(s) available in the KCS treasury") {
+		if res.Success || !strings.Contains(res.Message, "Only 10 KCS shares available in the KCS treasury") {
 			t.Errorf("treasury availability: got %q", res.Message)
 		}
 
@@ -124,7 +124,7 @@ func TestBuyFeedbackAvailabilityAndHints(t *testing.T) {
 		tc.Execute("PRR par 60")
 
 		res := tc.Service().Execute(mustParse(t, "Alice buys 99 PRR from PRR"))
-		if res.Success || !strings.Contains(res.Message, "Only 10 PRR share(s) available in the PRR treasury") {
+		if res.Success || !strings.Contains(res.Message, "Only 10 PRR shares available in the PRR treasury") {
 			t.Errorf("treasury availability: got %q", res.Message)
 		}
 
@@ -146,7 +146,7 @@ func TestBuyFeedbackAvailabilityAndHints(t *testing.T) {
 		tc.Execute("PRR par 90")
 
 		res := tc.Service().Execute(mustParse(t, "Alice buys 99 PRR from PRR"))
-		if res.Success || !strings.Contains(res.Message, "Only 10 IPO PRR share(s) available") {
+		if res.Success || !strings.Contains(res.Message, "Only 10 IPO PRR shares available") {
 			t.Errorf("escrow availability: got %q", res.Message)
 		}
 

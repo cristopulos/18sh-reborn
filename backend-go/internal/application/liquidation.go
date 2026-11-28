@@ -97,9 +97,10 @@ func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Resul
 		return res
 	}
 	comp.Status = game.CompanyStatusRed
-	res := game.NewResult(true, fmt.Sprintf("%s marked RED — liquidation pending (resolve it in the Acquisition Round)", company), true)
+	// Main = the action (marking RED); the effect carries only the consequence.
+	res := game.NewResult(true, fmt.Sprintf("%s marked RED", company), true)
 	res.Actor = company
-	res.Effects = []string{fmt.Sprintf("%s status RED", company)}
+	res.Effects = []string{"liquidation pending — resolve in the Acquisition Round"}
 	return res
 }
 
@@ -123,9 +124,9 @@ func (gs *GameService) clearCompanyRed(params map[string]interface{}) *game.Resu
 		return res
 	}
 	comp.Status = ""
+	// One statement of the fact: the main says the marker is gone.
 	res := game.NewResult(true, fmt.Sprintf("%s RED marker cleared", company), true)
 	res.Actor = company
-	res.Effects = []string{fmt.Sprintf("%s status cleared", company)}
 	return res
 }
 
@@ -289,7 +290,7 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 		acquirer.Loans += moved
 		comp.Loans = 0
 		comp.InterestDue = 0
-		effects = append(effects, fmt.Sprintf("%d loan(s) transferred to %s (loan pool unchanged)", moved, acquirer.Name))
+		effects = append(effects, fmt.Sprintf("%d %s transferred to %s (loan pool unchanged)", moved, plural(moved, "loan", "loans"), acquirer.Name))
 	}
 
 	// 2. Pay the bid, drawing mandatory loans while the buyer's cash is short.
@@ -304,16 +305,16 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 		repaid++
 	}
 	if repaid > 0 {
-		effects = append(effects, fmt.Sprintf("%s repays %d excess loan(s)", acquirer.Name, repaid))
+		effects = append(effects, fmt.Sprintf("%s repays %d excess %s", acquirer.Name, repaid, plural(repaid, "loan", "loans")))
 		gs.state.RefreshLoanState()
 	}
 
 	// 4. Every still-unpaid acquired loan drops the buyer's price 2 columns.
 	if unpaid := moved - repaid; unpaid > 0 {
 		if line, moved := gs.moveMarketPrice(acquirer, -2*unpaid); moved {
-			effects = append(effects, fmt.Sprintf("%d unpaid acquired loan(s) | %s", unpaid, line))
+			effects = append(effects, fmt.Sprintf("%d unpaid acquired %s | %s", unpaid, plural(unpaid, "loan", "loans"), line))
 		} else {
-			effects = append(effects, fmt.Sprintf("%d unpaid acquired loan(s) (no price movement)", unpaid))
+			effects = append(effects, fmt.Sprintf("%d unpaid acquired %s (no price movement)", unpaid, plural(unpaid, "loan", "loans")))
 		}
 	}
 
@@ -543,7 +544,9 @@ func (gs *GameService) forceLiquidation(comp *entity.Company) []string {
 		return nil
 	}
 	gs.setMarketPos(comp, 0)
-	return []string{fmt.Sprintf("%s forced into liquidation (token on 0l)", comp.Name)}
+	// The caller's main message already states the liquidation; the effect adds
+	// only where the token went.
+	return []string{fmt.Sprintf("%s token forced to 0l", comp.Name)}
 }
 
 // syncCompanyStatus delegates to the domain derivation (RED iff token on 0l).

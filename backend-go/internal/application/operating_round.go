@@ -54,9 +54,10 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 	// Any done event re-evaluates the candidate: the spotlight walks forward
 	// through the frozen queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
+	// The main message is the whole action ("DRG done for OR 2.1"); the done
+	// flag is not repeated as an effect.
 	res := game.NewResult(true, fmt.Sprintf("%s done for OR %d.%d", company, gs.state.RoundNumber, gs.state.ORNumber), true)
 	res.Actor = company
-	res.Effects = []string{fmt.Sprintf("%s done", company)}
 	return res
 }
 

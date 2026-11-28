@@ -43,7 +43,7 @@ func TestClosePrivatesZeroesPlayerIncome(t *testing.T) {
 	if !res.Success {
 		t.Fatalf("closeprivates failed: %s", res.Message)
 	}
-	if want := "Closed 6 private(s) — they no longer pay income"; res.Message != want {
+	if want := "Closed 6 privates — no longer paying income"; res.Message != want {
 		t.Errorf("closeprivates message: want %q, got %q", want, res.Message)
 	}
 
@@ -126,7 +126,7 @@ func TestClosePrivatesKeepsCorporateMail(t *testing.T) {
 	if !res.Success {
 		t.Fatalf("closeprivates failed: %s", res.Message)
 	}
-	if want := "Closed 1 private(s) — they no longer pay income"; res.Message != want {
+	if want := "Closed 1 private — no longer paying income"; res.Message != want {
 		t.Errorf("closeprivates message: want %q, got %q", want, res.Message)
 	}
 	if !tc.State().GetPrivate("MAIL").Closed {

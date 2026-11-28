@@ -37,7 +37,7 @@ func TestEndOfSRSkipsCompanyStock(t *testing.T) {
 	// `next SR` must not apply the drop any more.
 	res := tc.Service().Execute(mustParse(t, "next SR"))
 	tc.Assert().CompanyValue("PRR", 100)
-	if strings.Contains(res.Message, "pool share(s)") {
+	if strings.Contains(res.Message, "pool share") {
 		t.Errorf("next SR must not report a pool drop: %q", res.Message)
 	}
 
@@ -72,12 +72,12 @@ func TestEndOfSRDropAtORTansition(t *testing.T) {
 
 	// 2 sold shares → 4 columns left: $50 → $42.
 	tc.Assert().CompanyValue("PRR", 42)
-	if strings.Contains(res.Message, "pool share(s)") {
+	if strings.Contains(res.Message, "pool share") {
 		t.Errorf("message must not echo the drop (footnote only), got %q", res.Message)
 	}
 	foundEffect := false
 	for _, effect := range res.Effects {
-		if strings.Contains(effect, "PRR 2 pool share(s): $50 → $42") {
+		if strings.Contains(effect, "PRR 2 pool shares: $50 → $42") {
 			foundEffect = true
 		}
 	}

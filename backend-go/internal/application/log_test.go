@@ -114,8 +114,10 @@ func TestLogIncomeEffects(t *testing.T) {
 	}
 }
 
-// TestLogRingCap verifies the log keeps only the last 500 entries.
-func TestLogRingCap(t *testing.T) {
+// TestLogUncapped verifies the log keeps the FULL history (a full game runs
+// thousands of entries; the display renders them scrollable and the log is
+// the record to search when doubts arise).
+func TestLogUncapped(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("player Alice 1000")
 
@@ -124,13 +126,11 @@ func TestLogRingCap(t *testing.T) {
 	}
 
 	log := tc.State().Log
-	if len(log) != game.LogCap {
-		t.Fatalf("expected log capped at %d, got %d", game.LogCap, len(log))
+	if len(log) != 601 {
+		t.Fatalf("expected all 601 entries kept, got %d", len(log))
 	}
-
-	// First kept entry must be the 102nd command (601 total - 500 cap).
-	if log[0].Seq != 102 {
-		t.Errorf("expected first kept entry seq 102, got %d", log[0].Seq)
+	if log[0].Seq != 1 {
+		t.Errorf("expected first entry seq 1, got %d", log[0].Seq)
 	}
 	if last := log[len(log)-1]; last.Seq != 601 {
 		t.Errorf("expected last entry seq 601, got %d", last.Seq)
@@ -238,7 +238,7 @@ func TestLoanFeedbackConvention(t *testing.T) {
 	if !res.Success {
 		t.Fatalf("loan failed: %s", res.Message)
 	}
-	if want := "DRG takes 1 loan(s) (+$100)"; res.Message != want {
+	if want := "DRG takes 1 loan (+$100)"; res.Message != want {
 		t.Errorf("loan message:\n want %q\n  got %q", want, res.Message)
 	}
 	var price, pool bool
@@ -258,11 +258,55 @@ func TestLoanFeedbackConvention(t *testing.T) {
 	if !res.Success {
 		t.Fatalf("repay failed: %s", res.Message)
 	}
-	if want := "DRG repays 1 loan(s) (-$100)"; res.Message != want {
+	if want := "DRG repays 1 loan (-$100)"; res.Message != want {
 		t.Errorf("repay message:\n want %q\n  got %q", want, res.Message)
 	}
 	wantPool := fmt.Sprintf("loan pool: %d left", tc.State().LoanPoolSize()-tc.State().LoansTaken)
 	if !strings.Contains(strings.Join(res.Effects, "\n"), wantPool) {
 		t.Errorf("repay effects must carry %q, got %v", wantPool, res.Effects)
+	}
+}
+
+// TestTrackerFeedbackDoesNotEchoAction pins the message/effect convention for
+// the turn-tracking commands: the main message states the action once and the
+// effects carry only information the main does not (never the same status
+// again). `red` keeps its consequence as the sole effect; `done` and `unred`
+// have no effect at all.
+func TestTrackerFeedbackDoesNotEchoAction(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("DRG par 100")
+
+	cases := []struct {
+		cmd    string
+		main   string
+		effect []string
+	}{
+		{"DRG done", "DRG done for OR 1.1", nil},
+		{"DRG red", "DRG marked RED", []string{"liquidation pending — resolve in the Acquisition Round"}},
+		{"DRG unred", "DRG RED marker cleared", nil},
+	}
+	for _, c := range cases {
+		res := tc.Service().Execute(mustParse(t, c.cmd))
+		if !res.Success {
+			t.Fatalf("%s failed: %s", c.cmd, res.Message)
+		}
+		if res.Message != c.main {
+			t.Errorf("%s message:\n want %q\n  got %q", c.cmd, c.main, res.Message)
+		}
+		if len(res.Effects) != len(c.effect) {
+			t.Errorf("%s effects = %v, want %v", c.cmd, res.Effects, c.effect)
+		} else {
+			for i := range c.effect {
+				if res.Effects[i] != c.effect[i] {
+					t.Errorf("%s effect %d = %q, want %q", c.cmd, i, res.Effects[i], c.effect[i])
+				}
+			}
+		}
+		if joined := strings.ToLower(strings.Join(res.Effects, "\n")); strings.Contains(joined, "status") {
+			t.Errorf("%s must not repeat the status in an effect, got %v", c.cmd, res.Effects)
+		}
 	}
 }

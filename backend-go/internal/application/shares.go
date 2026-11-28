@@ -52,7 +52,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		// Bank purchase: pool shares plus the company's own unsold stock.
 		available := gs.state.GetAvailableShares(company)
 		if count > available {
-			return game.NewResult(false, fmt.Sprintf("Only %d %s shares available", available, company), false)
+			return game.NewResult(false, fmt.Sprintf("Only %d %s %s available", available, company, plural(available, "share", "shares")), false)
 		}
 	}
 
@@ -229,11 +229,11 @@ func (gs *GameService) shareSourceAdjective(company string) string {
 func (gs *GameService) availableSharesMessage(company string, available int) string {
 	switch gs.rules().Market.IPOSource {
 	case game.IPOSourceEscrow:
-		return fmt.Sprintf("Only %d IPO %s share(s) available", available, company)
+		return fmt.Sprintf("Only %d IPO %s %s available", available, company, plural(available, "share", "shares"))
 	case game.IPOSourcePool:
-		return fmt.Sprintf("Only %d %s share(s) available in the bank pool", available, company)
+		return fmt.Sprintf("Only %d %s %s available in the bank pool", available, company, plural(available, "share", "shares"))
 	default:
-		return fmt.Sprintf("Only %d %s share(s) available in the %s treasury", available, company, company)
+		return fmt.Sprintf("Only %d %s %s available in the %s treasury", available, company, plural(available, "share", "shares"), company)
 	}
 }
 
@@ -267,7 +267,7 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 
 	owned := gs.state.GetSharesHeld(seller, company)
 	if owned < count {
-		return game.NewResult(false, fmt.Sprintf("%s only has %d %s shares", seller, owned, company), false)
+		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", seller, owned, company, plural(owned, "share", "shares")), false)
 	}
 
 	// F2/F3: profile-driven selling restrictions (1830 SR1/pool cap,
@@ -351,7 +351,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 
 	// 18USA rules: the shorter must hold no shares of the company.
 	if held := gs.state.GetSharesHeld(player, company); held > 0 {
-		return game.NewResult(false, fmt.Sprintf("%s holds %d %s shares — a player cannot short a company they own shares in", player, held, company), false)
+		return game.NewResult(false, fmt.Sprintf("%s holds %d %s %s — a player cannot short a company they own shares in", player, held, company, plural(held, "share", "shares")), false)
 	}
 
 	// Use company's current value if no price specified
@@ -404,13 +404,13 @@ func (gs *GameService) transferShares(params map[string]interface{}) *game.Resul
 	}
 
 	if held := gs.state.GetSharesHeld(from, company); held < count {
-		return game.NewResult(false, fmt.Sprintf("%s only has %d %s share(s)", from, held, company), false)
+		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", from, held, company, plural(held, "share", "shares")), false)
 	}
 
 	price := comp.Value
 	cost := price * count
 	if toPlayer.Cash < cost {
-		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %d %s share(s) (has $%d)", to, cost, count, company, toPlayer.Cash), false)
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %d %s %s (has $%d)", to, cost, count, company, plural(count, "share", "shares"), toPlayer.Cash), false)
 	}
 
 	toPlayer.AdjustCash(-cost)

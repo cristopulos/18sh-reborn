@@ -162,7 +162,7 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) str
 	if capShares := gs.ownershipCap(company); capShares > 0 {
 		after := gs.state.GetSharesHeld(buyer, company) + count
 		if after > capShares {
-			return fmt.Sprintf("%s cannot hold more than %d %s share(s) (would hold %d)", buyer, capShares, company, after)
+			return fmt.Sprintf("%s cannot hold more than %d %s %s (would hold %d)", buyer, capShares, company, plural(capShares, "share", "shares"), after)
 		}
 	}
 
@@ -191,7 +191,7 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 	if limitPercent := rules.Market.PoolShareLimitPercent; limitPercent > 0 {
 		maxPool := (comp.ShareSize*limitPercent + 99) / 100
 		if pool := gs.state.GetPoolShares(company); pool+count > maxPool {
-			return fmt.Sprintf("%s: the bank pool can hold at most %d %s share(s) (%d already there)", rules.Variant, maxPool, company, pool)
+			return fmt.Sprintf("%s: the bank pool can hold at most %d %s %s (%d already there)", rules.Variant, maxPool, company, plural(maxPool, "share", "shares"), pool)
 		}
 	}
 
@@ -307,7 +307,7 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 				company, rules.Float.Percent, received, escrow))
 		}
 		if moved > 0 {
-			effects = append(effects, fmt.Sprintf("%s %d unsold share(s) → bank pool", company, moved))
+			effects = append(effects, fmt.Sprintf("%s %d unsold %s → bank pool", company, moved, plural(moved, "share", "shares")))
 		}
 	case game.FloatIncremental:
 		effects = append(effects, fmt.Sprintf(
@@ -376,7 +376,7 @@ func (gs *GameService) endOfStockRound() []string {
 			before := ops.Price(comp.MarketPos)
 			if newPos, ok := rules.PoolDropPosition(comp.MarketPos, pool); ok && newPos != comp.MarketPos {
 				gs.setMarketPos(comp, newPos)
-				effects = append(effects, fmt.Sprintf("%s %d pool share(s): $%d → $%d", name, pool, before, ops.Price(newPos)))
+				effects = append(effects, fmt.Sprintf("%s %d pool %s: $%d → $%d", name, pool, plural(pool, "share", "shares"), before, ops.Price(newPos)))
 			}
 		}
 
@@ -466,5 +466,5 @@ func (gs *GameService) closeAllPrivates() *game.Result {
 	if closed == 0 {
 		return game.NewResult(true, "All privates already closed", false)
 	}
-	return game.NewResult(true, fmt.Sprintf("Closed %d private(s) — they no longer pay income", closed), true)
+	return game.NewResult(true, fmt.Sprintf("Closed %d %s — no longer paying income", closed, plural(closed, "private", "privates")), true)
 }

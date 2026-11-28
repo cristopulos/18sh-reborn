@@ -1,10 +1,6 @@
 // internal/domain/game/log.go
 package game
 
-// LogCap is the maximum number of log entries kept per game (ring behavior:
-// oldest entries are trimmed once the cap is exceeded).
-const LogCap = 500
-
 // LogEntry is one entry in the game's event log.
 // The log records every successful command (and round transitions, income
 // payouts) as a history of what was commanded — it is NOT a state snapshot:
@@ -22,7 +18,9 @@ type LogEntry struct {
 }
 
 // AppendLog appends an entry to the state's log, assigning a monotonically
-// increasing sequence number and trimming the oldest entries beyond LogCap.
+// increasing sequence number. The log is uncapped: a full game's history
+// (thousands of entries across 15+ rounds) must stay inspectable and
+// searchable, and the display handles the length via content-visibility.
 func (s *State) AppendLog(entry LogEntry) {
 	if len(s.Log) > 0 {
 		entry.Seq = s.Log[len(s.Log)-1].Seq + 1
@@ -33,7 +31,4 @@ func (s *State) AppendLog(entry LogEntry) {
 		entry.Effects = []string{}
 	}
 	s.Log = append(s.Log, entry)
-	if len(s.Log) > LogCap {
-		s.Log = s.Log[len(s.Log)-LogCap:]
-	}
 }
