@@ -31,14 +31,17 @@ type App struct {
 	historyIndex   int      // Current position in history (-1 = not navigating)
 
 	// UI components
-	playerList   *tview.Table
-	companyList  *tview.Table
-	messageLog   *tview.TextView
-	statusBar    *tview.TextView
-	inputField   *tview.InputField
-	auctionPanel *tview.TextView
-	pages        *tview.Pages
-	mainLayout   *tview.Flex // Reference to main layout for dynamic resizing
+	playerList  *tview.Table
+	companyList *tview.Table
+	messageLog  *tview.TextView
+	statusBar   *tview.TextView
+	inputField  *tview.InputField
+	pages       *tview.Pages
+	mainLayout  *tview.Flex // Reference to main layout
+
+	// Help overlay
+	helpView        *tview.TextView // scrollable help content (focused while shown)
+	helpReturnFocus tview.Primitive // focus to restore when help closes
 }
 
 const historyMax = 50 // Maximum number of commands to keep in history
@@ -319,13 +322,6 @@ func (a *App) setupUI() {
 		})
 	a.messageLog.SetTitle(" MESSAGES ").SetBorder(true)
 
-	// Create auction panel (hidden by default)
-	a.auctionPanel = tview.NewTextView().
-		SetDynamicColors(true).
-		SetScrollable(true).
-		SetWrap(false)
-	a.auctionPanel.SetTitle(" AUCTION ").SetBorder(true)
-
 	// Create status bar
 	a.statusBar = tview.NewTextView().
 		SetDynamicColors(true)
@@ -359,10 +355,9 @@ func (a *App) setupUI() {
 		AddItem(a.playerList, 0, 1, false).
 		AddItem(a.companyList, 0, 1, false)
 
-	// Layout: Main vertical layout with auction panel (hidden initially)
+	// Layout: Main vertical layout
 	a.mainLayout = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(topFlex, 10, 0, false).
-		AddItem(a.auctionPanel, 0, 0, false). // Initially hidden (0 height, 0 proportion)
 		AddItem(a.messageLog, 0, 1, false).
 		AddItem(a.statusBar, 1, 0, false).
 		AddItem(a.inputField, 1, 0, true)
@@ -372,30 +367,36 @@ func (a *App) setupUI() {
 		AddPage("help", a.createHelpModal(), true, false)
 
 	// Global key bindings
-	a.app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyCtrlC:
-			a.app.Stop()
+	a.app.SetInputCapture(a.handleGlobalKey)
+}
+
+// handleGlobalKey is the application-level key filter: F1 toggles the help
+// overlay, ESC closes it, and Up/Down recall command history only while the
+// help overlay is not focused (there they belong to the help TextView).
+func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
+	switch event.Key() {
+	case tcell.KeyCtrlC:
+		a.app.Stop()
+		return nil
+	case tcell.KeyF1:
+		a.toggleHelp()
+		return nil
+	case tcell.KeyEsc:
+		// ESC closes the help overlay; other views keep their own ESC handling.
+		if a.isHelpVisible() {
+			a.closeHelp()
 			return nil
-		case tcell.KeyF1:
-			a.pages.ShowPage("help")
-			return nil
-		case tcell.KeyEsc:
-			a.pages.HidePage("help")
-			return nil
-		case tcell.KeyUp:
-			// Navigate to previous command in history
-			if a.navigateHistory(-1) {
-				return nil
-			}
-		case tcell.KeyDown:
-			// Navigate to next command in history
-			if a.navigateHistory(1) {
-				return nil
-			}
 		}
-		return event
-	})
+	case tcell.KeyUp:
+		if !a.isHelpVisible() && a.navigateHistory(-1) {
+			return nil
+		}
+	case tcell.KeyDown:
+		if !a.isHelpVisible() && a.navigateHistory(1) {
+			return nil
+		}
+	}
+	return event
 }
 
 func (a *App) refreshData() {
@@ -511,121 +512,10 @@ func (a *App) refreshData() {
 		a.wsPort)
 	a.statusBar.SetText(status)
 
-	// Update auction panel
-	a.updateAuctionPanel(state)
-
 	// Broadcast state
 	if a.hub != nil {
 		a.hub.BroadcastState(state.GameName, state)
 	}
-}
-
-func (a *App) updateAuctionPanel(state *game.State) {
-	// Check if auction is active
-	if state.Auction == nil || !state.Auction.Active {
-		// Hide auction panel by setting size to 0
-		a.mainLayout.ResizeItem(a.auctionPanel, 0, 0)
-		a.auctionPanel.Clear()
-		return
-	}
-
-	// Show auction panel - set fixed height based on content (about 15 rows)
-	a.mainLayout.ResizeItem(a.auctionPanel, 15, 0)
-
-	var builder strings.Builder
-
-	// Header: Status, Turn, Priority
-	auction := state.Auction
-	statusColor := "green"
-	if auction.Status == game.AuctionPaused {
-		statusColor = "yellow"
-	}
-
-	currentPlayer := ""
-	if len(state.TurnOrder) > 0 && auction.TurnIndex < len(state.TurnOrder) {
-		currentPlayer = state.TurnOrder[auction.TurnIndex]
-	}
-
-	builder.WriteString(fmt.Sprintf("[%s]Status: %s[-] | ", statusColor, auction.Status))
-	builder.WriteString(fmt.Sprintf("Turn: [yellow]%s[-] | ", currentPlayer))
-	builder.WriteString(fmt.Sprintf("Priority: [cyan]%s[-]\n", state.PriorityDeal))
-
-	if auction.StatusMessage != "" {
-		builder.WriteString(fmt.Sprintf("[yellow]%s[-]\n", auction.StatusMessage))
-	}
-	builder.WriteString("\n")
-
-	// Private companies table header
-	builder.WriteString("[yellow]COMPANY    FACE    BIDS[-]\n")
-	builder.WriteString("─────────────────────────────\n")
-
-	// Sort privates by face value
-	sortedPrivates := make([]*game.PrivateCompany, 0, len(auction.Companies))
-	for _, c := range auction.Companies {
-		sortedPrivates = append(sortedPrivates, c)
-	}
-	sort.Slice(sortedPrivates, func(i, j int) bool {
-		return sortedPrivates[i].FaceValue < sortedPrivates[j].FaceValue
-	})
-
-	// Find cheapest unsold with no bids
-	cheapestNoBid := auction.GetCheapestUnsoldNoBid()
-
-	// Display each private
-	for _, c := range sortedPrivates {
-		if c.Owner != "" {
-			// Sold - show owner and price
-			builder.WriteString(fmt.Sprintf("[gray]%-6s  $%-4d  → %s $%d[-]\n",
-				c.Name, c.FaceValue, c.Owner, c.SoldFor))
-			continue
-		}
-
-		// Unsold - show bids or availability
-		bids := auction.Bids[c.Name]
-		isCheapest := cheapestNoBid != nil && c.Name == cheapestNoBid.Name
-
-		if len(bids) == 0 {
-			// No bids
-			if isCheapest {
-				builder.WriteString(fmt.Sprintf("[green]%-6s  $%-4d  [CHEAPEST] buy at face[-]\n",
-					c.Name, c.FaceValue))
-			} else {
-				builder.WriteString(fmt.Sprintf("%-6s  $%-4d  no bids\n",
-					c.Name, c.FaceValue))
-			}
-		} else if len(bids) == 1 {
-			// Single bid - will auto-resolve
-			builder.WriteString(fmt.Sprintf("[cyan]%-6s  $%-4d  %s $%d (auto)[-]\n",
-				c.Name, c.FaceValue, bids[0].Player, bids[0].Amount))
-		} else {
-			// Multiple bids - needs resolution
-			var bidStrs []string
-			for _, b := range bids {
-				bidStrs = append(bidStrs, fmt.Sprintf("%s $%d", b.Player, b.Amount))
-			}
-			builder.WriteString(fmt.Sprintf("[yellow]%-6s  $%-4d  %s[-]\n",
-				c.Name, c.FaceValue, strings.Join(bidStrs, ", ")))
-		}
-	}
-
-	// Committed cash section
-	if len(auction.BidderCash) > 0 {
-		hasCommitted := false
-		var committedLines []string
-		for player, cash := range auction.BidderCash {
-			if cash > 0 {
-				hasCommitted = true
-				committedLines = append(committedLines, fmt.Sprintf("%s $%d", player, cash))
-			}
-		}
-		if hasCommitted {
-			builder.WriteString("\n")
-			builder.WriteString("[yellow]Committed Cash:[-] ")
-			builder.WriteString(strings.Join(committedLines, ", "))
-		}
-	}
-
-	a.auctionPanel.SetText(builder.String())
 }
 
 func (a *App) handleCommand(input string) {
@@ -661,7 +551,7 @@ func (a *App) handleCommand(input string) {
 		a.refreshData()
 		return
 	case "help", "h", "?":
-		a.pages.ShowPage("help")
+		a.showHelp()
 		return
 	case "colors", "c":
 		a.showColorsModal()
@@ -719,7 +609,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"[green]PLAYERS & CASH[-]\n" +
 		"  [aqua]player[-] [yellow]NAME CASH[-]          Create player ([aqua]p[-])\n" +
 		"  [aqua]remove[-] [yellow]NAME[-]               Remove player\n" +
-		"  [yellow]NAME[-] [aqua]cash[-] [yellow]AMOUNT[-]           Adjust cash ([yellow]+/-[-], relative)\n" +
+		"  [yellow]NAME[-] [aqua]cash[-] [yellow]AMOUNT[-]           Adjust cash (relative: [yellow]+/-[-])\n" +
 		"  [yellow]FROM[-] [aqua]give[-] [yellow]AMOUNT[-] [aqua]to[-] [yellow]TO[-]   Transfer cash\n" +
 		"  [yellow]NAME[-] [aqua]income[-] [yellow]AMOUNT[-]         Set OR income ([aqua]i[-])\n\n" +
 		"[green]COMPANIES[-]\n" +
@@ -728,41 +618,35 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set share price ([aqua]val[-], [aqua]v[-])\n" +
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Increase share size\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n\n" +
+		"[green]PRIVATES[-]\n" +
+		"  [aqua]buy[-] [[yellow]COMPANY[-]]               Buy a private at face value (cheapest if omitted)\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
 		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +
 		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-][[yellow]@price[-]]       Short shares (18USA/trackers)\n" +
-		"  [aqua]from[-] [yellow]SOURCE[-]                  Buy from treasury/IPO\n" +
+		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy from IPO/treasury (SRC = [aqua]BANK[-]/[yellow]CORP[-])\n" +
 		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A)\n\n" +
 		"[green]REVENUE[-]\n" +
 		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
 		"       [cyan]DEC[-] = keep | dividend ([aqua]div[-]/[aqua]d[-]) | half ([aqua]halfdividend[-])\n" +
 		"  [yellow]NAME[-] [aqua]dividends[-] [yellow]TOTAL[-]       Pay full dividends\n" +
 		"  [yellow]NAME[-] [aqua]halfdividends[-] [yellow]TOT[-]     Pay half dividends\n\n" +
-		"[green]AUCTION & DRAFT[-] (initial private sale / 1846 draft)\n" +
-		"  [aqua]set_order[-] [yellow]P1 P2 P3[-]          Set player turn order\n" +
-		"  [aqua]start_auction[-]                  Start auction with variant privates\n" +
-		"  [aqua]buy[-]                          Buy cheapest private at face value\n" +
-		"  [aqua]bid[-] [yellow]AMT COMPANY[-]            Bid on a private (min face+5)\n" +
-		"  [aqua]pass[-]                        Pass your turn\n" +
-		"  [aqua]resolve[-] [yellow]PLAYER AMT[-]          Resolve paused multi-bid auction\n" +
-		"  [aqua]end_auction[-]                 End auction (all must be sold)\n" +
-		"  [aqua]force_end_auction[-]           Force end auction (any state)\n" +
-		"  [aqua]next[-] [yellow]draft[-]                  Start the 1846 private draft\n" +
-		"  [yellow]NAME[-] [aqua]draft[-] [yellow]CARD[-]            Draft a visible private\n\n" +
 		"[green]LOANS & LIQUIDATION[-] (18USA)\n" +
-		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans\n" +
+		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans ($100 each)\n" +
 		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans\n" +
-		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest\n" +
-		"  [yellow]NAME[-] [aqua]red[-]                     Flag corporation RED\n" +
-		"  [yellow]NAME[-] [aqua]liquidate[-]               Liquidate a RED corporation\n\n" +
+		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest due\n" +
+		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a 0l corporation (AR)\n" +
+		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a 0a corporation (AR)\n" +
+		"       max [yellow]n[-] = share size; shared pool 70 (76 with 5+ players)\n" +
+		"       pool-wide rate at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
 		"[green]M&A & PHASES[-] (M&A: 18USA)\n" +
 		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 shares\n" +
 		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (also: merge A B)\n" +
 		"  [aqua]phase[-] [yellow]TOKEN[-]                 Record phase (1830/1846/1889)\n" +
 		"       [yellow]TOKEN[-] = [yellow]I-VI[-], [yellow]D[-], or a number\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
-		"  [aqua]next[-] [yellow]SR|OR|MA[-]               Advance round\n" +
+		"  [aqua]next[-] [yellow]SR|OR|MA|AR[-]            Advance round\n" +
+		"  [aqua]set_order[-] [yellow]P1 P2 P3[-]          Set player turn order\n" +
 		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
 		"  [aqua]sharestobank[-] [yellow]on|off[-]         Shares to bank/treasury\n" +
@@ -774,7 +658,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]F1[-] or [yellow]?[-]                  Show/hide help\n" +
 		"  [yellow]ESC[-]                         Close help\n" +
 		"  [aqua]colors[-] or [aqua]c[-]                  Show company colors\n" +
-		"  [aqua]variant[-] or [aqua]v[-]                 Change game variant\n" +
+		"  [aqua]variant[-] [[yellow]NAME[-]]              Change variant (e.g. 18USA; [aqua]v[-] = picker)\n" +
 		"  [yellow]exit[-]                        Return to game selector\n" +
 		"  [yellow]quit[-] [yellow]/[-] [yellow]q[-]                     Quit TUI"
 
@@ -783,16 +667,69 @@ func (a *App) createHelpModal() tview.Primitive {
 		SetScrollable(true).
 		SetDynamicColors(true).
 		SetWrap(false)
-	textView.SetBorder(true).SetTitle(" HELP (Press ESC to close) ")
+	textView.SetBorder(true).SetTitle(" HELP (↑/↓ scroll, ESC to close) ")
+	a.helpView = textView
+
+	// Fill the available height (one-row margins) instead of a fixed 40 rows:
+	// taller terminals show more of the reference at once and the TextView
+	// scrolls internally when the content exceeds the screen, so every line
+	// stays reachable by keyboard.
+	modal := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(nil, 1, 0, false).
+		AddItem(textView, 0, 1, true).
+		AddItem(nil, 1, 0, false)
 
 	// Center the modal on screen - make it wider
 	return tview.NewFlex().
 		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(textView, 40, 1, true).
-			AddItem(nil, 0, 1, false), 90, 1, true).
+		AddItem(modal, 90, 1, true).
 		AddItem(nil, 0, 1, false)
+}
+
+// isHelpVisible reports whether the help overlay is the front page.
+func (a *App) isHelpVisible() bool {
+	if a.pages == nil {
+		return false
+	}
+	name, _ := a.pages.GetFrontPage()
+	return name == "help"
+}
+
+// showHelp opens the help overlay and gives it keyboard focus so arrow keys,
+// PageUp/PageDown and Home/End scroll the command reference.
+func (a *App) showHelp() {
+	if a.helpView == nil || a.pages == nil || !a.pages.HasPage("help") || a.isHelpVisible() {
+		return
+	}
+	a.helpReturnFocus = a.app.GetFocus()
+	a.pages.ShowPage("help")
+	a.app.SetFocus(a.helpView)
+}
+
+// closeHelp hides the help overlay and restores the focus it interrupted
+// (normally the command input), so typing and command-history recall resume.
+func (a *App) closeHelp() {
+	if !a.isHelpVisible() {
+		return
+	}
+	a.pages.HidePage("help")
+	target := a.helpReturnFocus
+	a.helpReturnFocus = nil
+	if target == nil && a.gameLoaded {
+		target = a.inputField
+	}
+	if target != nil {
+		a.app.SetFocus(target)
+	}
+}
+
+// toggleHelp shows or hides the help overlay (F1).
+func (a *App) toggleHelp() {
+	if a.isHelpVisible() {
+		a.closeHelp()
+		return
+	}
+	a.showHelp()
 }
 
 // showColorsModal displays a panel showing company colors for the current game variant
