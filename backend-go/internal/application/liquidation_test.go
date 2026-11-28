@@ -42,7 +42,6 @@ func TestLiquidationSurplusSplit(t *testing.T) {
 	}
 
 	// A $500 external bid: pot 500 − debt 200 = 300 → $150/share.
-	tc.Execute("next AR")
 	tc.Execute("PRR liquidate 500")
 
 	tc.Assert().
@@ -85,7 +84,6 @@ func TestLiquidationDeficitFromPresident(t *testing.T) {
 	tc.Assert().CompanyStatus("PRR", "RED")
 
 	// B$120 bid: pot 120 − debt 1000 = −880 → the president pays $880.
-	tc.Execute("next AR")
 	tc.Execute("PRR liquidate 120")
 
 	tc.Assert().
@@ -110,7 +108,7 @@ func TestLiquidationForcedSaleCascade(t *testing.T) {
 	tc.Execute("B&O par 100 Bob")
 	tc.Execute("B&O float 0 5")
 	tc.Execute("Alice buys 2 B&O @100 from B&O") // Alice: $110 left
-	tc.Execute("Bob buys 1 B&O @100 from B&O")
+	tc.Execute("Bob buys 2 B&O @100 from B&O")   // 40% each: Bob keeps the seat
 
 	// PRR: 2 shares, 2 loans, no cash. Interest $10, then liquidation debt
 	// $200 — more than her remaining cash, covered by selling both B&O shares.
@@ -123,13 +121,12 @@ func TestLiquidationForcedSaleCascade(t *testing.T) {
 	tc.Execute("next OR")
 	tc.Execute("PRR interest") // $10 personally → Alice $0
 
-	tc.Execute("next AR")
 	tc.Execute("PRR liquidate 0") // pot 0 − debt 200 → Alice pays $200
 
 	tc.Assert().
 		PlayerCash("ALICE", 0). // −$200 + 2 × $100 forced sales
 		PlayerShares("ALICE", "B&O", 0).
-		President("B&O", "BOB") // Bob's single share now leads
+		President("B&O", "BOB") // Bob's 40% is still the president certificate
 }
 
 // TestLiquidationBankruptcy verifies an uncovered deficit bankrupts the
@@ -197,9 +194,10 @@ func TestAllButOneBankruptEndsGame(t *testing.T) {
 	}
 }
 
-// TestManualRedAndARRoundLiquidation verifies the manual marker: `red` works
-// on an unfloated company at any market position and the next AR liquidates it.
-func TestManualRedAndARRoundLiquidation(t *testing.T) {
+// TestManualRedDirectLiquidation verifies the manual marker: `red` works on an
+// unfloated company at any market position and the recorded liquidation settles
+// it (no Acquisition Round transition).
+func TestManualRedDirectLiquidation(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
@@ -217,9 +215,8 @@ func TestManualRedAndARRoundLiquidation(t *testing.T) {
 		t.Errorf("idempotent red should be graceful, got success=%v %q", res.Success, res.Message)
 	}
 
-	// The AR waterfall accepts a RED-marked company regardless of position or
-	// float state.
-	tc.Execute("next AR")
+	// The liquidation waterfall accepts a RED-marked company regardless of
+	// position or float state.
 	tc.Execute("PRR liquidate 0")
 	tc.Assert().
 		CompanyStatus("PRR", "LIQUIDATED").
@@ -238,9 +235,9 @@ func TestManualRedAndARRoundLiquidation(t *testing.T) {
 	}
 }
 
-// TestUnredClearsMarkerBeforeAR verifies `unred` clears a mistaken marker and
-// the next AR no longer treats the company as liquidating.
-func TestUnredClearsMarkerBeforeAR(t *testing.T) {
+// TestUnredClearsMarker verifies `unred` clears a mistaken marker so a later
+// liquidation no longer treats the company as liquidating.
+func TestUnredClearsMarker(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
@@ -256,7 +253,6 @@ func TestUnredClearsMarkerBeforeAR(t *testing.T) {
 		t.Errorf("unred on a non-RED company should be graceful, got success=%v %q", res.Success, res.Message)
 	}
 
-	tc.Execute("next AR")
 	if tc.ExecuteSilent("PRR liquidate 0") {
 		t.Error("an unred company must not be liquidatable without 0l/RED")
 	}
@@ -274,9 +270,10 @@ func TestUnredClearsMarkerBeforeAR(t *testing.T) {
 	}
 }
 
-// TestOrganicSlideToLiquidation verifies leftward market movement reaches 0l
-// organically, auto-RED fires, and loan draws can cross 0a → 0l.
-func TestOrganicSlideToLiquidation(t *testing.T) {
+// TestLoanDrawsStopAtAcquisition verifies leftward loan movement stops at 0a:
+// 0l is reachable only through the forced path (interest failure, bankruptcy or
+// the manual `red` marker), never through ordinary market movement.
+func TestLoanDrawsStopAtAcquisition(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
@@ -289,31 +286,38 @@ func TestOrganicSlideToLiquidation(t *testing.T) {
 		t.Fatalf("after 3 loans: want index 2/no RED, got index %d status %q", comp.MarketPos, comp.Status)
 	}
 
-	tc.Execute("PRR loan 1") // −2 columns → 0l
-	if comp.MarketPos != 0 {
-		t.Fatalf("organic loan movement must reach 0l, got index %d", comp.MarketPos)
+	tc.Execute("PRR loan 1") // −2 columns → absorbed at index 1 (0a), never 0l
+	if comp.MarketPos != 1 {
+		t.Fatalf("normal loan movement must stop at 0a (index 1), got index %d", comp.MarketPos)
 	}
-	if comp.Status != game.CompanyStatusRed {
-		t.Fatalf("landing on 0l must auto-RED the company, got %q", comp.Status)
+	if comp.Status != "" {
+		t.Fatalf("normal movement must never RED the company, got %q", comp.Status)
 	}
 
-	// Domain check: one- and two-column left moves reach index 0.
+	// Domain check: ordinary left moves stop at the first 0a cell.
 	ops := game.ProfileFor("18USA").Ops()
-	if got := ops.Left(1, 1); got != 0 {
-		t.Errorf("left −1 from 0a: want 0l, got %d", got)
+	if got := ops.Left(1, 1); got != 1 {
+		t.Errorf("left −1 from 0a: want index 1 (absorbed), got %d", got)
 	}
-	if got := ops.Left(2, 2); got != 0 {
-		t.Errorf("left −2 from 0a: want 0l, got %d", got)
+	if got := ops.Left(2, 2); got != 1 {
+		t.Errorf("left −2 from 0a: want index 1 (absorbed), got %d", got)
+	}
+	// The forced path may cross into 0l.
+	if got := ops.MoveForced(1, game.MoveLeft, 1); got != 0 {
+		t.Errorf("forced left from 0a: want 0l, got %d", got)
 	}
 
-	// The next AR processes the organically-RED company unchanged.
-	tc.Execute("next AR")
+	// The manual RED marker is the forced route for a table liquidation; the
+	// recorded liquidation then settles the company.
+	tc.Execute("PRR red")
+	tc.Assert().CompanyStatus("PRR", "RED")
 	tc.Execute("PRR liquidate 0")
 	tc.Assert().CompanyStatus("PRR", "LIQUIDATED").LoansTaken(0)
 }
 
-// TestRepayFromLiquidationKeepsRed verifies a rightward bump out of 0l does not
-// clear the sticky RED marker.
+// TestRepayFromLiquidationKeepsRed verifies RED is sticky: once set, moving the
+// token right (repaying a loan) does not clear the marker. The setup uses the
+// manual marker because no command can put a token on 0l without liquidating.
 func TestRepayFromLiquidationKeepsRed(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -321,19 +325,22 @@ func TestRepayFromLiquidationKeepsRed(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("PRR par 50")
 
-	tc.Execute("PRR loan 3") // index 2
-	tc.Execute("PRR loan 1") // index 0, RED
+	tc.Execute("PRR loan 4") // −8 columns → absorbed at index 1 (0a)
 	comp := tc.State().Companies["PRR"]
-	if comp.MarketPos != 0 || comp.Status != game.CompanyStatusRed {
-		t.Fatalf("setup: want index 0/RED, got %d/%q", comp.MarketPos, comp.Status)
+	if comp.MarketPos != 1 || comp.Status != "" {
+		t.Fatalf("setup: want index 1/no RED, got %d/%q", comp.MarketPos, comp.Status)
+	}
+	tc.Execute("PRR red")
+	if comp.Status != game.CompanyStatusRed {
+		t.Fatalf("manual red must set the marker, got %q", comp.Status)
 	}
 
-	tc.Execute("PRR repay 1") // +2 columns → 0a
-	if comp.MarketPos != 2 {
-		t.Errorf("repay must move right to 0a, got index %d", comp.MarketPos)
+	tc.Execute("PRR repay 1") // +2 columns → index 3
+	if comp.MarketPos != 3 {
+		t.Errorf("repay must move right, got index %d", comp.MarketPos)
 	}
 	if comp.Status != game.CompanyStatusRed {
-		t.Errorf("repaying out of 0l must NOT clear RED, got %q", comp.Status)
+		t.Errorf("moving off the marker path must NOT clear RED, got %q", comp.Status)
 	}
 	if comp.Loans != 3 {
 		t.Errorf("after repaying 1 of 4 loans: want 3, got %d", comp.Loans)
@@ -350,7 +357,6 @@ func TestReFloatClearsStaleEscrow(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	forceTwoSharePRR(t, tc)
-	tc.Execute("next AR")
 	tc.Execute("PRR liquidate 0")
 	tc.Assert().CompanyStatus("PRR", "LIQUIDATED")
 
@@ -365,20 +371,23 @@ func TestReFloatClearsStaleEscrow(t *testing.T) {
 	}
 }
 
-// TestOrganicSlideFromAcquisitionCell covers the same slide at the ops level:
-// the leftmost 0a cell is no longer a hard floor.
-func TestOrganicSlideFromAcquisitionCell(t *testing.T) {
+// TestAcquisitionCellsRefuseNormalMovement covers the ops level: ordinary left
+// movement stops at the first 0a cell, and only the forced path enters 0l.
+func TestAcquisitionCellsRefuseNormalMovement(t *testing.T) {
 	ops := game.ProfileFor("18USA").Ops()
-	for _, from := range []int{1, 2, 3} {
-		if got := ops.Left(from, from); got != 0 {
-			t.Errorf("left from 0a index %d must reach 0l, got %d", from, got)
+	for _, from := range []int{1, 2, 3, 5, 8} {
+		if got := ops.Left(from, from); got != 1 {
+			t.Errorf("left from index %d must stop at 0a (index 1), got %d", from, got)
+		}
+		if got := ops.MoveForced(from, game.MoveLeft, from); got != 0 {
+			t.Errorf("forced left from index %d must reach 0l, got %d", from, got)
 		}
 	}
 }
 
-// TestAcquisitionWaterfall verifies the 0a path: the buyer receives cash,
-// privates and loans, pays the bid (shareholders get it per share), and each
-// unpaid acquired loan drops the buyer's price 2 columns.
+// TestAcquisitionWaterfall verifies the acquisition waterfall: the buyer
+// receives cash, privates and loans, pays the bid (shareholders get it per
+// share), and each unpaid acquired loan drops the buyer's price 2 columns.
 func TestAcquisitionWaterfall(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -402,7 +411,6 @@ func TestAcquisitionWaterfall(t *testing.T) {
 	tc.State().Companies["B&O"].Floated = true
 	tc.Execute("Bob buys 2 B&O @100 from B&O")
 
-	tc.Execute("next AR")
 	tc.Execute("PRR acquire B&O 200")
 
 	// B&O: 200 cash + 700 target treasury − 200 bid = 700; inherits 3 loans
@@ -418,6 +426,60 @@ func TestAcquisitionWaterfall(t *testing.T) {
 		CompanyLoans("PRR", 0).
 		PlayerCash("ALICE", 5000-200-30+80). // P1 costs $30 before it is reassigned to PRR
 		PlayerCash("BOB", 5000-200-200+80)
+
+	if total := tc.State().GetTotalSharesHeld("PRR"); total != 0 {
+		t.Errorf("acquired shell must have no share records, got %d", total)
+	}
+	if par := tc.State().Companies["PRR"].Par; par != 0 {
+		t.Errorf("acquired shell must be unparred, got par %d", par)
+	}
+}
+
+// TestAcquireWithoutAcquisitionCell verifies `acquire` is free-standing direct
+// entry: the target sits on an ordinary market cell (never 0a) and the full
+// waterfall still runs — assets to the buyer, loans inherited, bid paid (with
+// loans if needed), unpaid loans drop the buyer's price 2 each, the bid is the
+// players' final dividend, and the shell resets.
+func TestAcquireWithoutAcquisitionCell(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+
+	// Target PRR at the ordinary $100 cell (index 21, neither 0a nor 0l).
+	tc.Execute("PRR par 100 Alice")
+	tc.State().Companies["PRR"].Floated = true
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Execute("Bob buys 2 PRR @100 from PRR") // PRR treasury $400 from the par sales
+	tc.Execute("PRR cash -100")                // target treasury $300
+	tc.Execute("PRR loan 1")                   // +$100 treasury, price $100 → $90, 1 loan
+	if z := game.ProfileFor("18USA").Ops().Zones(tc.State().Companies["PRR"].MarketPos); z.Acquisition || z.Close {
+		t.Fatalf("fixture must keep the target on a normal cell, got %+v", z)
+	}
+
+	tc.Execute("buy P1")
+	tc.State().GetPrivate("P1").Owner = "PRR"
+
+	// Buyer B&O at par $100 with $200 cash from two share sales.
+	tc.Execute("B&O par 100 Bob")
+	tc.State().Companies["B&O"].Floated = true
+	tc.Execute("Bob buys 2 B&O @100 from B&O")
+
+	// Direct entry — no `next AR`, no 0a requirement.
+	tc.Execute("PRR acquire B&O 200")
+
+	tc.Assert().
+		CompanyCash("B&O", 400). // 200 own + 400 target treasury − 200 bid
+		CompanyLoans("B&O", 1).  // the target's loan moved over
+		CompanyValue("B&O", 90). // −2 columns for the unpaid acquired loan
+		LoansTaken(1).
+		PrivateOwner("P1", "B&O").
+		CompanyStatus("PRR", "LIQUIDATED").
+		CompanyCash("PRR", 0).
+		CompanyLoans("PRR", 0).
+		PlayerCash("ALICE", 5000-200-30+40). // 2 PRR par buys, P1, $20/share dividend
+		PlayerCash("BOB", 5000-200-200+40)   // 2 PRR + 2 B&O par buys, $20/share dividend
 
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 0 {
 		t.Errorf("acquired shell must have no share records, got %d", total)
@@ -454,7 +516,6 @@ func TestLiquidationWithAcquirer(t *testing.T) {
 	tc.Execute("B&O par 100 Bob")
 	tc.State().Companies["B&O"].Floated = true
 
-	tc.Execute("next AR")
 	tc.Execute("PRR liquidate 100 B&O")
 
 	tc.Assert().
@@ -468,9 +529,11 @@ func TestLiquidationWithAcquirer(t *testing.T) {
 		LoansTaken(1)
 }
 
-// TestARRoundGating verifies liquidation/acquisition are Acquisition Round
-// actions and that `next AR` is 18USA-only.
-func TestARRoundGating(t *testing.T) {
+// TestAcquisitionRoundRemoved verifies the AR phase is gone: `next AR` returns a
+// helpful rejection pointing at the direct record commands, liquidation and
+// acquisition no longer need a round transition, and non-18USA variants reject
+// all of it.
+func TestAcquisitionRoundRemoved(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("player Alice 5000")
@@ -478,26 +541,30 @@ func TestARRoundGating(t *testing.T) {
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 10")
 
-	if tc.ExecuteSilent("PRR liquidate 0") {
-		t.Error("liquidate must be rejected outside the Acquisition Round")
+	res := tc.Service().Execute(mustParse(t, "next AR"))
+	if res.Success {
+		t.Fatal("next AR must be rejected — the Acquisition Round is no longer a round")
 	}
-	if tc.ExecuteSilent("PRR acquire B&O 10") {
-		t.Error("acquire must be rejected outside the Acquisition Round")
+	// The verb is case-insensitive; the alias `next ar` must reject identically.
+	if tc.ExecuteSilent("next ar") {
+		t.Error("next ar (alias) must be rejected too")
 	}
-	tc.Execute("next MA")
-	if tc.ExecuteSilent("PRR liquidate 0") {
-		t.Error("liquidate must not run in the M&A round")
+	for _, want := range []string{"handled at the table", "acquire", "merge", "liquidate"} {
+		if !strings.Contains(res.Message, want) {
+			t.Errorf("next AR rejection must mention %q, got %q", want, res.Message)
+		}
 	}
-	tc.Execute("next AR")
-	tc.Assert().Round("AR")
-	if tc.ExecuteSilent("PRR liquidate 0") {
-		t.Error("liquidate requires a 0l target")
-	}
-	if tc.ExecuteSilent("PRR acquire B&O 10") {
-		t.Error("acquire requires a 0a target")
+	if tc.State().Round != game.RoundSR {
+		t.Errorf("a rejected next AR must not change the round, got %q", tc.State().Round)
 	}
 
-	// Non-18USA variants have no Acquisition Round.
+	// Liquidation still needs a 0l/RED target (that is a rules gate, not an AR
+	// gate); acquisition validation proceeds without any round transition.
+	if tc.ExecuteSilent("PRR liquidate 0") {
+		t.Error("liquidate requires a 0l target or the RED marker")
+	}
+
+	// Non-18USA variants have no Acquisition Round at all.
 	legacy := testutil.NewContext(t)
 	legacy.Execute("variant 1830")
 	if legacy.ExecuteSilent("next AR") {
@@ -518,13 +585,13 @@ func TestAcquisitionValidation(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("player Bob 5000")
 
-	// PRR in 0a (floated directly; 60% player-held would change the setup).
+	// PRR on a normal cell (floated directly; 60% player-held would change the
+	// setup). The acquisition target's market cell is the operator's choice.
 	tc.Execute("PRR par 50 Alice")
 	tc.State().Companies["PRR"].Floated = true
-	tc.Execute("PRR loan 3") // 8 − 6 = index 2 (0a), not 0l
+	tc.Execute("PRR loan 3") // treasury $300; 8 − 6 = index 2
 	tc.Execute("B&O par 100 Bob")
 	tc.State().Companies["B&O"].Floated = true
-	tc.Execute("next AR")
 
 	cases := []struct {
 		name string
@@ -566,7 +633,6 @@ func TestLiquidationBidValidation(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	forceTwoSharePRR(t, tc)
-	tc.Execute("next AR")
 
 	if tc.ExecuteSilent("PRR liquidate 5") {
 		t.Error("bid must be a $10 multiple")
@@ -593,7 +659,6 @@ func TestInstructionShortsExtinguished(t *testing.T) {
 
 	forceTwoSharePRR(t, tc)
 	tc.State().AddShort("BOB", "PRR", 1)
-	tc.Execute("next AR")
 	tc.Execute("PRR liquidate 500")
 
 	if got := tc.State().GetShortCount("PRR"); got != 0 {

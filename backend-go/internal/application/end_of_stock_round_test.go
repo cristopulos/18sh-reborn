@@ -55,12 +55,14 @@ func TestEndOfSRDropAtORTansition(t *testing.T) {
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 12000")
 	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
 	tc.Execute("PRR par 50")
 	tc.Execute("PRR float 0 10")
 	tc.Execute("B&O par 50")
 	tc.Execute("B&O float 0 10")
 
-	tc.Execute("Alice buys 10 PRR @50 from PRR")
+	tc.Execute("Alice buys 6 PRR @50 from PRR") // 60% ownership cap
+	tc.Execute("Bob buys 4 PRR @50 from PRR")
 	tc.Execute("Alice buys 6 B&O @50 from B&O") // 4 B&O shares stay in the company treasury
 	tc.Execute("Alice sells 2 PRR @50")         // 2 sold shares, price unmoved (SaleModeNone)
 	// B&O keeps a low revenue → 1 column left → $48, sitting between its old
@@ -169,9 +171,11 @@ func TestSoldOutRightAtSROTransit(t *testing.T) {
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 12000")
 	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
-	tc.Execute("Alice buys 10 PRR @100 from PRR") // 100% player-held → sold out
+	tc.Execute("Alice buys 6 PRR @100 from PRR") // 60% player cap → need two holders
+	tc.Execute("Bob buys 4 PRR @100 from PRR")   // 100% player-held → sold out
 
 	res := tc.Service().Execute(mustParse(t, "next SR"))
 	tc.Assert().CompanyValue("PRR", 100) // `next SR` no longer adjusts
@@ -202,9 +206,11 @@ func TestUndoAfterSREndRestoresTransit(t *testing.T) {
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 12000")
 	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
 	tc.Execute("PRR par 50")
 	tc.Execute("PRR float 0 10")
-	tc.Execute("Alice buys 10 PRR @50 from PRR")
+	tc.Execute("Alice buys 6 PRR @50 from PRR")
+	tc.Execute("Bob buys 4 PRR @50 from PRR")
 	tc.Execute("Alice sells 2 PRR @50")
 
 	before := map[string]int{

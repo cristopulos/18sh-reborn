@@ -121,19 +121,52 @@ func (m *LinearMarket) Nearest(value int) int {
 	return bestIndex
 }
 
-// Move walks the row by spaces (right positive, left negative, clamped to the
-// printed row). Leftward movement can reach index 0 (the liquidation cell):
-// organic price slides may drive a corporation into liquidation.
+// Move applies normal (non-forced) price movement: it walks the row by spaces
+// (right positive, left negative), one cell at a time, and stops before any
+// cell that refuses normal movement. That mirrors 18xx `StockMarket#move`:
+//
+//	return if !force && !share_price.normal_movement?
+//
+// with the check applied per step, so on the 18USA row (0l non-enterable at
+// index 0, 0a enterable at 1–3) a 1-left move from 0a@1 stays at 0a@1 and a
+// 5-left move from 0a@3 also stops at 0a@1. Rightward movement still clamps to
+// the last printed cell.
+//
+// Liquidation is not price movement: it is a distinct forced event
+// (`move([0,0], force: true)`), served by MoveForced.
 func (m *LinearMarket) Move(pos, spaces int) int {
+	return m.move(pos, spaces, false)
+}
+
+// MoveForced applies movement ignoring the normal-movement restriction, i.e.
+// upstream `stock_market.move(corporation, coordinates, force: true)`. It can
+// enter 0l and clamp to the row bounds. Only real forced events (liquidation,
+// interest crisis) may use it.
+func (m *LinearMarket) MoveForced(pos, spaces int) int {
+	return m.move(pos, spaces, true)
+}
+
+func (m *LinearMarket) move(pos, spaces int, force bool) int {
 	if m == nil || len(m.Cells) == 0 {
 		return pos
 	}
-	pos += spaces
 	if pos < 0 {
-		return 0
+		pos = 0
 	}
-	if pos >= len(m.Cells) {
-		return len(m.Cells) - 1
+	step := 1
+	if spaces < 0 {
+		step, spaces = -1, -spaces
+	}
+	for i := 0; i < spaces; i++ {
+		next := pos + step
+		if next < 0 || next >= len(m.Cells) {
+			break
+		}
+		if !force && !m.Cells[next].NormalMovement() {
+			// Non-enterable cell: the step is absorbed and the price stays.
+			break
+		}
+		pos = next
 	}
 	return pos
 }
@@ -170,12 +203,22 @@ func (m *LinearMarket) SnapPar(price int) (int, int, bool) {
 // opsLinear adapts a single-row market to MarketOps.
 func opsLinear(market *LinearMarket) MarketOps {
 	return MarketOps{
-		Layout:   market.ID,
-		Price:    market.Price,
-		Left:     func(pos int, n int) int { return market.Move(pos, -n) },
-		Right:    func(pos int, n int) int { return market.Move(pos, n) },
-		Up:       func(pos int, n int) int { return market.Move(pos, n) },  // single row: up ≡ right
-		Down:     func(pos int, n int) int { return market.Move(pos, -n) }, // down ≡ left
+		Layout: market.ID,
+		Price:  market.Price,
+		Left:   func(pos int, n int) int { return market.Move(pos, -n) },
+		Right:  func(pos int, n int) int { return market.Move(pos, n) },
+		Up:     func(pos int, n int) int { return market.Move(pos, n) },  // single row: up ≡ right
+		Down:   func(pos int, n int) int { return market.Move(pos, -n) }, // down ≡ left
+		ForcedMove: func(pos int, dir string, n int) int {
+			switch dir {
+			case MoveLeft, MoveDown:
+				return market.MoveForced(pos, -n)
+			case MoveRight, MoveUp:
+				return market.MoveForced(pos, n)
+			default:
+				return pos
+			}
+		},
 		SnapPar:  market.SnapPar,
 		SnapDown: market.SnapDown,
 		Nearest:  market.Nearest,
@@ -196,6 +239,12 @@ type MarketOps struct {
 	Up    func(pos int, n int) int
 	Down  func(pos int, n int) int
 
+	// ForcedMove applies n steps in a direction ignoring the normal-movement
+	// restriction (nil = same as Move). Only real forced events — liquidation
+	// (`move([0,0], force: true)`), an interest crisis, a bankruptcy waterfall —
+	// may use it; ordinary loans, dividends and pool drops must not.
+	ForcedMove func(pos int, dir string, n int) int
+
 	// SnapPar maps a requested par price to a position. ok=false means the
 	// price is not a legal par for this market.
 	SnapPar func(price int) (pos int, par int, ok bool)
@@ -207,6 +256,14 @@ type MarketOps struct {
 	// cell. Used by price-halving conversions.
 	Nearest func(price int) int
 	Zones   func(pos int) CellZones
+}
+
+// NormalMovement reports whether normal price movement may enter pos.
+func (o MarketOps) NormalMovement(pos int) bool {
+	if !o.Valid() || o.Zones == nil {
+		return true
+	}
+	return !o.Zones(pos).Close
 }
 
 // Valid reports whether the variant has a market.
@@ -233,6 +290,19 @@ func (o MarketOps) Move(pos int, dir string, n int) int {
 	default:
 		return pos
 	}
+}
+
+// MoveForced applies n steps in a direction ignoring the normal-movement
+// restriction (forced liquidation / interest-crisis movement). It may enter a
+// liquidation cell; ordinary movement uses Move.
+func (o MarketOps) MoveForced(pos int, dir string, n int) int {
+	if n == 0 || !o.Valid() {
+		return pos
+	}
+	if o.ForcedMove == nil {
+		return o.Move(pos, dir, n)
+	}
+	return o.ForcedMove(pos, dir, n)
 }
 
 // Ops resolves the market operations of this profile.
@@ -360,10 +430,13 @@ func (p RulesProfile) SoldOutPosition(pos int) (int, bool) {
 	if dir == "" {
 		dir = MoveRight
 	}
-	return ops.Move(pos, dir, p.Market.EndOfSRSoldOutSpaces), true
+	newPos := ops.Move(pos, dir, p.Market.EndOfSRSoldOutSpaces)
+	return newPos, newPos != pos
 }
 
 // PoolDropPosition applies the end-of-SR drop for shares sitting in the pool.
+// Normal movement stops at 0a (the liquidation cell is never entered): a pool
+// drop that would cross 0l is absorbed and reports no movement.
 func (p RulesProfile) PoolDropPosition(pos, poolShares int) (int, bool) {
 	ops := p.Ops()
 	if !ops.Valid() || poolShares <= 0 || p.Market.PoolShareDropSpaces == 0 {
@@ -379,5 +452,6 @@ func (p RulesProfile) PoolDropPosition(pos, poolShares int) (int, bool) {
 	} else if dir == "" {
 		dir = MoveRight
 	}
-	return ops.Move(pos, dir, spaces*poolShares), true
+	newPos := ops.Move(pos, dir, spaces*poolShares)
+	return newPos, newPos != pos
 }

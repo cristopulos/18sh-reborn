@@ -8,7 +8,7 @@ import (
 )
 
 // TestLoanInterestBracketMath covers the $5-step interest table for both pool
-// sizes (70 for <5 players, 76 with a 4-then-6 bracket for 5+).
+// shapes (70 loans each: 14 × 5 for <5 players, 4 + 11 × 6 for 5+).
 func TestLoanInterestBracketMath(t *testing.T) {
 	cases := []struct {
 		loans    int
@@ -154,8 +154,11 @@ func TestInterestAtORStart(t *testing.T) {
 		t.Fatal("paying interest twice must fail")
 	}
 
-	// Drawing more loans raises the bracket at the NEXT OR start.
-	tc.Execute("PRR loan 1") // 6 total → $10 bracket
+	// Drawing more loans during the OR accrues the frozen $5 rate immediately
+	// (a loan taken this round is not free) …
+	tc.Execute("PRR loan 1") // 6 total → live $10 bracket
+	tc.Assert().CompanyInterestDue("PRR", 5)
+	// … and the next OR start freezes the new bracket and re-bases the debt.
 	tc.Execute("next OR")
 	tc.Assert().
 		InterestRate(10).
@@ -192,10 +195,20 @@ func TestUnpaidInterestForcesLiquidation(t *testing.T) {
 	if pos := tc.State().Companies["PRR"].MarketPos; pos != 0 {
 		t.Errorf("interest failure must force the token to 0l, got position %d", pos)
 	}
+
+	// R12: a liquidated corporation has left play — the next OR start must not
+	// recharge it, although its loans stay outstanding for the AR pot.
+	tc.Execute("next OR")
+	tc.Assert().
+		CompanyInterestDue("PRR", 0).
+		CompanyStatus("PRR", "RED").
+		CompanyLoans("PRR", 10).
+		LoansTaken(10)
 }
 
 // TestInterestAutoLoanPays verifies Path A step 2: the corporation borrows to
-// pay before liquidation is considered, and the raised bracket is recomputed.
+// pay before liquidation is considered, and every auto-loan is priced at the
+// rate frozen at OR start — the new bracket only applies from the next OR.
 func TestInterestAutoLoanPays(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -207,15 +220,22 @@ func TestInterestAutoLoanPays(t *testing.T) {
 
 	tc.Execute("PRR loan 5")    // $500 cash; 5 loans → $5 rate
 	tc.Execute("PRR cash -490") // $10 left
-	tc.Execute("next OR")       // owes $25
+	tc.Execute("next OR")       // freezes $5, owes $25
 	tc.Execute("PRR interest")
 
-	// One mandatory loan: +$100, pool draw 6 → $10 rate, debt $60, pays $60.
+	// One mandatory loan: +$100, count 6, debt recomputed at the frozen $5
+	// rate → $30 (NOT the live $10 bracket: that would overcharge to $60).
 	tc.Assert().
 		CompanyLoans("PRR", 6).
 		LoansTaken(6).
-		CompanyCash("PRR", 10+100-60).
+		CompanyCash("PRR", 10+100-30).
 		CompanyInterestDue("PRR", 0).
 		CompanyStatus("PRR", "").
 		CompanyValue("PRR", 53) // $100 − 2×(5 existing + 1 new) columns
+
+	// The raised bracket is what the NEXT OR freezes.
+	tc.Execute("next OR")
+	tc.Assert().
+		InterestRate(10).
+		CompanyInterestDue("PRR", 60) // 6 loans × $10
 }

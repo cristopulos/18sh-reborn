@@ -384,9 +384,9 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		case "red":
-			// <company> red — mark RED for the next Acquisition Round. This is a
-			// tracker override for mechanics the engine cannot infer; organic
-			// 0l landings also set RED automatically.
+			// <company> red — mark RED for a pending liquidation. This is a
+			// tracker override for mechanics the engine cannot infer; forced 0l
+			// landings (interest failure, bankruptcy) also set RED automatically.
 			return &Command{
 				Type: CmdMarkRed,
 				Params: map[string]interface{}{
@@ -394,7 +394,8 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		case "unred":
-			// <company> unred — clear a mistakenly-set RED marker before the AR
+			// <company> unred — clear a mistakenly-set RED marker before the
+			// recorded liquidation.
 			return &Command{
 				Type: CmdClearRed,
 				Params: map[string]interface{}{
@@ -412,7 +413,7 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		case "liquidate":
-			// <company> liquidate <bid> [<acquirer>]
+			// <company> liquidate <bid> [<acquirer>] — record a 0l sale directly
 			if len(parts) >= 3 {
 				cmd := &Command{
 					Type: CmdLiquidate,
@@ -427,7 +428,9 @@ func ParseCommandParts(parts []string) *Command {
 				return cmd
 			}
 		case "acquire":
-			// <company> acquire <acquirer> <bid>
+			// <company> acquire <acquirer> <bid> — record an acquisition
+			// directly (no 0a-cell requirement; acquisition rounds are played
+			// at the table)
 			if len(parts) >= 4 {
 				return &Command{
 					Type: CmdAcquire,

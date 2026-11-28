@@ -695,7 +695,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Increase share size\n" +
 		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +
-		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark / clear RED for the next AR\n\n" +
+		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark / clear RED (forces liquidation entry)\n\n" +
 		"[green]PRIVATES[-]\n" +
 		"  [aqua]buy[-] [[yellow]COMPANY[-]]               Buy a private at face value (cheapest if omitted)\n" +
 		"  [aqua]closeprivates[-]              Close all privates (they stop paying income)\n\n" +
@@ -714,15 +714,15 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]loan[-] [yellow]n[-]               Take [yellow]n[-] loans ($100 each; [aqua]ln[-])\n" +
 		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans ([aqua]rep[-])\n" +
 		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest due ([aqua]int[-])\n" +
-		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a 0l corporation (AR; [aqua]liq[-])\n" +
-		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a 0a corporation (AR; [aqua]acq[-])\n" +
-		"       max [yellow]n[-] = share size; shared pool 70 (76 with 5+ players)\n" +
-		"       pool-wide rate at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
+		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a RED/0l corporation ([aqua]liq[-])\n" +
+		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a corporation (waterfall; [aqua]acq[-])\n" +
+		"       max [yellow]n[-] = share size; shared pool 70 (14x5 / 4+11x6 brackets)\n" +
+		"       rate frozen at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
 		"[green]M&A[-] (18USA)\n" +
 		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 shares\n" +
 		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (also: merge A B)\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
-		"  [aqua]next[-] [yellow]SR|OR|MA|AR[-]            Advance round\n" +
+		"  [aqua]next[-] [yellow]SR|OR|MA[-]              Advance round (acquisitions: record directly)\n" +
 		"  [aqua]order[-] [yellow]P1 P2 ...[-]             Set stock-round player rotation\n" +
 		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +

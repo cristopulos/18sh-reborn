@@ -324,12 +324,12 @@ func Test18USAParFloatsOnPresidentCert(t *testing.T) {
 		t.Fatal("18USA must not float at par")
 	}
 
-	tc.Execute("Alice buys 1 NYC @100 from NYC") // president, 1 < cert size
+	tc.Execute("Alice buys 1 NYC @100 from NYC") // below the cert size → seat stays vacant
 	tc.Assert().
 		PlayerShares("ALICE", "NYC", 1).
 		PlayerCash("ALICE", 5000-100).
 		CompanyCash("NYC", 100).
-		President("NYC", "ALICE")
+		President("NYC", "")
 	if tc.State().Companies["NYC"].Floated {
 		t.Fatal("a 1-share presidential holding must not float a 10-share corporation")
 	}

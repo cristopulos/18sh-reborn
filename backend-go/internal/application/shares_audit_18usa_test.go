@@ -1,0 +1,302 @@
+package application_test
+
+// Co-located tests for the 2026-11-28 18USA shares/capitalization audit fixes
+// (Agents/2026-11-28-18usa-audit/00-SUMMARY.md): H4, H5, H6, H7, H8a, H8b,
+// M10, M12, M13, M15 and M16. Engine ground truth: tobymao/18xx g_18_usa and
+// g_1817.
+
+import (
+	"strings"
+	"testing"
+
+	"18sh-backend/internal/testutil"
+)
+
+// TestSoldOutBumpSkipsTwoShareCorporations (H4) verifies the engine's
+// `sold_out?` gate `total_shares > 2`: a fully held 2-share corporation never
+// takes the +1 sold-out bump.
+func TestSoldOutBumpSkipsTwoShareCorporations(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+
+	tc.Execute("B&O par 100 2")
+	tc.Execute("Alice buys 1 B&O @100 from B&O")
+	tc.Execute("Bob buys 1 B&O @100 from B&O") // 2 of 2 = 100% player-held
+
+	if held := tc.State().GetTotalSharesHeld("B&O"); held != 2 {
+		t.Fatalf("2-share corporation fully held: got %d shares", held)
+	}
+
+	res := tc.Service().Execute(mustParse(t, "next OR"))
+	tc.Assert().CompanyValue("B&O", 100)
+	for _, effect := range res.Effects {
+		if strings.Contains(effect, "B&O sold out") {
+			t.Fatalf("a 2-share corporation must not get a sold-out bump, got %v", res.Effects)
+		}
+	}
+}
+
+// TestSoldOutCountsPositivePlayerHoldingsOnly (M10) verifies the engine's
+// `player_share_holders.values.select(&:positive?).sum`: an open short neither
+// blocks nor inflates the sold-out test.
+func TestSoldOutCountsPositivePlayerHoldingsOnly(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+	tc.Execute("player Carol 5000")
+
+	tc.Execute("PRR par 100")
+	tc.Execute("Alice buys 6 PRR @100 from PRR")
+	tc.Execute("Bob buys 4 PRR @100 from PRR") // 100% player-held
+	tc.State().Companies["PRR"].Operated = true
+
+	// A net-short player is excluded from the sold-out sum (select positive).
+	tc.Execute("Carol short 2 PRR @100")
+	tc.Assert().TotalShorts("PRR", 2)
+
+	res := tc.Service().Execute(mustParse(t, "next OR"))
+	tc.Assert().CompanyValue("PRR", 105) // still sold out → +1 right
+	found := false
+	for _, effect := range res.Effects {
+		if strings.Contains(effect, "PRR sold out → $105") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("an open short must not block the sold-out bump, got %v", res.Effects)
+	}
+}
+
+// TestCertCoverForFiveSharePresidency (H6) verifies the president certificate
+// of a 5-share corporation (2 shares, 40%) counts as ONE certificate, while a
+// non-president's two shares count as two.
+func TestCertCoverForFiveSharePresidency(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+
+	tc.Execute("PRR par 100 5")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // president certificate
+	tc.Assert().
+		President("PRR", "ALICE").
+		CertCount("ALICE", 1)
+
+	tc.Execute("Alice buys 1 PRR @100 from PRR") // + one plain 20% cert
+	tc.Assert().CertCount("ALICE", 2)
+
+	tc.Execute("Bob buys 2 PRR @100 from PRR") // non-president: two certs
+	tc.Assert().
+		CertCount("BOB", 2).
+		PlayerShares("BOB", "PRR", 2)
+}
+
+// TestMaxOwnershipByShareSize (H7) verifies engine g_1817#size_corporation:
+// 60% for 5/10-share corporations, 100% for 2-share corporations.
+func TestMaxOwnershipByShareSize(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 200000")
+	tc.Execute("player Alice 90000")
+	tc.Execute("player Bob 1000")
+
+	tc.Execute("PRR par 100")
+	tc.Execute("Alice buys 6 PRR @100 from PRR") // exactly 60%
+	tc.Assert().PlayerShares("ALICE", "PRR", 6)
+
+	if tc.ExecuteSilent("Alice buys 1 PRR @100 from PRR") {
+		t.Fatal("a 7th share of a 10-share corporation must exceed the 60% cap")
+	}
+	res := tc.Service().Execute(mustParse(t, "Alice buys 1 PRR @100 from PRR"))
+	if !strings.Contains(res.Message, "max ownership 60%") {
+		t.Errorf("the rejection must name the 60%% cap, got %q", res.Message)
+	}
+
+	// 5-share: 3 of 5 is the cap, the 4th is rejected.
+	tc.Execute("B&O par 100 5")
+	tc.Execute("Alice buys 3 B&O @100 from B&O")
+	if tc.ExecuteSilent("Alice buys 1 B&O @100 from B&O") {
+		t.Error("a 4th share of a 5-share corporation must exceed the 60% cap")
+	}
+
+	// 2-share: 100% is legal.
+	tc.Execute("C&O par 100 2")
+	tc.Execute("Alice buys 2 C&O @100 from C&O")
+	tc.Assert().PlayerShares("ALICE", "C&O", 2)
+}
+
+// TestShortCoverOnBuy (H8a) verifies engine g_1817#process_buy_shares: buying
+// shares of a corporation you are short in closes the short first and only the
+// remainder becomes a long holding (no stacked long + short records).
+func TestShortCoverOnBuy(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+
+	tc.Execute("PRR par 100")
+	tc.State().Companies["PRR"].Operated = true
+
+	tc.Execute("Alice short 2 PRR @100")
+	tc.Assert().PlayerShorts("ALICE", "PRR", 2)
+
+	res := buyResult(t, "Alice buys 1 PRR @100 from PRR", tc)
+	tc.Assert().
+		PlayerShorts("ALICE", "PRR", 1).
+		PlayerShares("ALICE", "PRR", 0)
+	if !strings.Contains(res.Message, "covers 1 PRR") {
+		t.Errorf("a fully covering purchase must say so, got %q", res.Message)
+	}
+
+	res = buyResult(t, "Alice buys 2 PRR @100 from PRR", tc)
+	tc.Assert().
+		PlayerShorts("ALICE", "PRR", 0).
+		PlayerShares("ALICE", "PRR", 1) // cover 1, long 1
+	if !hasEffect(res, "covers 1 PRR short") {
+		t.Errorf("a partial cover must be footnoted, got %v", res.Effects)
+	}
+}
+
+// TestBankShortsCloseAtStockRoundStart (H8b) verifies engine
+// g_1817#close_bank_shorts: the bank's shorts close at the start of a stock
+// round by buying treasury shares at the market price.
+func TestBankShortsCloseAtStockRoundStart(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Carol 5000")
+
+	tc.Execute("PRR par 100")
+	tc.State().Companies["PRR"].Operated = true
+	tc.Execute("Carol short 2 PRR @100")
+
+	// A removed player's shorts move to the bank pool.
+	tc.Execute("remove Carol")
+	tc.Assert().
+		PlayerShorts("CAROL", "PRR", 0).
+		TotalShorts("PRR", 2)
+
+	value := tc.State().Companies["PRR"].Value
+	treasury := tc.State().GetSharesHeld("PRR", "PRR")
+	companyCash := tc.State().Companies["PRR"].Cash
+
+	res := tc.Service().Execute(mustParse(t, "next SR"))
+	tc.Assert().
+		TotalShorts("PRR", 0).
+		CompanyCash("PRR", companyCash+2*value)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != treasury-2 {
+		t.Errorf("treasury after the close: want %d, got %d", treasury-2, held)
+	}
+	found := false
+	for _, effect := range res.Effects {
+		if strings.Contains(effect, "Market closes 2 PRR") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the close must be logged, got %v", res.Effects)
+	}
+}
+
+// TestPresidencyTransferRequiresPresidentCertificate (M12): after a dump the
+// new president must hold at least the president-certificate percentage
+// (engine presidents_percent) — a 10% holder cannot take a 10-share seat.
+func TestPresidencyTransferRequiresPresidentCertificate(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+
+	tc.Execute("PRR par 100 Alice")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // president certificate
+	tc.Execute("Bob buys 1 PRR @100 from PRR")
+
+	tc.Execute("Alice sells 2 PRR @100") // Alice 0, Bob 1 (10%)
+	tc.Assert().
+		PlayerShares("ALICE", "PRR", 0).
+		President("PRR", "ALICE") // 1 share is below the 2-share certificate
+
+	// Once Bob also holds the certificate the seat transfers.
+	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Assert().President("PRR", "BOB")
+}
+
+// TestVacantPresidencyRequiresCertificate (M13): a vacant seat is awarded only
+// with the president certificate, not with any first purchase.
+func TestVacantPresidencyRequiresCertificate(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+	tc.Execute("player Carol 5000")
+
+	// 10-share: 2 shares.
+	tc.Execute("PRR par 100")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Assert().President("PRR", "")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Assert().President("PRR", "ALICE")
+
+	// 5-share: 2 shares (40%).
+	tc.Execute("B&O par 100 5")
+	tc.Execute("Bob buys 1 B&O @100 from B&O")
+	tc.Assert().President("B&O", "")
+	tc.Execute("Bob buys 1 B&O @100 from B&O")
+	tc.Assert().President("B&O", "BOB")
+
+	// 2-share: 1 share (50%).
+	tc.Execute("C&O par 100 2")
+	tc.Execute("Carol buys 1 C&O @100 from C&O")
+	tc.Assert().President("C&O", "CAROL")
+}
+
+// TestDividendCommandMovesPrice (M16): `PRR div N` / `PRR half N` must apply
+// the same dividend price movement as the equivalent `revenue` decision.
+func TestDividendCommandMovesPrice(t *testing.T) {
+	newContext := func() *testutil.Context {
+		tc := testutil.NewContext(t)
+		tc.Execute("variant 18USA")
+		tc.Execute("banksize 50000")
+		tc.Execute("player Alice 5000")
+		tc.Execute("PRR par 100")
+		tc.Execute("Alice buys 2 PRR @100 from PRR") // treasury $200, floated
+		return tc
+	}
+
+	t.Run("full dividend", func(t *testing.T) {
+		div := newContext()
+		div.Execute("PRR dividends 100")
+
+		rev := newContext()
+		rev.Execute("PRR revenue 100 dividend")
+
+		want := rev.State().Companies["PRR"].Value
+		if want == 100 {
+			t.Fatalf("the revenue path must move the price, got $%d", want)
+		}
+		div.Assert().CompanyValue("PRR", want)
+	})
+
+	t.Run("half dividend", func(t *testing.T) {
+		halb := newContext()
+		halb.Execute("PRR halfdividends 100")
+
+		rev := newContext()
+		rev.Execute("PRR revenue 100 half")
+
+		want := rev.State().Companies["PRR"].Value
+		if want == 100 {
+			t.Fatalf("the revenue path must move the price, got $%d", want)
+		}
+		halb.Assert().CompanyValue("PRR", want)
+	})
+}

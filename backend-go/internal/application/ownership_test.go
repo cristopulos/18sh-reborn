@@ -13,8 +13,10 @@ import (
 )
 
 // Test18USAConversionSharesOwnedByCompany verifies that the 18USA 2→5
-// conversion's three new 20% shares are possessed by the company itself and
-// can be bought from the company treasury.
+// conversion's new 20% shares are possessed by the company itself and can be
+// bought from the company treasury. With both 50% certificates sold, the
+// president certificate becomes 40% (2 shares) and the remaining 2 shares are
+// issued to the treasury.
 func Test18USAConversionSharesOwnedByCompany(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -31,13 +33,13 @@ func Test18USAConversionSharesOwnedByCompany(t *testing.T) {
 	tc.Execute("next MA")
 	tc.Execute("PRR convert")
 
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 3 {
-		t.Fatalf("conversion must leave the 3 new shares with the company, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
+		t.Fatalf("conversion must leave the 2 new 20%% shares with the company, got %d", held)
 	}
 	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
 		t.Errorf("conversion must not put shares in the bank pool, got %d", pool)
 	}
-	if avail := tc.State().GetAvailableShares("PRR"); avail != 3 {
+	if avail := tc.State().GetAvailableShares("PRR"); avail != 2 {
 		t.Errorf("company-held shares must be buyable, available = %d", avail)
 	}
 
@@ -52,8 +54,8 @@ func Test18USAConversionSharesOwnedByCompany(t *testing.T) {
 	tc.Assert().
 		PlayerShares("CAROL", "PRR", 1).
 		CompanyCash("PRR", 2*100+100) // the two 2-share par purchases + this one
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
-		t.Errorf("company-held shares after the buy: want 2, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 1 {
+		t.Errorf("company-held shares after the buy: want 1, got %d", held)
 	}
 }
 

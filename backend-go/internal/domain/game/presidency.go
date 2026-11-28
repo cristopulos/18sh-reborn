@@ -15,6 +15,18 @@ import "sort"
 // holdings, not from this percentage.
 const PresidentSecurePercent = 60
 
+// PresidentCertShares returns the number of shares in a corporation's
+// president certificate: 2 shares for 5- and 10-share corporations (40% / 20%)
+// and 1 share for a 2-share corporation (50%). This is the engine's
+// `Corporation#presidents_percent` expressed in shares — the minimum holding a
+// player needs to take (or keep) the presidency.
+func PresidentCertShares(shareSize int) int {
+	if shareSize <= 2 {
+		return 1
+	}
+	return 2
+}
+
 // UpdateSecurity recomputes the president-security flag for a company.
 //
 // A presidency is SECURE when no single buyer could take the seat in a
@@ -53,11 +65,13 @@ func (s *State) UpdateSecurity(company string) bool {
 	return true
 }
 
-// MayTransferPresidency applies the tracker-scope transfer rule: the seat
-// moves when another single player holds strictly more shares than the
-// president. The same condition makes the seat insecure (see UpdateSecurity),
-// so no separate percentage gate is needed — a president who holds strictly
-// more than the buyable stock and than every other player keeps the seat.
+// MayTransferPresidency applies the engine's transfer rule: the seat moves
+// when another single player holds strictly more shares than the president
+// (ties keep the seat) AND that player holds at least the president
+// certificate (`presidents_percent`: 40% of a 5-share, 20% of a 10-share, 50%
+// of a 2-share corporation). Without the floor a 20% holder of a 5-share
+// corporation would be handed a 40% presidency. When no candidate qualifies
+// the seat stays with the current president.
 // Returns the new president when a transfer is due.
 func (s *State) MayTransferPresidency(company string) (string, bool) {
 	comp := s.Companies[company]
@@ -84,6 +98,10 @@ func (s *State) MayTransferPresidency(company string) (string, bool) {
 		}
 	}
 	if bestName == "" {
+		return "", false
+	}
+	if bestHolding < PresidentCertShares(comp.ShareSize) {
+		// The leading holder cannot hold the president certificate.
 		return "", false
 	}
 	return bestName, true

@@ -213,11 +213,13 @@ func TestEndOfSRMarketAdjustments(t *testing.T) {
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 12000")
 	tc.Execute("player Alice 2000")
+	tc.Execute("player Bob 2000")
 	tc.Execute("PRR par 50")
 	tc.Execute("PRR float 0 10")
 
-	// Alice owns all 10, then sells 2 into the pool
-	tc.Execute("Alice buys 10 PRR @50 from PRR")
+	// Two holders fill the 10 shares (60% cap), then Alice sells 2 into the pool.
+	tc.Execute("Alice buys 6 PRR @50 from PRR")
+	tc.Execute("Bob buys 4 PRR @50 from PRR")
 	tc.Assert().CompanyCash("PRR", 500) // incremental capitalization at par
 	tc.Execute("Alice sells 2 PRR @50")
 
@@ -234,24 +236,147 @@ func TestEndOfSRMarketAdjustments(t *testing.T) {
 	tc.Assert().CompanyValue("PRR", 44)
 }
 
-// TestEndOfSRPoolFloorAtLiquidation verifies the clamp at column 0.
-func TestEndOfSRPoolFloorAtLiquidation(t *testing.T) {
+// TestNormalMovementStopsAtAcquisition verifies the normal-movement floor: the
+// three 0a cells (indices 1–3) accept movement, 0l (index 0) does not, and each
+// step is absorbed independently.
+func TestNormalMovementStopsAtAcquisition(t *testing.T) {
+	ops := game.ProfileFor("18USA").Ops()
+	if !ops.Valid() {
+		t.Fatal("18USA must resolve to a market")
+	}
+
+	// 0l refuses normal movement; 0a accepts it.
+	if game.MarketCellAt(0).NormalMovement() {
+		t.Error("0l must refuse normal movement")
+	}
+	for _, idx := range []int{1, 2, 3} {
+		if !game.MarketCellAt(idx).NormalMovement() {
+			t.Errorf("0a cell %d must accept normal movement", idx)
+		}
+	}
+
+	cases := []struct {
+		from, spaces, want int
+	}{
+		{1, 1, 1}, // 1-left from 0a@1 stays at 0a
+		{1, 5, 1}, // longer slide is absorbed step by step
+		{2, 1, 1}, // 0a@2 → 0a@1
+		{2, 2, 1}, // second step would enter 0l → absorbed
+		{3, 9, 1}, // 0a@3 → floor 0a@1
+		{4, 1, 3}, // $42 → 0a@3 (a real move)
+		{8, 7, 1}, // $50 → 0a@1
+		{8, 8, 1}, // never into 0l
+	}
+	for _, c := range cases {
+		if got := ops.Left(c.from, c.spaces); got != c.want {
+			t.Errorf("left %d from %d: want %d, got %d", c.spaces, c.from, c.want, got)
+		}
+		if got := ops.Move(c.from, game.MoveLeft, c.spaces); got != c.want {
+			t.Errorf("Move left %d from %d: want %d, got %d", c.spaces, c.from, c.want, got)
+		}
+	}
+
+	// A forced move is the only way into 0l.
+	if got := ops.MoveForced(1, game.MoveLeft, 1); got != 0 {
+		t.Errorf("forced left from 0a must reach 0l, got %d", got)
+	}
+	if got := ops.MoveForced(8, game.MoveLeft, 20); got != 0 {
+		t.Errorf("forced long slide must reach 0l, got %d", got)
+	}
+
+	// Rightward movement still clamps to the last printed cell.
+	if got := ops.Right(69, 5); got != 69 {
+		t.Errorf("right from the top cell must clamp at 69, got %d", got)
+	}
+}
+
+// TestEndOfSRPoolFloorAtAcquisition verifies an end-of-SR pool drop that
+// overshoots the row stops at the 0a acquisition floor: 0a prints $0 but is
+// not liquidation, so the corporation keeps operating and stays acquirable.
+func TestEndOfSRPoolFloorAtAcquisition(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 12000")
 	tc.Execute("player Alice 2000")
+	tc.Execute("player Bob 2000")
 	tc.Execute("PRR par 50")
 	tc.Execute("PRR float 0 10")
 
-	// All 10 shares sold into the pool → 20 left: col 8 → col 0 (clamped)
-	tc.Execute("Alice buys 10 PRR @50 from PRR")
-	tc.Execute("Alice sells 10 PRR @50")
+	// All 10 shares sold into the pool → 20 left: col 8 → absorbed at col 1 (0a).
+	tc.Execute("Alice buys 6 PRR @50 from PRR")
+	tc.Execute("Bob buys 4 PRR @50 from PRR")
+	tc.Execute("Alice sells 6 PRR @50")
+	tc.Execute("Bob sells 4 PRR @50")
 	tc.Execute("next OR")
-	tc.Assert().CompanyValue("PRR", 0)
 
-	// Further SR exits stay at the floor
+	comp := tc.State().Companies["PRR"]
+	if comp.MarketPos != 1 {
+		t.Fatalf("pool drop must stop at 0a (index 1), got index %d", comp.MarketPos)
+	}
+	if comp.Status == game.CompanyStatusRed {
+		t.Fatalf("a corporation on 0a must not be RED, got status %q", comp.Status)
+	}
+	tc.Assert().CompanyValue("PRR", 0) // 0a prints $0, like 0l
+
+	// Further SR exits stay at the 0a floor — never a liquidation slide.
 	tc.Execute("next SR")
 	tc.Execute("next OR")
+	if comp.MarketPos != 1 {
+		t.Fatalf("repeat pool drop must stay at 0a, got index %d", comp.MarketPos)
+	}
+	if comp.Status == game.CompanyStatusRed {
+		t.Fatalf("repeat pool drop must not RED the corporation, got status %q", comp.Status)
+	}
+}
+
+// TestLoanDrawsPoolAtAcquisition verifies repeated loan draws (−2 each) pool up
+// at 0a without manufacturing a liquidation: the 0l clamp bug is gone.
+func TestLoanDrawsPoolAtAcquisition(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("PRR par 50") // col 8
+
+	want := []int{6, 4, 2, 1, 1, 1}
+	for i, pos := range want {
+		tc.Execute("PRR loan 1")
+		comp := tc.State().Companies["PRR"]
+		if comp.MarketPos != pos {
+			t.Fatalf("after %d loans: want index %d, got %d", i+1, pos, comp.MarketPos)
+		}
+		if comp.Status == game.CompanyStatusRed {
+			t.Fatalf("after %d loans: normal movement must not RED the corporation", i+1)
+		}
+	}
+	tc.Assert().CompanyLoans("PRR", 6)
+}
+
+// TestWithheldDividendAtAcquisitionStays verifies a withheld dividend (−1) on
+// 0a is absorbed there and does not slide into 0l.
+func TestWithheldDividendAtAcquisitionStays(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("PRR par 50")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("Alice buys 6 PRR @50 from PRR")
+
+	tc.Execute("PRR loan 3") // col 8 → col 2
+	tc.Execute("PRR loan 1") // −2 absorbed at col 1 (0a)
+	comp := tc.State().Companies["PRR"]
+	if comp.MarketPos != 1 {
+		t.Fatalf("setup: want 0a (index 1), got %d", comp.MarketPos)
+	}
+
+	tc.Execute("PRR revenue 0 keep") // withheld → 1 left, absorbed at 0a
+	if comp.MarketPos != 1 {
+		t.Fatalf("withheld dividend on 0a must stay at 0a, got index %d", comp.MarketPos)
+	}
+	if comp.Status == game.CompanyStatusRed {
+		t.Fatalf("withheld dividend must not RED the corporation, got %q", comp.Status)
+	}
 	tc.Assert().CompanyValue("PRR", 0)
 }
 

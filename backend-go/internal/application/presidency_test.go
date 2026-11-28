@@ -20,9 +20,12 @@ func TestPresidentAssignmentMarketPath(t *testing.T) {
 	tc.Assert().President("PRR", "ALICE")
 	tc.Execute("PRR float 0 10")
 
-	// The first IPO buyer takes a vacant seat.
+	// The first buyer of the president certificate takes a vacant seat; a
+	// 1-share buy of a 10-share corporation does not (M13).
 	tc.Execute("B&O par 100")
 	tc.Execute("B&O float 0 10")
+	tc.Assert().President("B&O", "")
+	tc.Execute("Bob buys 1 B&O @100 from B&O")
 	tc.Assert().President("B&O", "")
 	tc.Execute("Bob buys 1 B&O @100 from B&O")
 	tc.Assert().President("B&O", "BOB")

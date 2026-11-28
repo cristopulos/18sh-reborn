@@ -8,7 +8,7 @@ package game
 // shared pool is 70 loans for EVERY player count (2–4p: 14 brackets × 5; 5+p:
 // first bracket 4 then 11 × 6); taking a loan moves the price 2 left and
 // repaying moves it 2 right; interest is charged in $5 steps as the pool is
-// drawn down.
+// drawn down, at the rate frozen when the operating round began.
 
 const (
 	// LoanValue is the face value of one loan.
@@ -74,6 +74,10 @@ func LoanBrackets(playerCount int) []int {
 // effective player count, and mirrors the current rate onto the legacy
 // InterestRate field so the two can never disagree. It must run after every
 // change to LoansTaken or PlayerCount.
+//
+// The rate written here is the live bracket rate. During an operating round the
+// charged rate is the one frozen in ORInterestRate instead — see
+// FreezeORInterestRate and FrozenInterestRate.
 func (s *State) RefreshLoanState() {
 	playerCount := s.PlayerCountForLimit()
 
@@ -115,6 +119,37 @@ func (s *State) RefreshLoanState() {
 		Brackets:        brackets,
 	}
 	s.InterestRate = rate
+}
+
+// FreezeORInterestRate captures the live bracket rate as the rate for the
+// operating round that is starting, and returns it. The freeze mirrors 18xx's
+// `@interest_fixed = interest_rate` in `operating_round` (g_1817/game.rb:342-344,
+// also in g_18_usa): the rate does not move again until the stock round clears
+// it, even when loans drawn during the OR push the pool into a higher bracket.
+func (s *State) FreezeORInterestRate() int {
+	s.ORInterestRate = LoanInterestRate(s.LoansTaken, s.PlayerCountForLimit())
+	return s.ORInterestRate
+}
+
+// ClearORInterestRate drops the frozen OR rate; the next operating round
+// freezes a fresh one from the then-current bracket.
+func (s *State) ClearORInterestRate() {
+	s.ORInterestRate = 0
+}
+
+// FrozenInterestRate returns the per-loan interest rate in force for the
+// current operating round: the rate frozen at OR start when one is set,
+// otherwise the live bracket rate (pre-OR commands — stock round, first setup —
+// and legacy saves loaded mid-round).
+//
+// Interest math must call this rather than reading InterestRate/LoanState.Rate,
+// which are re-derived from LoansTaken after every draw and so do not represent
+// what an in-progress OR charges.
+func (s *State) FrozenInterestRate() int {
+	if s.ORInterestRate > 0 {
+		return s.ORInterestRate
+	}
+	return LoanInterestRate(s.LoansTaken, s.PlayerCountForLimit())
 }
 
 // MaxLoansFor returns the per-company loan cap: one per share (2/5/10), plus

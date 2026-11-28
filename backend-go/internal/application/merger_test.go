@@ -39,8 +39,10 @@ func TestTwoShareCorporation(t *testing.T) {
 	}
 }
 
-// TestConvertTwoToFiveShares verifies the 2→5 conversion: three new 20% shares
-// to the company's own stock, price unchanged, president kept.
+// TestConvertTwoToFiveShares verifies the 2→5 conversion re-denominates the
+// president certificate to 40% (2 of 5 shares), keeps the other holders' counts,
+// and issues the remaining 20% shares to the company's own stock. Price
+// unchanged (g_1817#convert, `when 2`).
 func TestConvertTwoToFiveShares(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -58,17 +60,17 @@ func TestConvertTwoToFiveShares(t *testing.T) {
 	}
 
 	tc.Execute("next MA")
-	tc.Assert().Round("MA").CompanyValue("PRR", 105) // sold out (100%) → +1 right at the SR→MA transition
+	tc.Assert().Round("MA").CompanyValue("PRR", 100) // no sold-out bump for a 2-share corporation
 
 	tc.Execute("PRR convert")
 	tc.Assert().
 		CompanyShareSize("PRR", 5).
-		CompanyValue("PRR", 105). // price unchanged by the conversion
+		CompanyValue("PRR", 100). // price unchanged by the conversion
 		President("PRR", "ALICE").
-		PlayerShares("ALICE", "PRR", 1).
-		PlayerShares("BOB", "PRR", 1)
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 3 {
-		t.Errorf("expected 3 new 20%% company-held shares, got %d", held)
+		PlayerShares("ALICE", "PRR", 2). // the 50% president cert becomes the 40% (2-of-5) cert
+		PlayerShares("BOB", "PRR", 1)    // the other 50% cert is one 20% share of the new size
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
+		t.Errorf("expected 2 new 20%% company-held shares, got %d", held)
 	}
 	// Total share records still add up to the share size.
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 5 {
@@ -76,8 +78,39 @@ func TestConvertTwoToFiveShares(t *testing.T) {
 	}
 }
 
-// TestConvertFiveToTenShares verifies the 5→10 conversion: counts double, the
-// price halves and re-snaps, and the company's own stock is doubled too.
+// TestConvertTwoToFivePresidentCert covers the engine's normal 2→5 shape: the
+// president holds the only sold certificate (1 of 2 shares, the other still in
+// the company treasury). The president ends at 40% (2 of 5) and exactly 3 × 20%
+// shares sit in the company treasury; the price does not move.
+func TestConvertTwoToFivePresidentCert(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 2")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+
+	tc.Execute("next MA")
+	tc.Execute("PRR convert")
+
+	tc.Assert().
+		CompanyShareSize("PRR", 5).
+		CompanyValue("PRR", 100). // conversion never moves the price
+		President("PRR", "ALICE").
+		PlayerShares("ALICE", "PRR", 2) // 40% president certificate
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 3 {
+		t.Errorf("expected 3 × 20%% shares in the company treasury, got %d", held)
+	}
+	if total := tc.State().GetTotalSharesHeld("PRR"); total != 5 {
+		t.Errorf("expected 5 total shares, got %d", total)
+	}
+}
+
+// TestConvertFiveToTenShares verifies the 5→10 conversion is an ISSUANCE, not a
+// split: holder counts are unchanged (each 20% certificate becomes a 10%
+// certificate), 5 new 10% shares go to the company treasury and the price is
+// unchanged (g_1817#convert, `when 5`).
 func TestConvertFiveToTenShares(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -94,15 +127,22 @@ func TestConvertFiveToTenShares(t *testing.T) {
 
 	tc.Assert().
 		CompanyShareSize("PRR", 10).
-		CompanyValue("PRR", 50). // halved and re-snapped to the $50 cell
-		PlayerShares("ALICE", "PRR", 4).
-		PlayerShares("BOB", "PRR", 4).
-		CertCount("ALICE", 3) // 4 shares, president cert covers 2 → 3 certs
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
-		t.Errorf("expected the single old unsold share to become 2 company-held, got %d", held)
+		CompanyValue("PRR", 100).        // the price is kept — never halved
+		PlayerShares("ALICE", "PRR", 2). // 40% → 20%: the count does not double
+		PlayerShares("BOB", "PRR", 2).
+		CertCount("ALICE", 1) // president cert covers 2 shares of the 10-share size
+
+	// 1 old unsold share + 5 new 10% shares in the company treasury.
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 6 {
+		t.Errorf("expected 6 company-held shares (1 old + 5 issued), got %d", held)
 	}
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 10 {
 		t.Errorf("expected 10 total shares, got %d", total)
+	}
+	// Percentages halve: Alice and Bob held 40% each of the 5-share company and
+	// hold 20% each of the 10-share company, with 60% in the company treasury.
+	if pct := tc.State().GetSharesHeld("ALICE", "PRR") * 100 / tc.State().Companies["PRR"].ShareSize; pct != 20 {
+		t.Errorf("Alice's percentage must halve to 20%%, got %d%%", pct)
 	}
 }
 
@@ -129,13 +169,13 @@ func TestMergeTwoPlusTwo(t *testing.T) {
 	aliceCash, bobCash := 4800, 4800 // 5000 − 200 of par purchases
 
 	tc.Execute("next MA")
-	// Both 2-share corporations are 100% player-held → each takes the sold-out
-	// +1 right at the SR→MA transition before the merger sums the prices.
+	// A 2-share corporation never takes the sold-out bump (engine
+	// g_1817#sold_out?: `total_shares > 2`), so both prices stay at $100.
 	tc.Execute("merge PRR + B&O")
 
 	tc.Assert().
 		CompanyShareSize("B&O", 5).
-		CompanyValue("B&O", 210). // $105 + $105 snapped down
+		CompanyValue("B&O", 200). // $100 + $100 snapped down
 		CompanyStatus("PRR", "LIQUIDATED").
 		CompanyStatus("B&O", "").
 		PlayerCash("ALICE", aliceCash). // no cash compensation in a 1-for-1 conversion
@@ -156,38 +196,49 @@ func TestMergeTwoPlusTwo(t *testing.T) {
 }
 
 // TestMergeFivePlusFive verifies the 5+5→10 merger: average price snapped down,
-// 1-for-1 exchange, and the acting player taking the survivor presidency.
+// 1-for-1 exchange, and the presidency going to the LARGEST holder of the
+// survivor — not the priority-deal player (engine g_1817#migrate_shares).
 func TestMergeFivePlusFive(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 50000")
-	// Registration order sets priority: BOB acts in the M&A round.
+	// Registration order sets priority: CAROL acts in the M&A round, but the
+	// presidency must follow the merged holdings, not the priority deal.
+	tc.Execute("player Carol 5000")
 	tc.Execute("player Bob 5000")
 	tc.Execute("player Alice 5000")
 
-	tc.Execute("PRR par 100")
+	// A player may hold at most 60% of a 5-share corporation, so each company
+	// is filled by more than one holder.
+	tc.Execute("PRR par 100 Bob")
 	tc.Execute("PRR float 0 5")
-	tc.Execute("B&O par 100")
+	tc.Execute("B&O par 100 Alice")
 	tc.Execute("B&O float 0 5")
-	tc.Execute("Bob buys 5 PRR @100 from PRR")
+	tc.Execute("Bob buys 3 PRR @100 from PRR")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Execute("Carol buys 1 PRR @100 from PRR")
 	tc.Execute("Alice buys 3 B&O @100 from B&O")
 	tc.Execute("Bob buys 2 B&O @100 from B&O")
 	tc.Assert().President("B&O", "ALICE").Secure("B&O", true)
 
 	tc.Execute("next MA")
-	// PRR (Bob 5/5) and B&O (Alice 3 + Bob 2 = 5/5) are both sold out → each
-	// +1 right (100 → 105) before the merger averages the prices.
+	// PRR (3 + 1 + 1) and B&O (3 + 2) are both 100% player-held → each takes
+	// the sold-out +1 right (100 → 105) before the merger averages the prices.
 	tc.Execute("merge PRR B&O")
 
 	tc.Assert().
 		CompanyShareSize("B&O", 10).
 		CompanyValue("B&O", 105). // avg(105, 105)
-		PlayerShares("ALICE", "B&O", 3).
-		PlayerShares("BOB", "B&O", 7).
-		President("B&O", "BOB"). // acting player holds more
+		PlayerShares("ALICE", "B&O", 4).
+		PlayerShares("BOB", "B&O", 5).
+		PlayerShares("CAROL", "B&O", 1).
+		President("B&O", "BOB"). // Bob holds 5 (largest); Carol's priority deal is irrelevant
 		CompanyStatus("PRR", "LIQUIDATED")
 	if total := tc.State().GetTotalSharesHeld("B&O"); total != 10 {
 		t.Errorf("expected 10 total shares after the merger, got %d", total)
+	}
+	if tc.State().PriorityDeal != "CAROL" {
+		t.Errorf("priority deal should remain Carol's, got %q", tc.State().PriorityDeal)
 	}
 }
 

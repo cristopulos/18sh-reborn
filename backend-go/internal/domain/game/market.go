@@ -34,6 +34,15 @@ type MarketCell struct {
 	Acquisition bool // 0a
 }
 
+// NormalMovement reports whether ordinary (non-forced) price movement may enter
+// this cell. It mirrors 18xx `SharePrice#normal_movement?` (`@type !=
+// :liquidation`): only the liquidation cell (18USA `0l`, index 0) refuses
+// entry — the three acquisition cells (`0a`, indices 1–3) accept normal
+// movement and are therefore the effective floor for loans, withheld
+// dividends and pool drops. 0l is entered only by a forced liquidation jump
+// (`StockMarket#move(..., force: true)`).
+func (c MarketCell) NormalMovement() bool { return !c.Liquidation }
+
 // MarketCells is the exact 18USA market row (columns 0–69).
 var MarketCells = []MarketCell{
 	// col 0-19: 0l, 0a×3, then 42…90
@@ -129,7 +138,9 @@ func MarketCellValue(idx int) int {
 }
 
 // MoveIndex moves a market position by spaces (right positive, left negative)
-// and clamps to the row bounds.
+// and clamps to the raw row bounds. It is the arithmetic helper only: normal
+// price movement must go through LinearMarket.Move, which refuses to enter a
+// cell where NormalMovement is false (0l).
 func MoveIndex(idx, spaces int) int {
 	idx += spaces
 	if idx < MarketMinIndex {

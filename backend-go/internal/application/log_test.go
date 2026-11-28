@@ -285,7 +285,7 @@ func TestTrackerFeedbackDoesNotEchoAction(t *testing.T) {
 		effect []string
 	}{
 		{"DRG done", "DRG done for OR 1.1", nil},
-		{"DRG red", "DRG marked RED", []string{"liquidation pending — resolve in the Acquisition Round"}},
+		{"DRG red", "DRG marked RED", []string{"liquidation pending — record it directly with `<CO> liquidate <bid> [<buyer>]`"}},
 		{"DRG unred", "DRG RED marker cleared", nil},
 	}
 	for _, c := range cases {

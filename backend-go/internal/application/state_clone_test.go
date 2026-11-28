@@ -45,6 +45,9 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.CertCounts = map[string]int{"ALICE": 6, "BOB": 5}
 	s.LoansTaken = 4
 	s.InterestRate = 15
+	// The OR-start frozen rate is a separate field: 10 here so a dropped Clone
+	// line cannot be masked by InterestRate's value.
+	s.ORInterestRate = 10
 	// Derive the broadcast loan block from the fixture's LoansTaken/PlayerCount.
 	// This also mirrors InterestRate onto LoanState.Rate (5 for 4 loans @ 3p).
 	s.RefreshLoanState()

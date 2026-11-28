@@ -35,24 +35,47 @@ func TestShortValidationBranches(t *testing.T) {
 		tc.Assert().PlayerShorts("ALICE", "PRR", 1)
 	})
 
-	t.Run("max 5 open shorts per company", func(t *testing.T) {
+	t.Run("open shorts capped below the share size", func(t *testing.T) {
 		tc := testutil.NewContext(t)
-		tc.Execute("player Alice 1000")
-		tc.Execute("player Bob 1000")
-		tc.Execute("player Charlie 1000")
+		tc.Execute("variant 18USA")
+		tc.Execute("player Alice 2000")
+		tc.Execute("player Bob 2000")
+		tc.Execute("player Charlie 2000")
+		tc.Execute("PRR par 100")
 		tc.Execute("PRR float 0 10")
+		tc.Execute("PRR revenue 10 keep")
+
+		// 10-share company: at most 9 open shorts (engine `shorts < total_shares`).
+		tc.Execute("Alice short 4 PRR @100")
+		tc.Execute("Bob short 4 PRR @100")
+		tc.Execute("Charlie short 1 PRR @100")
+		tc.Assert().TotalShorts("PRR", 9)
+
+		// The 10th short must fail.
+		if tc.ExecuteSilent("Charlie short 1 PRR @100") {
+			t.Error("a 10-share company can hold at most 9 shorts")
+		}
+		tc.Assert().TotalShorts("PRR", 9)
+	})
+
+	t.Run("5-share company caps at four shorts", func(t *testing.T) {
+		tc := testutil.NewContext(t)
+		tc.Execute("variant 18USA")
+		tc.Execute("player Alice 2000")
+		tc.Execute("player Bob 2000")
+		tc.Execute("player Charlie 2000")
+		tc.Execute("PRR par 100")
+		tc.Execute("PRR float 0 5")
 		tc.Execute("PRR revenue 10 keep")
 
 		tc.Execute("Alice short 2 PRR @100")
 		tc.Execute("Bob short 2 PRR @100")
-		tc.Execute("Charlie short 1 PRR @100")
-		tc.Assert().TotalShorts("PRR", 5)
+		tc.Assert().TotalShorts("PRR", 4)
 
-		// A 6th short (even 1 more) must fail.
-		if tc.ExecuteSilent("Alice short 1 PRR @100") {
-			t.Error("6th short should be rejected")
+		if tc.ExecuteSilent("Charlie short 1 PRR @100") {
+			t.Error("a 5-share company can hold at most 4 shorts")
 		}
-		tc.Assert().TotalShorts("PRR", 5)
+		tc.Assert().TotalShorts("PRR", 4)
 	})
 
 	t.Run("shorter must hold zero shares", func(t *testing.T) {

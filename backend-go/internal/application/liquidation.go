@@ -1,24 +1,28 @@
 // internal/application/liquidation.go
 //
-// 18USA liquidation & acquisition (Acquisition Round). Handlers live here to
+// 18USA liquidation & acquisition, recorded directly. Handlers live here to
 // keep game_service.go navigable; dispatch stays in executeCommand.
+//
+// The Acquisition Round (AR) was removed from the app on 2026-11-28: the table
+// plays the acquisition round physically and the operator records each result
+// with `acquire`, `liquidate`, `red` / `unred`. There is no AR round type in the
+// round flow and no `next AR` transition.
 //
 // Rules model (source: tobymao/18xx g_1817 machinery inherited by g_18_usa):
 //
-//   - RED is derived from reaching 0l and is sticky: ordinary price movement
-//     (sales, loan draws, pool drops) may slide a corporation onto 0l, which
-//     sets RED; moving back off 0l does NOT clear it. Only the AR waterfall,
-//     the liquidation reset, or an explicit tracker `unred` clears the marker.
-//     A manual `<CO> red` override marks any corporation RED for mechanics the
-//     tracker cannot infer; the next AR resolves it through the same waterfall.
+//   - RED is derived from reaching 0l and is sticky: only a forced liquidation
+//     (interest failure, bankruptcy, the `<CO> red` override) can put a token on
+//     0l — ordinary price movement (sales, loan draws, pool drops) stops at 0a.
+//     Moving back off 0l does NOT clear RED. Only the liquidation reset or an
+//     explicit tracker `unred` clears the marker.
 //   - Modelable triggers: interest that cannot be paid even after taking the
-//     maximum loans (T2), president bankruptcy (T4), and an organic 0l slide.
-//     Trainless and missing-station triggers (T1/T3) cannot fire in this
-//     tracker; the manual marker covers other table mechanics.
-//   - A liquidation/acquisition settles the whole corporation in the
-//     Acquisition Round: cash → pot (0l) or buyer (0a), loans → pot (0l) or
-//     buyer (0a), privates transferred/closed, and a player-only final
-//     dividend paid from the debt-free remainder (0l) or the bid (0a).
+//     maximum loans (T2), president bankruptcy (T4), and the manual `red`
+//     override. Trainless and missing-station triggers (T1/T3) cannot fire in
+//     this tracker; the manual marker covers other table mechanics.
+//   - A liquidation/acquisition settles the whole corporation when recorded:
+//     cash → pot (0l) or buyer (0a), loans → pot (0l) or buyer (0a), privates
+//     transferred/closed, and a player-only final dividend paid from the
+//     debt-free remainder (0l) or the bid (0a).
 //
 // Documented simplifications (see Agents/2026-11-28-liquidation-acquisition-
 // spec/spec.md R6):
@@ -37,8 +41,9 @@
 //  8. Shorts in the target are extinguished with no payment.
 //  9. Corporate privates transfer to a named acquirer; on the bank path they
 //     close with the shell.
-//  10. Market movement may reach 0l organically (the leftmost 0a cell is not a
-//     floor); the manual red/unred marker is a tracker-only override.
+//  10. Normal market movement stops at 0a; only the forced path (interest
+//     failure, bankruptcy, the manual red marker) puts a token on 0l. The
+//     manual red/unred marker is a tracker-only override.
 //  11. Interest auto-draws loans before giving up (T2).
 //  12. Acquired loans above the buyer's cap are auto-repaid only while the
 //     buyer has cash; any remainder stays and drops the price 2 each
@@ -64,21 +69,21 @@ import (
 	"18sh-backend/internal/domain/game"
 )
 
-// requireARRound gates liquidation/acquisition on the 18USA Acquisition Round.
-func (gs *GameService) requireARRound() *game.Result {
+// requireLiquidationVariant gates liquidation/acquisition commands on an
+// 18USA-style profile. The Acquisition Round no longer exists in the tracker
+// (user decision 2026-11-28): acquisition rounds are played physically at the
+// table and the resulting acquisition/liquidation is recorded directly here.
+func (gs *GameService) requireLiquidationVariant() *game.Result {
 	if !gs.rules().LiquidationEnabled {
 		return game.NewResult(false, "Liquidation and acquisition are only available in 18USA", false)
-	}
-	if gs.state.Round != game.RoundAR {
-		return game.NewResult(false, "Liquidation and acquisition happen in the Acquisition round (use: next AR)", false)
 	}
 	return nil
 }
 
 // markCompanyRed is the tracker's manual liquidation override: some table
 // mechanics can force liquidation without the modelable interest/bankruptcy
-// triggers. It sets exactly the marker the organic 0l inference sets, so the
-// existing Acquisition Round waterfall processes the company unchanged.
+// triggers. It sets exactly the marker the forced 0l path sets, so a later
+// recorded `liquidate` processes the company unchanged.
 func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Result {
 	if !gs.rules().LiquidationEnabled {
 		return game.NewResult(false, "RED/liquidation is only available in 18USA", false)
@@ -100,7 +105,7 @@ func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Resul
 	// Main = the action (marking RED); the effect carries only the consequence.
 	res := game.NewResult(true, fmt.Sprintf("%s marked RED", company), true)
 	res.Actor = company
-	res.Effects = []string{"liquidation pending — resolve in the Acquisition Round"}
+	res.Effects = []string{"liquidation pending — record it directly with `<CO> liquidate <bid> [<buyer>]`"}
 	return res
 }
 
@@ -130,7 +135,7 @@ func (gs *GameService) clearCompanyRed(params map[string]interface{}) *game.Resu
 	return res
 }
 
-// liquidateCompany settles a 0l corporation in the Acquisition Round.
+// liquidateCompany settles a 0l corporation, recorded directly.
 //
 // pot = treasury + winning bid; loans (×$100) are paid from the pot first, then
 // the remainder is paid to the players as a final dividend. If loans exceed the
@@ -138,7 +143,7 @@ func (gs *GameService) clearCompanyRed(params map[string]interface{}) *game.Resu
 // bankruptcy). A named acquirer pays the bid and receives the corporate
 // privates; otherwise the privates close with the shell.
 func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Result {
-	if gate := gs.requireARRound(); gate != nil {
+	if gate := gs.requireLiquidationVariant(); gate != nil {
 		return gate
 	}
 
@@ -230,13 +235,18 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 	return res
 }
 
-// acquireCompany transfers a 0a corporation's assets to the designated buyer:
-// cash, private companies and loans move to the buyer, the buyer pays the bid
-// to the bank (drawing loans if needed), unpaid acquired loans drop the buyer's
-// price 2 columns each, and the bid is paid to the target's players as the
-// final dividend.
+// acquireCompany records an acquisition (formerly the Acquisition Round's 0a
+// transfer) directly: cash, private companies and loans move to the buyer, the
+// buyer pays the bid to the bank (drawing loans if needed), unpaid acquired
+// loans drop the buyer's price 2 columns each, and the bid is paid to the
+// target's players as the final dividend.
+//
+// The acquisition target is the operator's choice — the old 0a-cell gate is
+// gone (acquisition rounds are played physically at the table), so a
+// corporation on any cell can be recorded as acquired. Floated and
+// not-liquidated checks stay.
 func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Result {
-	if gate := gs.requireARRound(); gate != nil {
+	if gate := gs.requireLiquidationVariant(); gate != nil {
 		return gate
 	}
 
@@ -250,10 +260,6 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	}
 	if !comp.Floated {
 		return game.NewResult(false, fmt.Sprintf("%s is not a floated corporation", company), false)
-	}
-	ops := gs.rules().Ops()
-	if !ops.Valid() || comp.MarketPos == game.NotOnMarket || !ops.Zones(comp.MarketPos).Acquisition {
-		return game.NewResult(false, fmt.Sprintf("%s is not in an acquisition cell (0a)", company), false)
 	}
 
 	acquirerName := strings.ToUpper(getString(params, "acquirer"))
@@ -410,14 +416,16 @@ func (gs *GameService) drawLoanInternal(comp *entity.Company, reason string) (st
 	if comp == nil || comp.Loans >= gs.state.MaxLoansFor(comp.Name) || gs.state.LoansTaken >= gs.state.LoanPoolSize() {
 		return "", false
 	}
-	frozenRate := gs.state.InterestRate
+	// Interest accrues immediately at the operating round's frozen rate: the
+	// draw raises the loan count but never the rate charged for the current
+	// payment, and the new bracket only applies from the next OR start
+	// (g_1817 @interest_fixed; R7). The rate is read before the draw so the
+	// legacy fallback also prices the pre-draw bracket.
+	rate := gs.state.FrozenInterestRate()
 	comp.Loans++
 	gs.state.LoansTaken++
 	comp.AdjustCash(game.LoanValue)
-	// Interest accrues immediately at the rate frozen for the current OR
-	// (g_1817: owed = interest_rate × loans, evaluated at the corp's turn
-	// end — loans taken this OR are included at this OR's rate).
-	comp.InterestDue += frozenRate
+	comp.InterestDue += rate
 	// Keep the broadcast block correct for mid-command draws (interest
 	// auto-loans, acquisition bids) before the Execute choke point runs.
 	gs.state.RefreshLoanState()
@@ -709,23 +717,4 @@ func (gs *GameService) checkBankruptcyEnd() (string, []string) {
 		return gs.finishGame("all but one player bankrupt")
 	}
 	return "", nil
-}
-
-// acquisitionOrder lists floated corporations by price descending, the engine's
-// Acquisition Round offering order.
-func (gs *GameService) acquisitionOrder() []string {
-	names := make([]string, 0, len(gs.state.Companies))
-	for name, comp := range gs.state.Companies {
-		if comp.Floated && comp.Status != game.CompanyStatusLiquidated {
-			names = append(names, name)
-		}
-	}
-	sort.SliceStable(names, func(i, j int) bool {
-		a, b := gs.state.Companies[names[i]], gs.state.Companies[names[j]]
-		if a.Value != b.Value {
-			return a.Value > b.Value
-		}
-		return names[i] < names[j]
-	})
-	return names
 }

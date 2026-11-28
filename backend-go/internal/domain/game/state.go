@@ -51,9 +51,16 @@ type State struct {
 	// Shared loan pool (18USA): total loans taken and the current $5-step rate.
 	// LoanState is the derived broadcast block; InterestRate is kept in sync
 	// with LoanState.Rate for older consumers.
-	LoansTaken   int       `json:"loansTaken"`
-	InterestRate int       `json:"interestRate"`
-	LoanState    LoanState `json:"loanState"`
+	LoansTaken   int `json:"loansTaken"`
+	InterestRate int `json:"interestRate"`
+	// ORInterestRate is the per-loan interest rate frozen at the start of the
+	// current operating round (g_1817/game.rb#interest_rate: @interest_fixed,
+	// set once per OR and cleared when the stock round begins). Every interest
+	// charge in that OR uses it, including the loans drawn to pay it. Zero
+	// means no rate is frozen (before the first OR, during an SR, legacy
+	// save); callers then fall back to the live bracket rate.
+	ORInterestRate int       `json:"orInterestRate,omitempty"`
+	LoanState      LoanState `json:"loanState"`
 	// Game end (E6).
 	GameOver    bool           `json:"gameOver"`
 	FinalScores map[string]int `json:"finalScores,omitempty"`
@@ -452,7 +459,7 @@ func (s *State) ClearCompanyShorts(company string) {
 // SyncCompanyStatus derives the broadcast RED label from the market token and
 // makes it sticky: a corporation on a close/liquidation cell (0l for 18USA)
 // becomes RED, but moving back off the cell does NOT clear it — once RED, only
-// the Acquisition Round waterfall/reset or an explicit `unred` clears it.
+// the liquidation reset or an explicit `unred` clears it.
 // LIQUIDATED shells keep their terminal status, and variants without a
 // liquidation model never carry RED.
 func (s *State) SyncCompanyStatus(comp *entity.Company) {
@@ -686,6 +693,7 @@ func (s *State) Clone() *State {
 	clone.EndgameTriggered = s.EndgameTriggered
 	clone.LoansTaken = s.LoansTaken
 	clone.InterestRate = s.InterestRate
+	clone.ORInterestRate = s.ORInterestRate
 	clone.LoanState = s.LoanState
 	if s.LoanState.Brackets != nil {
 		clone.LoanState.Brackets = append([]int(nil), s.LoanState.Brackets...)

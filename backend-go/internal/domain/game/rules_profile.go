@@ -684,16 +684,25 @@ func Profile18USA() RulesProfile {
 			FloatByCert:    true,
 		},
 		Certs: CertRules{
-			Rule:                CertRuleTable,
-			Table:               CertLimitTable,
-			PrivatesCount:       true,
-			PresidentCertShares: 2, // 10-share president cert covers 2 shares
+			Rule:  CertRuleTable,
+			Table: CertLimitTable,
+			// 18USA inherits g_1817's CERT_LIMIT_INCLUDES_PRIVATES = false:
+			// player-owned privates are exempt from the certificate limit.
+			PrivatesCount: false,
+			// Documentation only: the president certificate covers 2 shares for
+			// 5/10-share corporations (40% / 20%) and 1 share for a 2-share
+			// corporation — see PresidentCertShares.
+			PresidentCertShares: 2,
 		},
 		Presidency: PresidencyRules{
 			Rule:          PresidentRuleUSA,
 			CertPercent:   20,
 			SecurePercent: PresidentSecurePercent,
 			TransferRule:  "strict-exceed-below-secure",
+			// engine g_1817#size_corporation: a 2-share corporation keeps the
+			// 100% cap; converting to 5/10 shares drops it to 60%
+			// (ownershipCap applies the per-size value).
+			MaxOwnershipPercent: 60,
 		},
 		LoansEnabled:       true,
 		MAEnabled:          true,

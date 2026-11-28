@@ -894,9 +894,19 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("The loan pool has only %d %s left", remaining, plural(remaining, "loan", "loans")), false)
 	}
 
+	// A loan drawn during the operating round accrues the frozen OR rate right
+	// away: 18xx charges the OR-start rate on the loans outstanding at the end
+	// of the corporation's turn, so waiting for the next OR would make the loan
+	// free for this round (g_1817/game.rb#interest_owed).
+	accrued := 0
+	if gs.state.Round == game.RoundOR {
+		accrued = gs.state.FrozenInterestRate() * count
+	}
+
 	comp.Loans += count
 	gs.state.LoansTaken += count
 	comp.AdjustCash(game.LoanValue * count)
+	comp.InterestDue += accrued
 	gs.state.RefreshLoanState()
 
 	res := game.NewResult(true, fmt.Sprintf("%s takes %d %s (+$%d)",
@@ -934,6 +944,17 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay %d %s (has $%d)", company, cost, count, plural(count, "loan", "loans"), comp.Cash), false)
 	}
 
+	// Repaying during the OR lowers the count the frozen rate is charged on, so
+	// the round's due drops by one frozen-rate share per repaid loan (never
+	// below zero). Outside an OR the due is untouched — it is rebuilt at the
+	// next OR start.
+	if gs.state.Round == game.RoundOR {
+		comp.InterestDue -= gs.state.FrozenInterestRate() * count
+		if comp.InterestDue < 0 {
+			comp.InterestDue = 0
+		}
+	}
+
 	comp.AdjustCash(-cost)
 	comp.Loans -= count
 	gs.state.LoansTaken -= count
@@ -954,11 +975,12 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 //
 // Path A (spec R3.1): the corporation first takes mandatory loans while its
 // cash is short (each loan +$100, price 2 left, capped by share size and the
-// shared pool), recomputing the debt as the rate bracket rises. If the debt is
-// still unpayable the corporation is forced into liquidation (token 0l), its
+// shared pool). Every recomputation uses the rate frozen at OR start, so the
+// draw raises the count while the per-loan rate stays put. If the debt is still
+// unpayable the corporation is forced into liquidation (token 0l), its
 // remaining treasury is handed to the president, and the president pays the
 // full interest personally (cash → forced sales → bankruptcy). The loans stay
-// outstanding for the Acquisition Round liquidation pot.
+// outstanding for the recorded liquidation pot.
 func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 
@@ -976,16 +998,21 @@ func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 
 	var effects []string
 	due := comp.InterestDue
+	// The OR-start rate is frozen for the whole operating round: an interest
+	// auto-loan adds a loan and raises the count, but the payment is still
+	// priced at the rate fixed when the OR began (g_1817 @interest_fixed).
+	rate := gs.state.FrozenInterestRate()
 
-	// Mandatory loans: take one at a time and recompute the debt, because the
-	// pool rate can rise into a new bracket as loans are drawn.
+	// Mandatory loans: take one at a time until the treasury covers the debt.
+	// Each draw accrues the frozen rate on the new loan, and the debt is
+	// recomputed at that same frozen rate.
 	for comp.Cash < due {
 		line, ok := gs.drawLoanInternal(comp, "for interest")
 		if !ok {
 			break
 		}
 		effects = append(effects, line)
-		due = game.LoanInterestRate(gs.state.LoansTaken, gs.state.PlayerCountForLimit()) * comp.Loans
+		due = rate * comp.Loans
 		comp.InterestDue = due
 	}
 
@@ -1024,10 +1051,17 @@ func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 	return res
 }
 
-// refreshInterest recomputes the $5-step rate from the pool draw-down and sets
-// each indebted company's interest due for the OR that is starting.
+// refreshInterest recomputes the $5-step rate from the pool draw-down, freezes
+// it for the operating round that is starting, and sets each indebted
+// company's interest due for that OR.
+//
+// OR start is the one moment the charged rate is captured (g_1817: interest_rate
+// = @interest_fixed || future_interest_rate; operating_round sets @interest_fixed
+// once). Loans drawn later in the OR therefore raise the loan count but never the
+// rate for this round's charge.
 func (gs *GameService) refreshInterest() []string {
 	gs.state.RefreshLoanState()
+	rate := gs.state.FreezeORInterestRate()
 
 	names := make([]string, 0, len(gs.state.Companies))
 	for name := range gs.state.Companies {
@@ -1038,10 +1072,16 @@ func (gs *GameService) refreshInterest() []string {
 	var effects []string
 	for _, name := range names {
 		comp := gs.state.Companies[name]
+		// A liquidated corporation has left play and is never charged again;
+		// its loans stay outstanding for the acquisition-round pot.
+		if comp.Status == game.CompanyStatusRed || comp.Status == game.CompanyStatusLiquidated {
+			comp.InterestDue = 0
+			continue
+		}
 		if comp.Loans > 0 {
-			comp.InterestDue = gs.state.InterestRate * comp.Loans
+			comp.InterestDue = rate * comp.Loans
 			effects = append(effects, fmt.Sprintf("%s owes $%d interest (%d %s @ $%d)",
-				name, comp.InterestDue, comp.Loans, plural(comp.Loans, "loan", "loans"), gs.state.InterestRate))
+				name, comp.InterestDue, comp.Loans, plural(comp.Loans, "loan", "loans"), rate))
 			continue
 		}
 		comp.InterestDue = 0
@@ -1217,6 +1257,17 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, "The private draft has been retired — acquire privates with `buy <name>`", false)
 	}
 
+	// The Acquisition Round was removed (user decision 2026-11-28): the table
+	// plays it physically and the operator records each result directly. Point
+	// at the real command syntax instead of failing bare (and before any
+	// transition side effect).
+	if roundType == game.RoundAR {
+		return game.NewResult(false,
+			"Acquisition rounds are handled at the table — record the result directly: "+
+				"`<CO> acquire <buyer> <bid>`, `merge <absorbed> + <survivor>`, "+
+				"`<CO> red` / `<CO> liquidate <bid> [<buyer>]`", false)
+	}
+
 	// Phase G: an `e` market cell ends the game at the end of the current OR
 	// set for `current_or`-style variants.
 	if gs.state.EndgameTriggered && gs.rules().EndgameTiming == "current_or" {
@@ -1247,8 +1298,8 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		gs.state.Round = game.RoundOR
 
 		// A fresh OR refreshes the companies: every done flag clears and the
-		// operating queue is frozen from the current prices. MA/AR rounds
-		// deliberately keep the flags — they follow the same OR set.
+		// operating queue is frozen from the current prices. The M&A round
+		// deliberately keeps the flags — it follows the same OR set.
 		gs.state.SetupOperatingRound()
 
 		// E4: interest is charged at the start of each OR.
@@ -1279,6 +1330,14 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		gs.state.RoundNumber++
 		gs.state.ORNumber = 1
 
+		// H8b: every stock round starts with the bank closing its shorts
+		// (engine g_1817#stock_round → #close_bank_shorts).
+		shortsEffects := gs.closeBankShorts()
+		// The operating round's frozen interest rate ends with the OR: the next
+		// OR start freezes a fresh one from the then-current bracket
+		// (g_1817: @interest_fixed = nil in stock_round).
+		gs.state.ClearORInterestRate()
+
 		// Standard 18xx rule: the next stock round starts with the player
 		// after the last one who acted in the previous SR. The pointer already
 		// sits exactly there (advanceSRPlayerAfterCommand moved it after every
@@ -1293,6 +1352,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		msg := fmt.Sprintf("Next SR %d", gs.state.RoundNumber)
 		res := game.NewResult(true, msg, true)
 		res.Effects = append(res.Effects, lockEffects...)
+		res.Effects = append(res.Effects, shortsEffects...)
 		return res
 
 	case game.RoundMA:
@@ -1312,34 +1372,8 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		res.Effects = append(res.Effects, orderEffects...)
 		return attachSREnd(res, srEndEffects)
 
-	case game.RoundAR:
-		// Acquisition round (18USA): the second M&A round, where 0a
-		// corporations are acquired and 0l corporations liquidated. The
-		// round/or counters are deliberately untouched.
-		if !gs.rules().MAEnabled || !gs.rules().LiquidationEnabled {
-			return game.NewResult(false, "Acquisition rounds are only available in 18USA", false)
-		}
-		// Leaving the SR applies the same end-of-SR market adjustments.
-		srEndEffects := gs.endOfStockRoundTransition()
-		gs.state.Round = game.RoundAR
-
-		offerings := gs.acquisitionOrder()
-		var orderEffects []string
-		if len(offerings) > 0 {
-			lines := make([]string, 0, len(offerings))
-			for _, name := range offerings {
-				lines = append(lines, fmt.Sprintf("%s ($%d)", name, gs.state.Companies[name].Value))
-			}
-			orderEffects = append(orderEffects, "Acquisition order: "+strings.Join(lines, " → "))
-		}
-
-		res := game.NewResult(true, "Next AR round", true)
-		res.Effects = append(res.Effects, lockEffects...)
-		res.Effects = append(res.Effects, orderEffects...)
-		return attachSREnd(res, srEndEffects)
-
 	default:
-		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR, MA or AR)", roundType), false)
+		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR or MA)", roundType), false)
 	}
 }
 
@@ -1550,9 +1584,11 @@ func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 	return game.NewResult(true, msg, true)
 }
 
-// assignPresident gives a vacant presidency to the first qualifying buyer.
-// Market variants: the first IPO buyer takes the seat. Legacy flow: the first
-// buyer of at least ShareSize/5 shares (2 of 10, 1 of 5) takes it.
+// assignPresident gives a vacant presidency to the first buyer of the
+// president certificate. Market variants require the certificate size
+// (`PresidentCertShares`: 2 shares of a 5/10-share corporation, 1 of a
+// 2-share — a plain 1-share buy must not claim the seat). Legacy flow: the
+// first buyer of at least ShareSize/5 shares (2 of 10, 1 of 5) takes it.
 func (gs *GameService) assignPresident(company, buyer string) []string {
 	comp := gs.state.Companies[company]
 	if comp == nil || comp.President != "" {
@@ -1562,14 +1598,17 @@ func (gs *GameService) assignPresident(company, buyer string) []string {
 		return nil
 	}
 	held := gs.state.GetSharesHeld(buyer, company)
-	if !gs.rules().Market.Active() {
-		threshold := comp.ShareSize / 5
-		if threshold < 1 {
-			threshold = 1
-		}
-		if held < threshold {
-			return nil
-		}
+	threshold := comp.ShareSize / 5
+	if threshold < 1 {
+		threshold = 1
+	}
+	if gs.rules().Market.Active() {
+		// The engine hands a vacant presidency over with the president
+		// certificate, not with any first purchase.
+		threshold = game.PresidentCertShares(comp.ShareSize)
+	}
+	if held < threshold {
+		return nil
 	}
 	comp.President = buyer
 	return []string{fmt.Sprintf("%s becomes president of %s", buyer, company)}

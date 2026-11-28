@@ -3,8 +3,10 @@ package game
 
 // 18USA certificate limits (Phase E1).
 //
-// Source: 18usa-constants.md — CERT_LIMIT {2:32, 3:21, 4:16, 5:16, 6:13, 7:11}
-// (privates and shorts are exempt from the limit).
+// Source: 18usa-constants.md — CERT_LIMIT {2:32, 3:21, 4:16, 5:16, 6:13, 7:11}.
+// 18USA inherits g_1817's CERT_LIMIT_INCLUDES_PRIVATES = false, so privates are
+// exempt from the limit; short positions never count either (engine
+// `num_certs` counts only `counts_for_limit` share certificates).
 
 // CertLimitTable is the 18USA certificate limit per player count.
 var CertLimitTable = map[int]int{
@@ -33,13 +35,13 @@ func CertLimitFor(playerCount int) int {
 //
 // Model (tracker approximation):
 //   - every player-held Share record contributes `count` certificates,
-//   - EXCEPT the president's certificate of a 10-share corporation, which is
-//     2 shares (20%) but only 1 certificate → subtract 1 for the president
-//     when they hold 2+ shares of a 10-share company,
-//   - a 5-share president certificate is 1 share (20%) = 1 certificate, and a
-//     2-share president certificate is 1 share (50%) = 1 certificate, so no
-//     adjustment is needed for those sizes,
-//   - player-owned privates count 1 certificate each,
+//   - EXCEPT the president's certificate of a 5- or 10-share corporation,
+//     which covers 2 shares (40% / 20%) but only 1 certificate → subtract 1
+//     for the president when they hold 2+ shares,
+//   - a 2-share president certificate is 1 share (50%) = 1 certificate, so no
+//     adjustment is needed for that size,
+//   - player-owned privates count 1 certificate each only for profiles whose
+//     Certs.PrivatesCount is set (not 18USA/1817),
 //   - short positions never count (they are liabilities, not certificates).
 func (s *State) GetCertCount(player string) int {
 	return s.certCount(player, "", 0)
@@ -77,9 +79,10 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 			continue
 		}
 		total += share.Count
-		if comp := s.Companies[share.Company]; comp != nil && comp.ShareSize == 10 &&
+		if comp := s.Companies[share.Company]; comp != nil && comp.ShareSize >= 5 &&
 			comp.President == player && share.Count >= 2 {
-			// President certificate: 2 shares, 1 cert.
+			// President certificate: 2 shares (40% of a 5-share, 20% of a
+			// 10-share corporation), 1 cert.
 			total--
 		}
 	}
@@ -92,12 +95,13 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		heldBefore := s.GetSharesHeld(player, extraCompany)
 		heldAfter := heldBefore + extra
 		total += extra
-		// R2-G2: a 10-share president certificate is 2 shares but 1 cert. The
-		// cover also applies when this very purchase forms the presidency — the
-		// seat is still vacant, and the buyer is the one who takes it (see
-		// assignPresident), so `President == player` alone misses the first
-		// president purchase and over-counts it.
-		if comp := s.Companies[extraCompany]; comp != nil && comp.ShareSize == 10 &&
+		// R2-G2: a president certificate of a 5/10-share corporation covers 2
+		// shares but counts as one cert. The cover also applies when this very
+		// purchase forms the presidency — the seat is still vacant, and the
+		// buyer is the one who takes it (see assignPresident), so
+		// `President == player` alone misses the first president purchase and
+		// over-counts it.
+		if comp := s.Companies[extraCompany]; comp != nil && comp.ShareSize >= 5 &&
 			(comp.President == player || comp.President == "") && heldAfter >= 2 && heldBefore < 2 {
 			// The purchase forms the president certificate.
 			total--

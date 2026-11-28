@@ -110,11 +110,16 @@ func Test18USAProfileIdentity(t *testing.T) {
 	if profile.Certs.LimitFor(3) != 21 || profile.Certs.LimitFor(1) != 0 {
 		t.Errorf("cert limits: got 3p=%d 1p=%d", profile.Certs.LimitFor(3), profile.Certs.LimitFor(1))
 	}
-	if !profile.Certs.PrivatesCount {
-		t.Error("18USA privates must count as certificates")
+	if profile.Certs.PrivatesCount {
+		t.Error("18USA privates must be exempt from the certificate limit (CERT_LIMIT_INCLUDES_PRIVATES = false)")
 	}
 	if profile.Presidency.Rule != game.PresidentRuleUSA || profile.Presidency.SecurePercent != 60 {
 		t.Errorf("presidency: got %+v", profile.Presidency)
+	}
+	// engine g_1817#size_corporation: 60% for 5/10-share corporations; the
+	// 2-share 100% case is applied by ownershipCap.
+	if profile.Presidency.MaxOwnershipPercent != 60 {
+		t.Errorf("max ownership: want 60%%, got %d", profile.Presidency.MaxOwnershipPercent)
 	}
 	if !profile.LoansEnabled || !profile.MAEnabled || !profile.LiquidationEnabled || !profile.ShortsEnabled {
 		t.Errorf("18USA modules must all be enabled: %+v", profile.FeatureList())

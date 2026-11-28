@@ -35,6 +35,22 @@ func (gs *GameService) playerHeld(company string) int {
 	return total
 }
 
+// soldOutPlayerHeld returns the shares the engine's sold-out test counts:
+// each player's NET holding (long shares minus open shorts), summed only when
+// positive — `player_share_holders.values.select(&:positive?).sum`. A player
+// whose net position is short contributes nothing; open shorts neither block
+// nor inflate the total.
+func (gs *GameService) soldOutPlayerHeld(company string) int {
+	total := 0
+	for name := range gs.state.Players {
+		net := gs.state.GetSharesHeld(name, company) - gs.state.GetShortCountFor(name, company)
+		if net > 0 {
+			total += net
+		}
+	}
+	return total
+}
+
 // roundToken is the identity of the current stock round ("SR3"); sale-tracking
 // resets automatically when the token changes.
 func (gs *GameService) roundToken() string {
@@ -107,21 +123,37 @@ func (gs *GameService) buyExemptFromLimits(company string) bool {
 	return zones.UnlimitedHold || zones.MultipleBuy
 }
 
-// ownershipCap returns the maximum shares a player may hold (0 = uncapped).
-func (gs *GameService) ownershipCap(company string) int {
+// ownershipPercent returns the maximum ownership percentage for a corporation
+// (0 = uncapped). Engine g_1817#size_corporation: 2-share corporations keep
+// max_ownership_percent 100; growing to 5/10 shares drops it to the profile's
+// 60 (the engine sets 60 for every non-2-share size).
+func (gs *GameService) ownershipPercent(company string) int {
 	rules := gs.rules()
 	percent := rules.Presidency.MaxOwnershipPercent
 	if percent <= 0 {
 		return 0
 	}
+	comp := gs.state.Companies[company]
+	if comp == nil || gs.buyExemptFromLimits(company) {
+		return 0
+	}
+	if comp.ShareSize <= 2 {
+		return 100
+	}
 	if gs.state.PlayerCountForLimit() == 2 && rules.Presidency.MaxOwnershipTwoPlayerPercent > 0 {
 		percent = rules.Presidency.MaxOwnershipTwoPlayerPercent
 	}
-	comp := gs.state.Companies[company]
-	if comp == nil {
+	return percent
+}
+
+// ownershipCap returns the maximum shares a player may hold (0 = uncapped).
+func (gs *GameService) ownershipCap(company string) int {
+	percent := gs.ownershipPercent(company)
+	if percent <= 0 {
 		return 0
 	}
-	if gs.buyExemptFromLimits(company) {
+	comp := gs.state.Companies[company]
+	if comp == nil {
 		return 0
 	}
 	capShares := (comp.ShareSize*percent + 99) / 100
@@ -158,11 +190,12 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) str
 		}
 	}
 
-	// Ownership cap (1830/1846).
+	// Ownership cap (1830/1846/18USA).
 	if capShares := gs.ownershipCap(company); capShares > 0 {
 		after := gs.state.GetSharesHeld(buyer, company) + count
 		if after > capShares {
-			return fmt.Sprintf("%s cannot hold more than %d %s %s (would hold %d)", buyer, capShares, company, plural(capShares, "share", "shares"), after)
+			return fmt.Sprintf("%s cannot hold more than %d %s %s (max ownership %d%%, would hold %d)",
+				buyer, capShares, company, plural(capShares, "share", "shares"), gs.ownershipPercent(company), after)
 		}
 	}
 
@@ -322,10 +355,7 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 // a FloatByCert corporation (18USA): 1 share for 2-share corps, 2 shares for
 // 5- and 10-share corps.
 func floatCertShares(shareSize int) int {
-	if shareSize <= 2 {
-		return 1
-	}
-	return 2
+	return game.PresidentCertShares(shareSize)
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +392,10 @@ func (gs *GameService) endOfStockRound() []string {
 		startPos := comp.MarketPos
 
 		// Sold out (100% player-held): profile bump (1830 up, 1846 right).
-		if gs.playerHeld(name) >= comp.ShareSize {
+		// Engine g_1817#sold_out?: `total_shares > 2` — a 2-share corporation
+		// never gets a sold-out bump — and only positive net player holdings
+		// count (an open short is not sold out).
+		if comp.ShareSize > 2 && gs.soldOutPlayerHeld(name) >= comp.ShareSize {
 			if newPos, ok := rules.SoldOutPosition(comp.MarketPos); ok && newPos != comp.MarketPos {
 				gs.setMarketPos(comp, newPos)
 				effects = append(effects, fmt.Sprintf("%s sold out → $%d", name, ops.Price(newPos)))

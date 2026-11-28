@@ -31,18 +31,26 @@ func (gs *GameService) requireMARound() *game.Result {
 }
 
 // convertCompany converts a 2-share corporation to 5 shares, or a 5-share
-// corporation to 10 shares.
+// corporation to 10 shares, mirroring g_1817#convert (inherited by 18USA):
 //
-// Approximations (documented, per plan):
-//   - 2→5: share counts are kept (count aggregates cannot hold fractional
-//     percentages). The president's single share is read as the 40% president
-//     certificate; the 3 new 20% shares go to the POOL.
-//   - 5→10: every share record count doubles (each 20% certificate becomes two
-//     10% certificates); the price halves and is re-snapped to the nearest
-//     market cell. No new shares are created because 5 × 2 = 10 already fills
-//     the company; the POOL is only topped up if records are missing.
-//   - Station-marker obligations from the real rulebook are skipped: the
-//     tracker has no tokens.
+//   - 2→5: the president's certificate becomes the 40% (2-of-5) certificate and
+//     3 × 20% shares are issued to the corporation's treasury
+//     (`lib/engine/game/g_1817/game.rb:472-496`, `when 2`). Holders already at
+//     the 2-share size are re-denominated in place: the president gains the
+//     second share of the president certificate, the rest of the 5 shares go to
+//     the treasury (`5 - issued`). The price does not move.
+//   - 5→10: every record keeps its COUNT — each 20% certificate becomes a 10%
+//     certificate, the president's certificate becomes 20% (2 of 10) and 5 new
+//     10% shares are issued to the corporation's treasury
+//     (`g_1817/game.rb:481-484`, `migrate_shares` at `:561-563`). This is an
+//     issuance, never a stock split: the price is unchanged and no certificate
+//     count doubles.
+//   - Station-marker obligations (1–2 tokens at $50) are manual, per user
+//     decision 2026-11-28; the tracker records the resulting cash/loans itself.
+//
+// Players buy the new treasury shares from the corporation after the
+// conversion (the engine's PostConversion step); the tracker models those
+// purchases with `buys … from <CO>`.
 func (gs *GameService) convertCompany(params map[string]interface{}) *game.Result {
 	if gate := gs.requireMARound(); gate != nil {
 		return gate
@@ -61,49 +69,36 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 
 	switch comp.ShareSize {
 	case 2:
-		// 2 → 5. Per the documented approximation (Agents/2026-11-14-18xx-
-		// 18usa-compliance-scan/phase-e-deviations.md #8): the count-aggregate
-		// model cannot express a 40% (2-of-5) president certificate, so the
-		// president's single share is READ AS the new 40% president
-		// certificate and exactly 3 new 20% shares go to the company's own
-		// stock — the company possesses its unissued shares.
+		// 2 → 5 (g_1817#convert, `when 2`): the president's certificate
+		// becomes the 40% certificate of the new size — 2 of the 5 shares —
+		// and the remaining shares are issued at 20% each to the company's
+		// own stock (the company possesses its unissued shares). The price is
+		// untouched by a conversion.
 		comp.ShareSize = 5
-		gs.state.AddShares(company, company, 3)
+		if president := comp.President; president != "" {
+			if held := gs.state.GetSharesHeld(president, company); held < 2 {
+				gs.state.AddShares(president, company, 2-held)
+			}
+		}
+		if fill := 5 - gs.state.GetTotalSharesHeld(company); fill > 0 {
+			gs.state.AddShares(company, company, fill)
+		}
+		treasury := gs.state.GetSharesHeld(company, company)
 		effects = append(effects,
-			fmt.Sprintf("%s converts 2→5 shares (president certificate re-read as the 40%% certificate of the new size, 3 × 20%% shares to the %s treasury)", company, company))
+			fmt.Sprintf("%s converts 2→5 shares (president certificate becomes the 40%% certificate, %d × 20%% %s to the %s treasury, price unchanged)",
+				company, treasury, plural(treasury, "share", "shares"), company))
 
 	case 5:
-		// 5 → 10: double every certificate (POOL included), then halve the price.
-		for _, share := range gs.state.Shares {
-			if share.Company == company && share.Count > 0 {
-				share.Count *= 2
-			}
-		}
+		// 5 → 10 (g_1817#convert, `when 5`): holder counts stay put — a 20%
+		// certificate becomes a 10% certificate and the president certificate
+		// becomes 20% (2 shares) — and 5 new 10% shares are issued to the
+		// corporation's treasury. This is an issuance, never a split: the
+		// price is unchanged and no count doubles.
 		comp.ShareSize = 10
-
-		held := 0
-		for _, share := range gs.state.Shares {
-			if share.Company == company && share.Count > 0 &&
-				share.Owner != game.PoolOwner {
-				held += share.Count
-			}
-		}
-		if fill := 10 - held - gs.state.GetPoolShares(company); fill > 0 {
-			gs.state.AddShares(company, company, fill)
-			effects = append(effects, fmt.Sprintf("%s: %d new 10%% %s to the %s treasury", company, fill, plural(fill, "share", "shares"), company))
-		}
-
-		oldValue := comp.Value
-		if comp.MarketPos != game.NotOnMarket {
-			if ops := gs.rules().Ops(); ops.Valid() {
-				idx := ops.Nearest(oldValue / 2)
-				gs.setMarketPos(comp, idx)
-				comp.Value = ops.Price(idx)
-			}
-			effects = append(effects, fmt.Sprintf("%s converts 5→10 shares, price $%d → $%d", company, oldValue, comp.Value))
-		} else {
-			effects = append(effects, fmt.Sprintf("%s converts 5→10 shares", company))
-		}
+		gs.state.AddShares(company, company, 5)
+		effects = append(effects,
+			fmt.Sprintf("%s converts 5→10 shares (holdings re-denominated 20%%→10%%, 5 × 10%% shares to the %s treasury, price unchanged)",
+				company, company))
 
 	default:
 		return game.NewResult(false, fmt.Sprintf("%s has %d shares — only 2- and 5-share corporations can convert", company, comp.ShareSize), false)
@@ -120,7 +115,9 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 // mergeCompanies merges two same-sized corporations into the survivor:
 // 2+2→5 (sum price; all shares convert 1-for-1 into the survivor; the 5th
 // share goes to the survivor's treasury) or
-// 5+5→10 (average price, 1-for-1 exchange).
+// 5+5→10 (average price, 1-for-1 exchange; 5 new shares to the treasury).
+// The presidency goes to the largest holder of the survivor, not the acting
+// player (engine g_1817#migrate_shares).
 func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Result {
 	if gate := gs.requireMARound(); gate != nil {
 		return gate
@@ -252,21 +249,31 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		effects = append(effects, fmt.Sprintf("%d %s to the %s treasury", fill, plural(fill, "share", "shares"), survivor))
 	}
 
-	// Presidency: the acting player (priority deal) takes over if they hold
-	// more of the survivor than the incumbent president.
+	// Presidency: the largest holder of the surviving corporation takes the
+	// seat (engine g_1817#migrate_shares / conversion.rb#process_merge), not
+	// the acting player (priority deal). Ties keep the incumbent survivor
+	// president, and a candidate must hold at least the president certificate
+	// (2 shares of a 5/10-share corporation, engine `presidents_percent`).
 	incumbent := b.President
-	acting := gs.state.PriorityDeal
-	if _, ok := gs.state.Players[acting]; !ok {
-		acting = ""
+	bestName, bestHolding := incumbent, gs.state.GetSharesHeld(incumbent, survivor)
+	names := make([]string, 0, len(gs.state.Players))
+	for name := range gs.state.Players {
+		names = append(names, name)
 	}
-	switch {
-	case acting != "" && gs.state.GetSharesHeld(acting, survivor) > gs.state.GetSharesHeld(incumbent, survivor):
-		b.President = acting
-	case incumbent != "":
-		b.President = incumbent
-	case acting != "":
-		b.President = acting
+	sort.Strings(names)
+	for _, name := range names {
+		if name == incumbent {
+			continue
+		}
+		if held := gs.state.GetSharesHeld(name, survivor); held > bestHolding {
+			bestName, bestHolding = name, held
+		}
 	}
+	if bestName == "" || bestHolding < game.PresidentCertShares(newSize) {
+		// Nobody holds the president certificate: keep a vacant/incumbent seat.
+		bestName = incumbent
+	}
+	b.President = bestName
 	if incumbent != b.President && b.President != "" {
 		effects = append(effects, fmt.Sprintf("%s president: %s → %s", survivor, incumbent, b.President))
 	}

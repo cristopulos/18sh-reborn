@@ -7,6 +7,7 @@ package application
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"18sh-backend/internal/domain/game"
@@ -73,10 +74,24 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
 	}
 
+	// H8a (engine g_1817#process_buy_shares): buying shares of a corporation
+	// the player is short in COVERS the short first. The covered shares cancel
+	// against the short position (the engine's `unshort` destroys the bought
+	// share and the matching short record), so only the remainder becomes a
+	// long holding — no stacked long + short records. The full purchase price
+	// is still paid.
+	covered := 0
+	if buyerIsPlayer {
+		if short := gs.state.GetShortCountFor(buyer, company); short > 0 {
+			covered = min(short, count)
+		}
+	}
+	longCount := count - covered
+
 	// F2: profile-driven certificate and ownership limits (18USA / 1830 /
 	// 1846). 1830 o/b market cells exempt the buyer.
-	if buyerIsPlayer {
-		if msg := gs.checkPurchaseLimits(buyer, company, count); msg != "" {
+	if buyerIsPlayer && longCount > 0 {
+		if msg := gs.checkPurchaseLimits(buyer, company, longCount); msg != "" {
 			return game.NewResult(false, msg, false)
 		}
 	}
@@ -103,7 +118,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// created.
 	unsoldStock := gs.state.GetSharesHeld(company, company)
 
-	gs.state.AddShares(buyer, company, count)
+	// Net the purchase against the buyer's open short (see above): the short
+	// is reduced first, only the remainder is recorded as a long holding.
+	if covered > 0 {
+		gs.state.AddShort(buyer, company, -covered)
+	}
+	if longCount > 0 {
+		gs.state.AddShares(buyer, company, longCount)
+	}
 
 	// Presidency: the first qualifying buyer takes a vacant seat.
 	presEffects := gs.assignPresident(company, buyer)
@@ -179,6 +201,17 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// F2/F3: auto-float on the purchase that reaches the float condition.
 	floatEffects := gs.maybeAutoFloat(company)
 
+	// Report the short cover: a fully-covering purchase is a cover, a partial
+	// one footnotes the covered part before the long remainder.
+	coverEffect := ""
+	if covered > 0 {
+		coverEffect = fmt.Sprintf("%s covers %d %s short @ $%d", buyer, covered, company, price)
+		if longCount == 0 {
+			res.Message = fmt.Sprintf("%s covers %d %s @ $%d", buyer, covered, company, price)
+			coverEffect = ""
+		}
+	}
+
 	// Pre-float escrow purchases report the escrow credit; the purchase that
 	// triggers the float is reported by the release footnote instead.
 	if source == company && rules.Market.IPOSource == game.IPOSourceEscrow && !floatedAtPurchase {
@@ -195,6 +228,9 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	res.Effects = append(res.Effects, floatEffects...)
 	if capEffect != "" && totalCost != 0 {
 		res.Effects = append(res.Effects, capEffect)
+	}
+	if coverEffect != "" {
+		res.Effects = append(res.Effects, coverEffect)
 	}
 	return res
 }
@@ -343,10 +379,13 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s has not operated yet — shorts require an operated company", company), false)
 	}
 
-	// 18USA rules: at most 5 open shorts per company.
+	// 18USA rules (engine can_short?: `shorts < total_shares`): at most
+	// total_shares−1 open shorts company-wide — 4 for a 5-share corporation,
+	// 9 for a 10-share corporation.
 	openShorts := gs.state.GetShortCount(company)
-	if openShorts+count > 5 {
-		return game.NewResult(false, fmt.Sprintf("%s already has %d open shorts (max 5)", company, openShorts), false)
+	maxShorts := comp.ShareSize - 1
+	if openShorts+count > maxShorts {
+		return game.NewResult(false, fmt.Sprintf("%s already has %d open shorts (max %d for a %d-share company)", company, openShorts, maxShorts, comp.ShareSize), false)
 	}
 
 	// 18USA rules: the shorter must hold no shares of the company.
@@ -369,6 +408,57 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	res := game.NewResult(true, fmt.Sprintf("%s shorts %d %s @ $%d", player, count, company, price), true)
 	res.Actor = player
 	return res
+}
+
+// closeBankShorts closes the bank pool's open shorts at the start of a stock
+// round (engine g_1817#close_bank_shorts, called from #stock_round). For every
+// corporation on the market — and not sitting on an acquisition/liquidation
+// cell — the bank buys shares from the corporation's treasury at the current
+// price and uses them to cancel its short position. A bank short with no
+// treasury stock to buy stays open (the engine's loop requires
+// `corporation.shares.any?`).
+func (gs *GameService) closeBankShorts() []string {
+	if !gs.rules().ShortsEnabled {
+		return nil
+	}
+	ops := gs.rules().Ops()
+	if !ops.Valid() {
+		return nil
+	}
+	names := make([]string, 0, len(gs.state.Companies))
+	for name := range gs.state.Companies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var effects []string
+	for _, name := range names {
+		comp := gs.state.Companies[name]
+		if comp.MarketPos == game.NotOnMarket {
+			continue
+		}
+		zones := ops.Zones(comp.MarketPos)
+		if zones.Acquisition || zones.Close {
+			continue
+		}
+		open := gs.state.GetShortCountFor(game.PoolOwner, name)
+		if open <= 0 {
+			continue
+		}
+		cover := min(open, gs.state.GetSharesHeld(name, name))
+		if cover <= 0 {
+			continue
+		}
+		// The bank buys the treasury shares at the market price (the
+		// corporation is credited) and immediately cancels them against the
+		// short position.
+		gs.state.AddShares(name, name, -cover)
+		gs.state.AddShort(game.PoolOwner, name, -cover)
+		comp.AdjustCash(comp.Value * cover)
+		effects = append(effects, fmt.Sprintf("Market closes %d %s %s (treasury +$%d)",
+			cover, name, plural(cover, "short", "shorts"), comp.Value*cover))
+	}
+	return effects
 }
 
 // transferShares is the M&A friendly sale: a voluntary share transfer at the

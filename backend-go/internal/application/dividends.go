@@ -48,6 +48,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 		details = append(details, gs.distributeDividends(company, shareAmount)...)
 		res := game.NewResult(true, fmt.Sprintf("%s pays half dividends ($%d)", company, totalAmount), true)
 		res.Effects = details
+		// Every dividend decision moves the price; the distributed half is the
+		// comparison amount (same as `revenue … half` in payRevenue).
+		gs.applyDividendMovement(comp, shareAmount, res)
 		return res
 	}
 
@@ -55,6 +58,8 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	details = gs.distributeDividends(company, totalAmount)
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
+	// Every dividend decision moves the price (same as `revenue … dividend`).
+	gs.applyDividendMovement(comp, totalAmount, res)
 	return res
 }
 

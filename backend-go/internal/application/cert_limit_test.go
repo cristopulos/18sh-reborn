@@ -42,9 +42,10 @@ func TestCertCountIncludesPresidentCertCover(t *testing.T) {
 		CertCount("BOB", 0).
 		PlayerShorts("BOB", "PRR", 2)
 
-	// Privates count 1 cert each.
-	tc.Execute("buy")                 // cheapest private (P1) at face value
-	tc.Assert().CertCount("ALICE", 3) // pres cert + 1 share + P1
+	// Privates are exempt from the 18USA certificate limit (1817's
+	// CERT_LIMIT_INCLUDES_PRIVATES = false): buying one changes nothing.
+	tc.Execute("buy") // cheapest private (P1) at face value
+	tc.Assert().CertCount("ALICE", 2)
 }
 
 // TestCertLimitEnforcedOnBuys verifies the 18USA cert-limit table is enforced
@@ -159,13 +160,15 @@ func TestLegacySaveWithoutPlayerCountUnenforced(t *testing.T) {
 		t.Fatalf("legacy save must allow later joins before trading resumes: %s", r.Message)
 	}
 
-	// No enforcement at load time: 10 certs in one company is fine.
-	r := svc.Execute(mustParse(t, "ALICE buys 10 PRR @100 from PRR"))
+	// No cert-limit enforcement at load time: the 60% ownership cap is the
+	// only bound, so 6 of 10 shares are legal (5 certificates with the
+	// president-certificate cover).
+	r := svc.Execute(mustParse(t, "ALICE buys 6 PRR @100 from PRR"))
 	if !r.Success {
 		t.Fatalf("legacy save must not enforce cert limits: %s", r.Message)
 	}
-	if got := st.GetCertCount("ALICE"); got != 9 { // president cert covers 2 shares
-		t.Errorf("expected 9 certs after 10 shares as president, got %d", got)
+	if got := st.GetCertCount("ALICE"); got != 5 { // president cert covers 2 shares
+		t.Errorf("expected 5 certs after 6 shares as president, got %d", got)
 	}
 }
 
