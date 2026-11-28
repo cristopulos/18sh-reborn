@@ -60,8 +60,8 @@ func TestLiquidationSurplusSplit(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
 	tc.Assert().CompanyStatus("PRR", "")
-	if pool := tc.State().GetPoolShares("PRR"); pool != 10 {
-		t.Errorf("re-floated company must have 10 pool shares, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 10 {
+		t.Errorf("re-parred company must hold its 10 issued shares, got %d", held)
 	}
 }
 
@@ -204,7 +204,7 @@ func TestManualRedAndARRoundLiquidation(t *testing.T) {
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
 	tc.Execute("player Alice 5000")
-	tc.Execute("PRR par 100") // unfloated, 10 shares in the bank pool
+	tc.Execute("PRR par 100") // unfloated, 10 shares company-held
 
 	res := tc.Service().Execute(mustParse(t, "PRR red"))
 	if !res.Success {

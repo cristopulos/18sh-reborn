@@ -158,10 +158,10 @@ func TestLegacyNegativeCountsMigrated(t *testing.T) {
 	if state.GetShortCount("PRR") != 3 {
 		t.Errorf("expected PRR total shorts 3, got %d", state.GetShortCount("PRR"))
 	}
-	// Availability must no longer be inflated by the negative entry:
-	// 10 treasury shares held → 0 available (was 13 with the bug).
-	if avail := state.GetAvailableShares("PRR"); avail != 0 {
-		t.Errorf("expected 0 available shares after migration, got %d", avail)
+	// Availability must no longer be inflated by the negative entry: the
+	// company holds its 10 issued shares (all buyable from it) — 13 with the bug.
+	if avail := state.GetAvailableShares("PRR"); avail != 10 {
+		t.Errorf("expected 10 available shares after migration, got %d", avail)
 	}
 }
 

@@ -123,9 +123,12 @@ func Test1830ParMenu(t *testing.T) {
 	if comp.MarketPos != game.GridPos(1, 6) || comp.Value != 90 || comp.Par != 90 {
 		t.Errorf("par 90: got pos %v value %d par %d", comp.MarketPos, comp.Value, comp.Par)
 	}
-	// The IPO holds all ten shares until they are bought.
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 10 {
-		t.Errorf("expected 10 shares in the IPO escrow, got %d", held)
+	// The company itself possesses all ten shares until they are bought.
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 10 {
+		t.Errorf("expected 10 company-held shares, got %d", held)
+	}
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Errorf("par must not put shares in the bank pool, got %d", pool)
 	}
 }
 
@@ -160,19 +163,24 @@ func Test1830FullCapitalizationFloat(t *testing.T) {
 	if comp.Escrow != 0 {
 		t.Errorf("escrow must be released at the float, got %d", comp.Escrow)
 	}
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 4 {
-		t.Errorf("expected 4 shares left in the IPO, got %d", held)
+	// The company passed its remaining stock to the bank at the float.
+	if pool := tc.State().GetPoolShares("PRR"); pool != 4 {
+		t.Errorf("expected 4 unsold shares in the bank pool, got %d", pool)
+	}
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 0 {
+		t.Errorf("expected the company to hold no shares after the float, got %d", held)
 	}
 
-	// Sell the rest: Alice to 6 (the 60% ownership cap), Carol to 2.
-	tc.Execute("Alice buys 2 PRR @90 from PRR")
-	tc.Execute("Carol buys 2 PRR @90 from PRR")
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 0 {
-		t.Errorf("expected the IPO to be empty, got %d", held)
+	// Buy the remaining bank stock: Alice to 6 (the 60% ownership cap),
+	// Carol to 2. Post-float purchases come from the pool at market price.
+	tc.Execute("Alice buys 2 PRR @90")
+	tc.Execute("Carol buys 2 PRR @90")
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Errorf("expected the bank pool to be empty, got %d", pool)
 	}
 
-	// End of SR: sold out → one row up: (1,6) $90 → (0,6) $100.
-	tc.Execute("next SR")
+	// End of SR (SR→OR): sold out → one row up: (1,6) $90 → (0,6) $100.
+	tc.Execute("next OR")
 	if comp.MarketPos != game.GridPos(0, 6) || comp.Value != 100 {
 		t.Errorf("sold-out bump: want (0,6) $100, got %v $%d", comp.MarketPos, comp.Value)
 	}
@@ -189,9 +197,9 @@ func Test1830SaleMovementAndPresidency(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("Alice buys 2 PRR @100 from PRR")
 	tc.Execute("Bob buys 2 PRR @100 from PRR")
-	tc.Execute("Alice buys 2 PRR @100 from PRR") // floats at 60%
-	tc.Execute("Alice buys 2 PRR @100 from PRR") // Alice 6 (cap), Bob 2, Carol 0
-	tc.Execute("Carol buys 2 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // floats at 60% (4 unsold → bank pool)
+	tc.Execute("Alice buys 2 PRR @100")          // Alice 6 (cap), Bob 2, Carol 0
+	tc.Execute("Carol buys 2 PRR @100")
 
 	tc.Execute("next SR") // selling needs SR2 (SELL_AFTER :first)
 
@@ -227,8 +235,8 @@ func Test1830SellingRestrictions(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("Alice buys 2 PRR @100 from PRR")
 	tc.Execute("Bob buys 2 PRR @100 from PRR")
-	tc.Execute("Alice buys 2 PRR @100 from PRR")
-	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // floats at 60% (4 unsold → bank pool)
+	tc.Execute("Alice buys 2 PRR @100")          // bank pool 2 left; Alice 6 (cap), Bob 2
 
 	// SR1: no selling at all.
 	if tc.ExecuteSilent("Alice sells 1 PRR @100") {
@@ -236,15 +244,18 @@ func Test1830SellingRestrictions(t *testing.T) {
 	}
 
 	tc.Execute("next SR")
-	tc.Execute("Alice sells 1 PRR @100")
+	tc.Execute("Alice sells 1 PRR @100") // bank pool 3
 
 	// The seller cannot buy the same corporation back in the same SR.
 	if tc.ExecuteSilent("Alice buys 1 PRR @100") {
 		t.Error("1830 must forbid re-buying a corporation sold this SR")
 	}
 
-	// The pool holds at most 50% of the shares.
-	tc.Execute("Alice sells 4 PRR @100") // pool 5 (cap)
+	// The pool holds at most 50% of the shares (bank-held stock included).
+	if tc.ExecuteSilent("Alice sells 3 PRR @100") {
+		t.Error("1830 bank pool must be capped at 50% of the shares")
+	}
+	tc.Execute("Alice sells 2 PRR @100") // bank pool 5 (cap)
 	if tc.ExecuteSilent("Bob sells 1 PRR @100") {
 		t.Error("1830 bank pool must be capped at 50% of the shares")
 	}
@@ -315,16 +326,18 @@ func Test1830NoPoolDropAtSREnd(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("Alice buys 2 PRR @100 from PRR")
 	tc.Execute("Bob buys 2 PRR @100 from PRR")
-	tc.Execute("Alice buys 2 PRR @100 from PRR") // float at 60%
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // float at 60% (4 unsold → bank pool)
 	tc.Execute("next SR")                        // SR2
-	tc.Execute("Alice sells 2 PRR @100")         // 2 rows down → $82, pool 2
+	tc.Execute("Alice sells 1 PRR @100")         // 1 row down → $90, pool 5 (cap)
 
 	comp := tc.State().Companies["PRR"]
-	if comp.Value != 82 {
-		t.Fatalf("sale price: want $82, got $%d", comp.Value)
+	if comp.Value != 90 {
+		t.Fatalf("sale price: want $90, got $%d", comp.Value)
 	}
-	tc.Execute("next SR")
-	if comp.Value != 82 {
+	// Leaving the stock round is when the end-of-SR adjustments run; 1830 has
+	// no pool drop, so the price must stay put.
+	tc.Execute("next OR")
+	if comp.Value != 90 {
 		t.Errorf("1830 must not drop the price for pool shares at SR end: got $%d", comp.Value)
 	}
 }

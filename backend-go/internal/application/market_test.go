@@ -118,13 +118,13 @@ func TestIPOFlow(t *testing.T) {
 		t.Error("18USA float must not accept creation cash")
 	}
 
-	// float: all shares into the pool, no cash
+	// float: par already issued all shares to the company treasury
 	tc.Execute("PRR float 0 10")
 	tc.Assert().
 		CompanyCash("PRR", 0).
 		CompanyValue("PRR", 86)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 10 {
-		t.Fatalf("expected 10 IPO shares in the pool, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 10 {
+		t.Fatalf("expected 10 company-held shares, got %d", held)
 	}
 
 	// buying from CO capitalizes the company at the paid price; the 4-share
@@ -137,8 +137,8 @@ func TestIPOFlow(t *testing.T) {
 		PlayerCash("ALICE", 1000-4*86).
 		PlayerShares("ALICE", "PRR", 4).
 		CompanyCash("PRR", 4*86)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 6 {
-		t.Errorf("expected 6 IPO shares left, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 6 {
+		t.Errorf("expected 6 company-held shares left, got %d", held)
 	}
 
 	// a price rise: post-float buys pay the company the price actually paid
@@ -150,14 +150,17 @@ func TestIPOFlow(t *testing.T) {
 	tc.Assert().
 		PlayerCash("ALICE", 1000-4*86+80-105).
 		CompanyCash("PRR", 4*86+105) // paid price honored post-float
-	if pool := tc.State().GetPoolShares("PRR"); pool != 5 {
-		t.Errorf("expected 5 IPO shares left, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 5 {
+		t.Errorf("expected 5 company-held shares left, got %d", held)
 	}
 
 	// sold shares land in the POOL
 	tc.Execute("Alice sells 1 PRR @105")
-	if pool := tc.State().GetPoolShares("PRR"); pool != 6 {
-		t.Errorf("expected sold share in POOL, got %d", pool)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
+		t.Errorf("expected 1 sold share in the bank pool, got %d", pool)
+	}
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 5 {
+		t.Errorf("company stock must be untouched by a player sale, got %d", held)
 	}
 	tc.Assert().PlayerShares("ALICE", "PRR", 4)
 }
@@ -218,13 +221,16 @@ func TestEndOfSRMarketAdjustments(t *testing.T) {
 	tc.Assert().CompanyCash("PRR", 500) // incremental capitalization at par
 	tc.Execute("Alice sells 2 PRR @50")
 
-	// End of SR: not sold out (8 < 10); 2 pool shares → 4 left: col 8 → col 4 ($42)
-	tc.Execute("next SR")
+	// End of SR (SR→OR, i.e. `next OR`): not sold out (8 < 10); 2 sold pool
+	// shares → 4 left: col 8 → col 4 ($42)
+	tc.Execute("next OR")
 	tc.Assert().CompanyValue("PRR", 42)
 
-	// Buy the pool shares back → fully sold out next boundary: 1 right → $44
+	// Buy the pool shares back → fully sold out at the next SR exit:
+	// 1 right → $44
 	tc.Execute("Alice buys 2 PRR @42")
-	tc.Execute("next SR")
+	tc.Execute("next SR") // SR2 (no adjustment on SR entry)
+	tc.Execute("next OR") // SR2→OR2: sold out bump
 	tc.Assert().CompanyValue("PRR", 44)
 }
 
@@ -240,11 +246,12 @@ func TestEndOfSRPoolFloorAtLiquidation(t *testing.T) {
 	// All 10 shares sold into the pool → 20 left: col 8 → col 0 (clamped)
 	tc.Execute("Alice buys 10 PRR @50 from PRR")
 	tc.Execute("Alice sells 10 PRR @50")
-	tc.Execute("next SR")
+	tc.Execute("next OR")
 	tc.Assert().CompanyValue("PRR", 0)
 
-	// Further SRs stay at the floor
+	// Further SR exits stay at the floor
 	tc.Execute("next SR")
+	tc.Execute("next OR")
 	tc.Assert().CompanyValue("PRR", 0)
 }
 

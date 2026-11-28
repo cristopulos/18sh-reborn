@@ -5,55 +5,47 @@ import "sort"
 
 // 18USA presidency rules (Phase E2, scan U3/U6).
 //
-// Rule: shorts make a 50% holding unsafe, so a president is only secure at
-// 60% of the shares. Presidency transfers when another single player's
-// holding strictly exceeds the president's while the president is below the
-// 60% threshold. 2-share corporations are exempt from the 60% math (their
-// president certificate is 50% = 1 share; U1), so their threshold is the
-// whole share count.
+// Presidency transfers when another single player's holding strictly exceeds
+// the president's. Security is computed from the actual board position rather
+// than a fixed percentage (see UpdateSecurity): a president is only safe when
+// no single buyer could take the seat in a sellout.
 
-// PresidentSecurePercent is the share percentage at which a presidency is safe.
+// PresidentSecurePercent is retained as profile information (18USA documents a
+// 60% comfortable-majority guideline). Security itself is derived from
+// holdings, not from this percentage.
 const PresidentSecurePercent = 60
 
-// PresidentThreshold returns the number of shares a president needs to be
-// secure in a company of the given share size.
-func PresidentThreshold(shareSize int) int {
-	if shareSize <= 2 {
-		// 2-share corporations: the president certificate is half the company
-		// and the plan keeps the 60% math out of it (max ownership is 100%).
-		return shareSize
-	}
-	return (shareSize*PresidentSecurePercent + 99) / 100
-}
-
-// presidentThreshold returns the security threshold for the current variant:
-// 18USA uses the 60% rule; 1830/1846 have no security concept, so the president
-// certificate percentage is the informational floor.
-func (s *State) presidentThreshold(shareSize int) int {
-	rules := s.Rules().Presidency
-	if rules.SecurePercent > 0 {
-		return (shareSize*rules.SecurePercent + 99) / 100
-	}
-	percent := rules.CertPercent
-	if percent <= 0 {
-		percent = 20
-	}
-	threshold := (shareSize*percent + 99) / 100
-	if threshold < 1 {
-		threshold = 1
-	}
-	return threshold
-}
-
 // UpdateSecurity recomputes the president-security flag for a company.
+//
+// A presidency is SECURE when no single buyer could take the seat in a
+// sellout: the president must hold strictly more shares than are still
+// buyable (the bank pool plus the company's own unsold stock, i.e.
+// GetAvailableShares) and strictly more than every other single player. The
+// percentage threshold is gone — a 20% president of a 1830 corporation is not
+// secure while most of the stock is still buyable, and a 60% president is.
+//
 // Returns true when the flag changed.
 func (s *State) UpdateSecurity(company string) bool {
 	comp := s.Companies[company]
 	if comp == nil {
 		return false
 	}
-	secure := comp.President != "" &&
-		s.GetSharesHeld(comp.President, company) >= s.presidentThreshold(comp.ShareSize)
+	secure := false
+	if comp.President != "" {
+		held := s.GetSharesHeld(comp.President, company)
+		secure = held > 0 && held > s.GetAvailableShares(company)
+		if secure {
+			for name := range s.Players {
+				if name == comp.President {
+					continue
+				}
+				if s.GetSharesHeld(name, company) >= held {
+					secure = false
+					break
+				}
+			}
+		}
+	}
 	if comp.Secure == secure {
 		return false
 	}
@@ -62,8 +54,10 @@ func (s *State) UpdateSecurity(company string) bool {
 }
 
 // MayTransferPresidency applies the tracker-scope transfer rule: the seat
-// moves only when another single player holds strictly more shares than the
-// president AND the president is below the 60% security threshold.
+// moves when another single player holds strictly more shares than the
+// president. The same condition makes the seat insecure (see UpdateSecurity),
+// so no separate percentage gate is needed — a president who holds strictly
+// more than the buyable stock and than every other player keeps the seat.
 // Returns the new president when a transfer is due.
 func (s *State) MayTransferPresidency(company string) (string, bool) {
 	comp := s.Companies[company]
@@ -71,12 +65,7 @@ func (s *State) MayTransferPresidency(company string) (string, bool) {
 		return "", false
 	}
 
-	rules := s.Rules().Presidency
 	presidentHolding := s.GetSharesHeld(comp.President, company)
-	if rules.SecurePercent > 0 && presidentHolding >= s.presidentThreshold(comp.ShareSize) {
-		// 18USA: a secure presidency does not transfer regardless of others.
-		return "", false
-	}
 
 	// Deterministic order: the map iteration order must not decide ties.
 	names := make([]string, 0, len(s.Players))

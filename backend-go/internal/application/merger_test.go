@@ -18,8 +18,8 @@ func TestTwoShareCorporation(t *testing.T) {
 	tc.Execute("PRR float 0 2")
 
 	tc.Assert().CompanyShareSize("PRR", 2)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 2 {
-		t.Fatalf("expected 2 IPO shares, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
+		t.Fatalf("expected 2 company-held shares, got %d", held)
 	}
 
 	tc.Execute("Alice buys 1 PRR @100 from PRR")
@@ -40,7 +40,7 @@ func TestTwoShareCorporation(t *testing.T) {
 }
 
 // TestConvertTwoToFiveShares verifies the 2→5 conversion: three new 20% shares
-// to the POOL, price unchanged, president kept.
+// to the company's own stock, price unchanged, president kept.
 func TestConvertTwoToFiveShares(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -58,17 +58,17 @@ func TestConvertTwoToFiveShares(t *testing.T) {
 	}
 
 	tc.Execute("next MA")
-	tc.Assert().Round("MA")
+	tc.Assert().Round("MA").CompanyValue("PRR", 105) // sold out (100%) → +1 right at the SR→MA transition
 
 	tc.Execute("PRR convert")
 	tc.Assert().
 		CompanyShareSize("PRR", 5).
-		CompanyValue("PRR", 100). // price unchanged
+		CompanyValue("PRR", 105). // price unchanged by the conversion
 		President("PRR", "ALICE").
 		PlayerShares("ALICE", "PRR", 1).
 		PlayerShares("BOB", "PRR", 1)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 3 {
-		t.Errorf("expected 3 new 20%% shares in the POOL, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 3 {
+		t.Errorf("expected 3 new 20%% company-held shares, got %d", held)
 	}
 	// Total share records still add up to the share size.
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 5 {
@@ -77,7 +77,7 @@ func TestConvertTwoToFiveShares(t *testing.T) {
 }
 
 // TestConvertFiveToTenShares verifies the 5→10 conversion: counts double, the
-// price halves and re-snaps, and the POOL is untouched in a fully-held company.
+// price halves and re-snaps, and the company's own stock is doubled too.
 func TestConvertFiveToTenShares(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -98,8 +98,8 @@ func TestConvertFiveToTenShares(t *testing.T) {
 		PlayerShares("ALICE", "PRR", 4).
 		PlayerShares("BOB", "PRR", 4).
 		CertCount("ALICE", 3) // 4 shares, president cert covers 2 → 3 certs
-	if pool := tc.State().GetPoolShares("PRR"); pool != 2 {
-		t.Errorf("expected the single old pool share to become 2, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
+		t.Errorf("expected the single old unsold share to become 2 company-held, got %d", held)
 	}
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 10 {
 		t.Errorf("expected 10 total shares, got %d", total)
@@ -129,11 +129,13 @@ func TestMergeTwoPlusTwo(t *testing.T) {
 	aliceCash, bobCash := 4800, 4800 // 5000 − 200 of par purchases
 
 	tc.Execute("next MA")
+	// Both 2-share corporations are 100% player-held → each takes the sold-out
+	// +1 right at the SR→MA transition before the merger sums the prices.
 	tc.Execute("merge PRR + B&O")
 
 	tc.Assert().
 		CompanyShareSize("B&O", 5).
-		CompanyValue("B&O", 200). // $100 + $100 snapped down
+		CompanyValue("B&O", 210). // $105 + $105 snapped down
 		CompanyStatus("PRR", "LIQUIDATED").
 		CompanyStatus("B&O", "").
 		PlayerCash("ALICE", aliceCash). // no cash compensation in a 1-for-1 conversion
@@ -173,11 +175,13 @@ func TestMergeFivePlusFive(t *testing.T) {
 	tc.Assert().President("B&O", "ALICE").Secure("B&O", true)
 
 	tc.Execute("next MA")
+	// PRR (Bob 5/5) and B&O (Alice 3 + Bob 2 = 5/5) are both sold out → each
+	// +1 right (100 → 105) before the merger averages the prices.
 	tc.Execute("merge PRR B&O")
 
 	tc.Assert().
 		CompanyShareSize("B&O", 10).
-		CompanyValue("B&O", 100). // avg(100, 100)
+		CompanyValue("B&O", 105). // avg(105, 105)
 		PlayerShares("ALICE", "B&O", 3).
 		PlayerShares("BOB", "B&O", 7).
 		President("B&O", "BOB"). // acting player holds more
@@ -271,21 +275,19 @@ func TestMACommandsLegacyRejected(t *testing.T) {
 	}
 }
 
-// TestMergeTwoPlusTwoWithPoolShares verifies the 2+2→5 merger when both
-// corporations already have POOL-held shares. Each corporation enters as
-// president (1) + POOL (1); after the 1-for-1 conversion the survivor holds
-// 4 of its 5 shares (2 with players, 2 in the POOL) and exactly 1 treasury
-// share must be issued to reach the full 5. The pre-fix formula summed the
-// POOL records into the survivor's holdings AND subtracted the POOL again,
-// double-counting and under-issuing (only 4 shares in play).
-func TestMergeTwoPlusTwoWithPoolShares(t *testing.T) {
+// TestMergeTwoPlusTwoWithCompanyStock verifies the 2+2→5 merger when each
+// corporation still holds its own unsold share. Each enters as president (1)
+// + company stock (1); after the 1-for-1 conversion the survivor holds the two
+// converted player shares plus both companies' unsold shares in its treasury,
+// and exactly one new share is issued to reach the full 5.
+func TestMergeTwoPlusTwoWithCompanyStock(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 50000")
 	tc.Execute("player Alice 5000")
 	tc.Execute("player Bob 5000")
 
-	// Each 2-share corporation: president to a player, 1 share left in POOL.
+	// Each 2-share corporation: president to a player, 1 share unsold.
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
 	tc.Execute("B&O par 100")
@@ -302,14 +304,14 @@ func TestMergeTwoPlusTwoWithPoolShares(t *testing.T) {
 		PlayerShares("BOB", "B&O", 1).   // B&O president keeps its share
 		CompanyStatus("PRR", "LIQUIDATED")
 
-	// Distribution derived from the code: both IPO-held shares convert into
-	// the survivor's POOL (1 from PRR + 1 from B&O) → POOL 2; the remaining
-	// 5 − (2 player + 2 POOL) = 1 share goes to the survivor's treasury.
-	if pool := tc.State().GetPoolShares("B&O"); pool != 2 {
-		t.Errorf("expected 2 POOL shares for the survivor, got %d", pool)
+	// Both unsold shares pass to the survivor's treasury (1 + 1) plus the one
+	// new share that fills the 5-share size: 3 company-held shares, no POOL
+	// records (nobody sold).
+	if held := tc.State().GetSharesHeld("B&O", "B&O"); held != 3 {
+		t.Errorf("expected 3 company-held shares for the survivor, got %d", held)
 	}
-	if treasury := tc.State().GetSharesHeld("B&O", "B&O"); treasury != 1 {
-		t.Errorf("expected 1 treasury share for the survivor, got %d", treasury)
+	if pool := tc.State().GetPoolShares("B&O"); pool != 0 {
+		t.Errorf("expected no bank-pool shares for the survivor, got %d", pool)
 	}
 	if total := tc.State().GetTotalSharesHeld("B&O"); total != 5 {
 		t.Errorf("expected all 5 survivor shares issued, got %d", total)

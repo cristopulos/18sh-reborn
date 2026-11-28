@@ -262,14 +262,15 @@ func Test1846PoolDropAndSoldOut(t *testing.T) {
 		t.Fatalf("president sale: want $50, got $%d", got)
 	}
 
-	tc.Execute("next SR") // SR3: pool drop 1 left ($50 → $40); B&O sold out +1 right ($60 → $70)
+	// End of SR2 (SR→OR): pool drop 1 left ($50 → $40); B&O is sold out →
+	// +1 right ($60 → $70). The sold-out bump applies at every SR exit, so the
+	// price is still 60 here (the SR1→SR2 transition did not adjust it).
+	tc.Execute("next OR")
 	if got := tc.State().Companies["PRR"].Value; got != 40 {
 		t.Errorf("pool drop: want $40, got $%d", got)
 	}
-	// B&O was already sold out at the previous SR boundary (60 → 70) and
-	// bumps again now (70 → 80).
-	if got := tc.State().Companies["B&O"].Value; got != 80 {
-		t.Errorf("sold-out bump: want $80, got $%d", got)
+	if got := tc.State().Companies["B&O"].Value; got != 70 {
+		t.Errorf("sold-out bump: want $70, got $%d", got)
 	}
 }
 

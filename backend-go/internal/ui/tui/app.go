@@ -568,7 +568,7 @@ func (a *App) handleCommand(input string) {
 		return
 	case "undo", "u":
 		result := a.service.Undo()
-		a.appendMessage(result.Message, a.resultColor(result))
+		a.appendResult(result)
 		a.refreshData()
 		return
 	case "help", "h", "?":
@@ -607,7 +607,7 @@ func (a *App) handleCommand(input string) {
 
 	// Execute
 	result := a.service.Execute(command)
-	a.appendMessage(result.Message, a.resultColor(result))
+	a.appendResult(result)
 
 	// Passive name assist: a custom name is always allowed, but tell the player
 	// which colored corporations are still available. Shared by float (creates
@@ -1103,7 +1103,7 @@ func (a *App) showVariantSelectorModal() {
 				command := game.ParseCommandParts(parts)
 				if command != nil {
 					result := a.service.Execute(command)
-					a.appendMessage(result.Message, a.resultColor(result))
+					a.appendResult(result)
 					if result.StateChanged {
 						a.refreshData()
 					}
@@ -1146,6 +1146,16 @@ func (a *App) appendMessage(text string, color tcell.Color) {
 
 	fmt.Fprintf(a.messageLog, "%s%s[-]\n", colorTag, text)
 	a.messageLog.ScrollToEnd()
+}
+
+// appendResult prints the command's main message and, underneath it, its side
+// effects as gray footnote lines. The backend keeps the main text to the action
+// itself and reports consequences as effects; the TUI mirrors that split.
+func (a *App) appendResult(result *game.Result) {
+	a.appendMessage(result.Message, a.resultColor(result))
+	for _, effect := range result.Effects {
+		a.appendMessage("  · "+effect, tcell.ColorGray)
+	}
 }
 
 func (a *App) resultColor(result *game.Result) tcell.Color {

@@ -46,14 +46,14 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 		perShare = shareAmount / comp.ShareSize
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, gs.distributeDividends(company, shareAmount)...)
-		res := game.NewResult(true, fmt.Sprintf("%s pays half dividends ($%d): %s", company, totalAmount, joinDetails(details)), true)
+		res := game.NewResult(true, fmt.Sprintf("%s pays half dividends ($%d)", company, totalAmount), true)
 		res.Effects = details
 		return res
 	}
 
 	perShare = totalAmount / comp.ShareSize
 	details = gs.distributeDividends(company, totalAmount)
-	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share): %s", company, totalAmount, perShare, joinDetails(details)), true)
+	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
 	return res
 }
@@ -101,7 +101,7 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		perShare := amount / comp.ShareSize
 		comp.AdjustCash(-amount) // Company pays out as dividend
 		details = gs.distributeDividends(company, amount)
-		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share): %s", company, amount, perShare, joinDetails(details)), true)
+		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share)", company, amount, perShare), true)
 		res.Effects = details
 		gs.applyDividendMovement(comp, amount, res)
 		return res
@@ -112,7 +112,7 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		comp.AdjustCash(companyShare)
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, gs.distributeDividends(company, shareAmount)...)
-		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (half dividend): %s", company, amount, joinDetails(details)), true)
+		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (half dividend)", company, amount), true)
 		res.Effects = details
 		gs.applyDividendMovement(comp, shareAmount, res)
 		return res
@@ -152,7 +152,6 @@ func (gs *GameService) applyDividendMovement(comp *entity.Company, payout int, r
 	gs.setMarketPos(comp, newPos)
 	comp.Value = ops.Price(newPos)
 	line := fmt.Sprintf("%s price $%d → $%d", comp.Name, oldValue, comp.Value)
-	res.Message += " | " + line
 	res.Effects = append(res.Effects, line)
 }
 
@@ -215,11 +214,4 @@ func formatPayment(owner string, payment int) string {
 		return fmt.Sprintf("%s +$%d", owner, payment)
 	}
 	return fmt.Sprintf("%s -$%d", owner, -payment)
-}
-
-func joinDetails(details []string) string {
-	if len(details) == 0 {
-		return "no shareholders"
-	}
-	return strings.Join(details, ", ")
 }

@@ -213,6 +213,38 @@ func (s *State) Migrate() {
 		s.Shares = kept
 	}
 
+	// Ownership model migration: earlier builds parked issued stock under the
+	// reserved owner "ISSUE" and pre-float IPO shares under "IPO". Both are
+	// abstract buckets — the only entities that can possess shares are
+	// companies, players and the bank. Issued stock belongs to the issuing
+	// company; a floated company's leftover IPO shares belong to the bank pool
+	// (they were transferred there at the float).
+	if len(s.Shares) > 0 {
+		remap := make(map[[2]string]int)
+		kept := make([]*entity.Share, 0, len(s.Shares))
+		for _, share := range s.Shares {
+			var owner string
+			switch share.Owner {
+			case "ISSUE":
+				owner = share.Company
+			case "IPO":
+				if comp, ok := s.Companies[share.Company]; ok && comp.Floated {
+					owner = PoolOwner
+				} else {
+					owner = share.Company
+				}
+			default:
+				kept = append(kept, share)
+				continue
+			}
+			remap[[2]string{owner, share.Company}] += share.Count
+		}
+		s.Shares = kept
+		for key, count := range remap {
+			s.AddShares(key[0], key[1], count)
+		}
+	}
+
 	// D1: the market module is new — legacy saves never had market positions.
 	// JSON zero-value (0) would wrongly place companies at the liquidation
 	// cell, so mark every loaded company as not on the market (sentinel -1).
@@ -253,14 +285,14 @@ func (s *State) Migrate() {
 	s.RefreshLoanState()
 }
 
-// IPOOwner is the reserved owner key for unissued IPO shares of
-// full-capitalization variants (1830): they are bought at par and the payments
-// accumulate in the company's escrow until the float.
-const IPOOwner = "IPO"
-
 // PoolOwner is the reserved owner key for shares in the bank pool.
 // POOL shares are excluded from player/company owner math (no such entity
 // exists) but remain visible as bank-held shares in the payload.
+//
+// The bank is one of the three entities that can possess shares (companies,
+// players and the bank). Every other share record belongs to a company or a
+// player: unissued IPO stock is possessed by the issuing company itself, not by
+// an abstract bucket.
 const PoolOwner = "POOL"
 
 // AddPlayer adds a player to the game
@@ -290,7 +322,9 @@ func (s *State) RemovePlayer(name string) {
 		}
 	}
 
-	// Move long holdings to POOL (merged per company).
+	// Move long holdings to POOL (merged per company). A leaving player's
+	// shares are a real market dump: they land under PoolOwner and therefore
+	// count for the end-of-SR pool drop.
 	counts := make(map[string]int)
 	kept := make([]*entity.Share, 0, len(s.Shares))
 	for _, share := range s.Shares {
@@ -535,7 +569,9 @@ func (s *State) canOperate(name string) bool {
 	return comp.Status != CompanyStatusRed && comp.Status != CompanyStatusLiquidated
 }
 
-// GetPoolShares returns the number of shares of a company sitting in the bank pool.
+// GetPoolShares returns the number of shares of a company sitting in the bank
+// pool (player-sold or dumped shares). It is the count the end-of-SR pool drop
+// uses and the count the bank-pool sales cap counts.
 func (s *State) GetPoolShares(company string) int {
 	return s.GetSharesHeld(PoolOwner, company)
 }
@@ -553,9 +589,10 @@ func (s *State) GetTotalSharesHeld(company string) int {
 	return total
 }
 
-// GetAvailableShares returns the number of shares available for purchase
-// from the bank. POOL-held shares count as available (they can be bought
-// back from the bank pool); only player/company holdings are outstanding.
+// GetAvailableShares returns the number of shares of a company that no player
+// or other corporation holds: the bank pool plus the company's own unsold
+// stock. Both are buyable — pool shares from the bank, the company's issued
+// shares from the company itself — so only real holdings count as outstanding.
 func (s *State) GetAvailableShares(company string) int {
 	comp, exists := s.Companies[company]
 	if !exists {
@@ -563,9 +600,13 @@ func (s *State) GetAvailableShares(company string) int {
 	}
 	outstanding := 0
 	for _, share := range s.Shares {
-		if share.Company == company && share.Count > 0 && share.Owner != PoolOwner {
-			outstanding += share.Count
+		if share.Company != company || share.Count <= 0 {
+			continue
 		}
+		if share.Owner == PoolOwner || share.Owner == company {
+			continue
+		}
+		outstanding += share.Count
 	}
 	return comp.ShareSize - outstanding
 }

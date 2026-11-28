@@ -92,6 +92,11 @@ func Test18USAProfileIdentity(t *testing.T) {
 	if profile.Market.SaleDropPerShare != 0 {
 		t.Errorf("18USA has no SR sale movement, got %d", profile.Market.SaleDropPerShare)
 	}
+	// Issued stock belongs to the company (treasury channel); the bank pool
+	// holds only player-sold shares.
+	if profile.Market.IPOSource != game.IPOSourceTreasury {
+		t.Errorf("18USA IPO source: want treasury, got %q", profile.Market.IPOSource)
+	}
 	if profile.Market.EndOfSRSoldOutSpaces != 1 || profile.Market.PoolShareDropSpaces != -2 {
 		t.Errorf("end-of-SR adjustments: got soldOut=%d pool=%d",
 			profile.Market.EndOfSRSoldOutSpaces, profile.Market.PoolShareDropSpaces)

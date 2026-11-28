@@ -221,10 +221,9 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 	res := game.NewResult(true, fmt.Sprintf("%s liquidated", company), true)
 	res.Actor = company
 	res.Effects = effects
-	res.Message += ": " + strings.Join(effects, "; ")
 
 	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
-		res.Message += " | " + line
+		res.Effects = append(res.Effects, line)
 		res.Effects = append(res.Effects, endEffects...)
 	}
 	return res
@@ -327,10 +326,9 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	res := game.NewResult(true, fmt.Sprintf("%s acquired by %s for $%d", company, acquirer.Name, bid), true)
 	res.Actor = acquirer.Name
 	res.Effects = effects
-	res.Message += ": " + strings.Join(effects, "; ")
 
 	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
-		res.Message += " | " + line
+		res.Effects = append(res.Effects, line)
 		res.Effects = append(res.Effects, endEffects...)
 	}
 	return res
@@ -621,6 +619,8 @@ func (gs *GameService) forceSellHoldings(player *entity.Player) []string {
 		}
 
 		gs.state.AddShares(player.Name, bestCompany, -1)
+		// A forced sale is a real player dump into the market: PoolOwner, so it
+		// counts for the end-of-SR pool drop.
 		gs.state.AddShares(game.PoolOwner, bestCompany, 1)
 		player.AdjustCash(bestValue)
 		effects = append(effects, fmt.Sprintf("%s forced sale: 1 %s @ $%d", player.Name, bestCompany, bestValue))
@@ -664,6 +664,8 @@ func (gs *GameService) bankruptPlayer(player *entity.Player) []string {
 	}
 	for company, count := range counts {
 		gs.state.AddShares(player.Name, company, -count)
+		// The bankrupt player left the game: their stock is a real market dump,
+		// so it lands under PoolOwner and counts for the end-of-SR drop.
 		gs.state.AddShares(game.PoolOwner, company, count)
 	}
 

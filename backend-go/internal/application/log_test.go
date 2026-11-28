@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -199,4 +200,69 @@ func TestLogUndoAppendsButDoesNotRewind(t *testing.T) {
 
 func contains(s, sub string) bool {
 	return strings.Contains(s, sub)
+}
+
+// TestRepeatedParLogsOnce pins the history convention for a double-submitted
+// par (observed live: SLSF logged "par set to $100" twice). A repeated par that
+// changes nothing is a no-op: no state change, no second log entry.
+func TestRepeatedParLogsOnce(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("SLSF par 100")
+
+	before := len(tc.State().Log)
+	res := tc.Service().Execute(mustParse(t, "SLSF par 100"))
+	if !res.Success {
+		t.Fatalf("repeated par failed: %s", res.Message)
+	}
+	if res.StateChanged {
+		t.Errorf("repeated par must be a no-op, got %q", res.Message)
+	}
+	if got := len(tc.State().Log); got != before {
+		t.Errorf("repeated par must not log a second entry: log %d → %d", before, got)
+	}
+}
+
+// TestLoanFeedbackConvention pins the split between the main message (action +
+// parameters) and the footnote effects (price move, pool accounting).
+func TestLoanFeedbackConvention(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("DRG par 100")
+
+	res := tc.Service().Execute(mustParse(t, "DRG loan 1"))
+	if !res.Success {
+		t.Fatalf("loan failed: %s", res.Message)
+	}
+	if want := "DRG takes 1 loan(s) (+$100)"; res.Message != want {
+		t.Errorf("loan message:\n want %q\n  got %q", want, res.Message)
+	}
+	var price, pool bool
+	for _, effect := range res.Effects {
+		if strings.Contains(effect, "DRG price $100 → $90") {
+			price = true
+		}
+		if strings.Contains(effect, fmt.Sprintf("loan pool: %d left", tc.State().LoanPoolSize()-tc.State().LoansTaken)) && tc.State().LoansTaken == 1 {
+			pool = true
+		}
+	}
+	if !price || !pool {
+		t.Errorf("loan effects must carry price move and pool accounting, got %v", res.Effects)
+	}
+
+	res = tc.Service().Execute(mustParse(t, "DRG repay 1"))
+	if !res.Success {
+		t.Fatalf("repay failed: %s", res.Message)
+	}
+	if want := "DRG repays 1 loan(s) (-$100)"; res.Message != want {
+		t.Errorf("repay message:\n want %q\n  got %q", want, res.Message)
+	}
+	wantPool := fmt.Sprintf("loan pool: %d left", tc.State().LoanPoolSize()-tc.State().LoansTaken)
+	if !strings.Contains(strings.Join(res.Effects, "\n"), wantPool) {
+		t.Errorf("repay effects must carry %q, got %v", wantPool, res.Effects)
+	}
 }

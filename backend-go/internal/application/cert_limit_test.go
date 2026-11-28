@@ -137,7 +137,7 @@ func TestLegacySaveWithoutPlayerCountUnenforced(t *testing.T) {
     "PRR": {"name": "PRR", "cash": 0, "value": 100, "shareSize": 10, "marketPos": 21, "par": 100, "floated": true}
   },
   "shares": [
-    {"owner": "POOL", "company": "PRR", "count": 10}
+    {"owner": "PRR", "company": "PRR", "count": 10}
   ],
   "bankSize": 12000
 }`

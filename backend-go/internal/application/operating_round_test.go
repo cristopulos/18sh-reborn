@@ -334,6 +334,21 @@ func TestNextSRPlayerLifecycle(t *testing.T) {
 	if got := tc.State().NextSRPlayer; got != "ALICE" {
 		t.Fatalf("undo did not restore NextSRPlayer: got %q", got)
 	}
+
+	// Standard rule: the next SR starts with the player after the LAST one
+	// who acted. Bob was the last actor here (pointer CAROL); an OR detour
+	// and a fresh `next SR` must keep CAROL, not reset to the first seat.
+	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	if got := tc.State().NextSRPlayer; got != "CAROL" {
+		t.Fatalf("NextSRPlayer after Bob = %q, want CAROL", got)
+	}
+	tc.Execute("next OR")
+	tc.Execute("PRR revenue 100 keep")
+	tc.Execute("PRR done")
+	tc.Execute("next SR")
+	if got := tc.State().NextSRPlayer; got != "CAROL" {
+		t.Fatalf("next SR reset the starting player to %q, want CAROL (seat after last actor Bob)", got)
+	}
 }
 
 // TestOrderCommand sets the rotation, resets the pointer and validates input.

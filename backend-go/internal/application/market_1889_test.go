@@ -135,8 +135,8 @@ func Test1889ParMenu(t *testing.T) {
 		PlayerShares("BOB", "PRR", 2).
 		PlayerCash("BOB", 1000-2*80).
 		President("PRR", "BOB")
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 8 {
-		t.Errorf("expected 8 IPO shares after the president cert, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 8 {
+		t.Errorf("expected 8 company-held shares after the president cert, got %d", held)
 	}
 }
 
@@ -168,12 +168,17 @@ func Test1889Float50FullCap(t *testing.T) {
 	}
 
 	// Complete the sale and check the sold-out bump: (2,3) $80 → (1,3) $90.
-	tc.Execute("Alice buys 3 PRR @80 from PRR") // Alice 6 (60% cap)
-	tc.Execute("Carol buys 2 PRR @80 from PRR") // 10 held
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 0 {
-		t.Errorf("expected the IPO empty, got %d", held)
+	// At the float the company's remaining stock passed to the bank pool, so
+	// post-float purchases draw from POOL at market price.
+	if pool := tc.State().GetPoolShares("PRR"); pool != 5 {
+		t.Fatalf("expected 5 unsold shares in the bank pool after the float, got %d", pool)
 	}
-	tc.Execute("next SR")
+	tc.Execute("Alice buys 3 PRR @80") // Alice 6 (60% cap)
+	tc.Execute("Carol buys 2 PRR @80") // 10 held
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Errorf("expected the bank pool empty, got %d", pool)
+	}
+	tc.Execute("next OR") // sold-out bump lands at the SR→OR transition
 	if comp.MarketPos != game.GridPos(1, 3) || comp.Value != 90 {
 		t.Errorf("sold-out bump: want (1,3) $90, got %v $%d", comp.MarketPos, comp.Value)
 	}
@@ -190,8 +195,8 @@ func Test1889MustSellInBlocks(t *testing.T) {
 	tc.Execute("PRR par 80")
 	tc.Execute("Alice buys 2 PRR @80 from PRR")
 	tc.Execute("Bob buys 2 PRR @80 from PRR")
-	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50%
-	tc.Execute("Alice buys 2 PRR @80 from PRR") // Alice 6
+	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50% (unsold → bank pool)
+	tc.Execute("Alice buys 2 PRR @80")          // Alice 6, from the bank pool
 
 	// No selling in SR1.
 	if tc.ExecuteSilent("Alice sells 1 PRR @80") {

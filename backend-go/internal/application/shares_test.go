@@ -53,7 +53,7 @@ func TestShortShares(t *testing.T) {
 		PlayerShares("ALICE", "PRR", 0). // shares are never negative now
 		PlayerShorts("ALICE", "PRR", 1).
 		TotalShorts("PRR", 1).
-		AvailableShares("PRR", 0) // shorting must not inflate availability
+		AvailableShares("PRR", 10) // the company's 10 issued shares, unchanged by the short
 }
 
 func TestTransferCash(t *testing.T) {

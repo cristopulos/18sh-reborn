@@ -13,6 +13,12 @@ import (
 	"18sh-backend/internal/domain/game"
 )
 
+// isMarketOwner reports whether an owner key is the reserved bank-pool bucket.
+// Only the bank holds shares besides companies and players.
+func isMarketOwner(owner string) bool {
+	return owner == game.PoolOwner
+}
+
 // requireMARound gates a command on the 18USA M&A round.
 func (gs *GameService) requireMARound() *game.Result {
 	if !gs.rules().MAEnabled {
@@ -59,11 +65,12 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		// 18usa-compliance-scan/phase-e-deviations.md #8): the count-aggregate
 		// model cannot express a 40% (2-of-5) president certificate, so the
 		// president's single share is READ AS the new 40% president
-		// certificate and exactly 3 new 20% shares go to the POOL.
+		// certificate and exactly 3 new 20% shares go to the company's own
+		// stock — the company possesses its unissued shares.
 		comp.ShareSize = 5
-		gs.state.AddShares(game.PoolOwner, company, 3)
+		gs.state.AddShares(company, company, 3)
 		effects = append(effects,
-			fmt.Sprintf("%s converts 2→5 shares (president certificate re-read as the 40%% certificate of the new size, 3 × 20%% shares to POOL)", company))
+			fmt.Sprintf("%s converts 2→5 shares (president certificate re-read as the 40%% certificate of the new size, 3 × 20%% shares to the %s treasury)", company, company))
 
 	case 5:
 		// 5 → 10: double every certificate (POOL included), then halve the price.
@@ -76,13 +83,14 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 
 		held := 0
 		for _, share := range gs.state.Shares {
-			if share.Company == company && share.Count > 0 && share.Owner != game.PoolOwner {
+			if share.Company == company && share.Count > 0 &&
+				share.Owner != game.PoolOwner {
 				held += share.Count
 			}
 		}
 		if fill := 10 - held - gs.state.GetPoolShares(company); fill > 0 {
-			gs.state.AddShares(game.PoolOwner, company, fill)
-			effects = append(effects, fmt.Sprintf("%s: %d new 10%% share(s) to POOL", company, fill))
+			gs.state.AddShares(company, company, fill)
+			effects = append(effects, fmt.Sprintf("%s: %d new 10%% share(s) to the %s treasury", company, fill, company))
 		}
 
 		oldValue := comp.Value
@@ -106,7 +114,6 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 	res := game.NewResult(true, fmt.Sprintf("%s converted", company), true)
 	res.Actor = company
 	res.Effects = effects
-	res.Message += ": " + strings.Join(effects, "; ")
 	return res
 }
 
@@ -176,8 +183,15 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		effects = append(effects, fmt.Sprintf("Price $%d + $%d → $%d", priceA, priceB, price))
 
 		for _, h := range holders {
+			if h.owner == absorbed {
+				// The absorbed company's own unsold stock passes to the
+				// survivor's treasury (the survivor is the accounting entity).
+				gs.state.AddShares(survivor, survivor, h.count)
+				effects = append(effects, fmt.Sprintf("%d %s treasury share(s) → %s treasury", h.count, absorbed, survivor))
+				continue
+			}
 			gs.state.AddShares(h.owner, survivor, h.count)
-			if h.owner != game.PoolOwner {
+			if !isMarketOwner(h.owner) {
 				effects = append(effects, fmt.Sprintf("%s: %d %s → %d %s", h.owner, h.count, absorbed, h.count, survivor))
 			} else {
 				effects = append(effects, fmt.Sprintf("%d %s pool share(s) → %s POOL", h.count, absorbed, survivor))
@@ -196,8 +210,13 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		effects = append(effects, fmt.Sprintf("Price avg($%d, $%d) → $%d", priceA, priceB, price))
 
 		for _, h := range holders {
+			if h.owner == absorbed {
+				gs.state.AddShares(survivor, survivor, h.count)
+				effects = append(effects, fmt.Sprintf("%d %s treasury share(s) → %s treasury", h.count, absorbed, survivor))
+				continue
+			}
 			gs.state.AddShares(h.owner, survivor, h.count)
-			if h.owner != game.PoolOwner {
+			if !isMarketOwner(h.owner) {
 				effects = append(effects, fmt.Sprintf("%s: %d %s → %d %s", h.owner, h.count, absorbed, h.count, survivor))
 			}
 		}
@@ -218,12 +237,13 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	b.ShareSize = newSize
 	// The survivor's share count must match its new size: any missing share
 	// goes to the COMPANY TREASURY (18USA 2+2 merger: exactly 1 treasury share).
-	// heldB excludes POOL-owned records — the POOL is accounted for separately
-	// below (same pattern as convertCompany), otherwise the pool is
+	// heldB excludes POOL records — they are accounted for separately below
+	// (same pattern as convertCompany), otherwise the market shares are
 	// double-subtracted and the survivor under-issues.
 	heldB := 0
 	for _, share := range gs.state.Shares {
-		if share.Company == survivor && share.Count > 0 && share.Owner != game.PoolOwner {
+		if share.Company == survivor && share.Count > 0 &&
+			share.Owner != game.PoolOwner {
 			heldB += share.Count
 		}
 	}
@@ -266,6 +286,5 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	res := game.NewResult(true, fmt.Sprintf("%s + %s → %s (merged)", absorbed, survivor, survivor), true)
 	res.Actor = survivor
 	res.Effects = effects
-	res.Message += ": " + strings.Join(effects, "; ")
 	return res
 }

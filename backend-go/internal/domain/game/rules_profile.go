@@ -71,13 +71,17 @@ const (
 	// IPOSourceNone: no IPO module (tracker mode). Shares sit in the
 	// corporation's own treasury by convention and sell at the given price.
 	IPOSourceNone IPOSourceKind = ""
-	// IPOSourceEscrow: the printed IPO escrow (1830, 1889). Pre-float
-	// payments accumulate in escrow and release at the float.
+	// IPOSourceEscrow: the printed IPO escrow (1830, 1889). Pre-float the
+	// company itself possesses the unissued shares; payments accumulate in
+	// escrow and release at the float, when the remaining shares pass to the
+	// bank pool.
 	IPOSourceEscrow IPOSourceKind = "escrow"
 	// IPOSourceTreasury: the corporation's own treasury, capitalized at par
-	// on every sale (1846).
+	// on every sale (1846, 18USA). The company possesses its unissued shares.
 	IPOSourceTreasury IPOSourceKind = "treasury"
-	// IPOSourcePool: the bank pool, capitalized at par on every sale (18USA).
+	// IPOSourcePool: the bank pool, capitalized at par on every sale. Kept for
+	// synthetic profiles; no built-in variant uses it (18USA issues its stock
+	// to the company treasury and the pool holds only player-sold shares).
 	IPOSourcePool IPOSourceKind = "pool"
 )
 
@@ -298,8 +302,9 @@ type PresidencyRules struct {
 	Rule string `json:"rule"`
 	// CertPercent is the share percentage of the president certificate.
 	CertPercent int `json:"certPercent,omitempty"`
-	// SecurePercent is the holding percentage that makes the seat safe
-	// (0 = no security concept).
+	// SecurePercent is informational profile data retained for compatibility:
+	// presidency security is derived from actual holdings (see
+	// game.UpdateSecurity), not from a percentage threshold.
 	SecurePercent int `json:"securePercent,omitempty"`
 	// TransferRule names the transfer model.
 	TransferRule string `json:"transferRule,omitempty"`
@@ -644,9 +649,13 @@ func Profile18USA() RulesProfile {
 	return withPalette(RulesProfile{
 		Variant: "18USA",
 		Market: MarketRules{
-			Type:                 MarketLinear,
-			Layout:               "18usa-row-70",
-			IPOSource:            IPOSourcePool,
+			Type:   MarketLinear,
+			Layout: "18usa-row-70",
+			// 18USA issued stock is the company's own: par issues the full
+			// share size to the company treasury and sales there capitalize
+			// the company at the price paid. The bank pool holds only shares
+			// players sold.
+			IPOSource:            IPOSourceTreasury,
 			DividendRule:         DividendRuleUSATiers,
 			WithholdSpaces:       -1,
 			SaleMode:             SaleModeNone, // 18USA: no price movement from SR sales
@@ -938,16 +947,16 @@ func ProfileFor(variant string) RulesProfile {
 }
 
 // IssueInitialShares places a newly par'd corporation's shares at the
-// variant's IPO source: the 1830/1889 escrow, the 1846 company treasury, or
-// (handled by setPar) the 18USA bank pool.
+// variant's IPO source. In every channel the company itself possesses them:
+// grid variants (1830/1889) accumulate money in escrow and move the remaining
+// shares to the bank pool at the float; 1846/18USA capitalize the company
+// treasury on each sale.
 func (s *State) IssueInitialShares(comp *entity.Company) {
 	if comp == nil {
 		return
 	}
 	switch s.Rules().Market.IPOSource {
-	case IPOSourceEscrow:
-		s.AddShares(IPOOwner, comp.Name, comp.ShareSize)
-	case IPOSourceTreasury:
+	case IPOSourceEscrow, IPOSourceTreasury:
 		s.AddShares(comp.Name, comp.Name, comp.ShareSize)
 	}
 }

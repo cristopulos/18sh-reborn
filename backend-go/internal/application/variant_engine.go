@@ -21,7 +21,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // playerHeld returns the number of shares of a company held by players
-// (POOL, IPO, treasury and companies are excluded).
+// (POOL, the company's own unsold stock and other companies are excluded).
 func (gs *GameService) playerHeld(company string) int {
 	total := 0
 	for _, share := range gs.state.Shares {
@@ -77,14 +77,15 @@ func floatThreshold(shareSize, percent int) int {
 }
 
 // ipoSharesHeld returns the shares still held at the variant's IPO source.
+// The issuing company possesses the unissued stock in every channel (escrow
+// variants included) — the bank pool only holds player-sold shares and the
+// escrow holds money, not shares.
 func (gs *GameService) ipoSharesHeld(company string) int {
 	switch gs.rules().Market.IPOSource {
-	case game.IPOSourceEscrow:
-		return gs.state.GetSharesHeld(game.IPOOwner, company)
 	case game.IPOSourcePool:
 		return gs.state.GetPoolShares(company)
 	default:
-		// 1846 incremental / tracker mode: the corporation's own treasury.
+		// Escrow, treasury and tracker mode: the company's own unsold stock.
 		return gs.state.GetSharesHeld(company, company)
 	}
 }
@@ -184,7 +185,9 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		return fmt.Sprintf("%s: no share sales in the first stock round", rules.Variant)
 	}
 
-	// 1830: pool cap (50% of the company).
+	// 1830: pool cap (50% of the company). The bank pool is the bank's
+	// holding bucket — it includes any stock the company passed to the bank at
+	// the float plus everything players sold.
 	if limitPercent := rules.Market.PoolShareLimitPercent; limitPercent > 0 {
 		maxPool := (comp.ShareSize*limitPercent + 99) / 100
 		if pool := gs.state.GetPoolShares(company); pool+count > maxPool {
@@ -229,7 +232,6 @@ func (gs *GameService) applySaleMarketMovement(comp *entity.Company, count int, 
 	gs.setMarketPos(comp, newPos)
 	comp.Value = ops.Price(newPos)
 	line := fmt.Sprintf("%s price $%d → $%d (sale)", comp.Name, old, comp.Value)
-	res.Message += " | " + line
 	res.Effects = append(res.Effects, line)
 }
 
@@ -283,6 +285,18 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 		}
 		comp.AdjustCash(received)
 		comp.Escrow = 0
+		// The float ends the company's possession of its unissued stock: any
+		// remaining shares pass to the bank pool (the bank is the only other
+		// shareholder entity). Post-float purchases then draw from the pool at
+		// market price through the default buy branch.
+		moved := 0
+		if rules.Market.IPOSource == game.IPOSourceEscrow {
+			if held := gs.state.GetSharesHeld(company, company); held > 0 {
+				gs.state.AddShares(company, company, -held)
+				gs.state.AddShares(game.PoolOwner, company, held)
+				moved = held
+			}
+		}
 		if topUp > 0 {
 			effects = append(effects, fmt.Sprintf(
 				"%s floats (%d%% held) — full capitalization, treasury $%d (escrow $%d + bank top-up $%d)",
@@ -291,6 +305,9 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 			effects = append(effects, fmt.Sprintf(
 				"%s floats (%d%% held) — full capitalization, treasury $%d (escrow $%d)",
 				company, rules.Float.Percent, received, escrow))
+		}
+		if moved > 0 {
+			effects = append(effects, fmt.Sprintf("%s %d unsold share(s) → bank pool", company, moved))
 		}
 	case game.FloatIncremental:
 		effects = append(effects, fmt.Sprintf(
@@ -352,7 +369,9 @@ func (gs *GameService) endOfStockRound() []string {
 			}
 		}
 
-		// Pool drop (18USA −2/share, 1846 −1/share, 1830 none).
+		// Pool drop (18USA −2/share, 1846 −1/share, 1830 none). Every share in
+		// the pool is bank-held, so the whole pool count moves the price — a
+		// company's own unsold stock is never in the pool.
 		if pool := gs.state.GetPoolShares(name); pool > 0 && rules.Market.PoolDropsAtSREnd {
 			before := ops.Price(comp.MarketPos)
 			if newPos, ok := rules.PoolDropPosition(comp.MarketPos, pool); ok && newPos != comp.MarketPos {
@@ -366,6 +385,33 @@ func (gs *GameService) endOfStockRound() []string {
 		}
 	}
 	return effects
+}
+
+// endOfStockRoundTransition applies the end-of-SR market adjustments when the
+// command being executed LEAVES the stock round (SR→OR/MA/AR). `next SR` never
+// calls it: the drop lands after the players had their stock round to buy the
+// pool shares. Returns nil outside that transition or when the profile has no
+// end-of-SR rules.
+func (gs *GameService) endOfStockRoundTransition() []string {
+	if gs.state.Round != game.RoundSR {
+		return nil
+	}
+	rules := gs.rules()
+	if !rules.Market.Active() ||
+		(!rules.Market.PoolDropsAtSREnd && rules.Market.EndOfSRSoldOutSpaces == 0) {
+		return nil
+	}
+	return gs.endOfStockRound()
+}
+
+// attachSREnd appends the end-of-SR effects to a transition result. The
+// effects stay footnotes only — the main message never echoes them.
+func attachSREnd(res *game.Result, effects []string) *game.Result {
+	if len(effects) == 0 {
+		return res
+	}
+	res.Effects = append(res.Effects, effects...)
+	return res
 }
 
 // ---------------------------------------------------------------------------

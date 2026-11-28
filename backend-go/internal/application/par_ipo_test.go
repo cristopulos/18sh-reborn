@@ -4,13 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/testutil"
 )
 
 // Test18USAParSpawnsIPOSharesAndBuyWorks pins the new 18USA par flow: par
-// creates the corporation and its full IPO share size in the bank pool, so an
-// IPO buy works immediately.
+// creates the corporation and issues its full share size to the company's own
+// treasury, so an IPO buy works immediately.
 func Test18USAParSpawnsIPOSharesAndBuyWorks(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -181,7 +180,7 @@ func TestTrackerParUnchanged(t *testing.T) {
 		t.Error("tracker variants must still reject par")
 	}
 
-	// 1830 par keeps its pre-float state (shares in IPO escrow, not floated)
+	// 1830 par keeps its pre-float state (shares company-held, not floated)
 	// and rejects non-10-share sizes.
 	tc2 := testutil.NewContext(t)
 	tc2.Execute("variant 1830")
@@ -236,8 +235,8 @@ func Test1830ParBuysPresidentCertAndFloatsAt60(t *testing.T) {
 		PlayerCash("ALICE", 3000-2*90).
 		President("PRR", "ALICE").
 		CompanyCash("PRR", 0)
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 8 {
-		t.Errorf("after the president cert: want 8 IPO shares, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 8 {
+		t.Errorf("after the president cert: want 8 company-held IPO shares, got %d", held)
 	}
 	if escrow := tc.State().Companies["PRR"].Escrow; escrow != 2*90 {
 		t.Errorf("president cert escrow: want $%d, got $%d", 2*90, escrow)
@@ -263,8 +262,8 @@ func Test1830ParBuysPresidentCertAndFloatsAt60(t *testing.T) {
 		PlayerShares("ALICE", "PRR", 4).
 		PlayerCash("ALICE", 3000-4*90).
 		PlayerCash("BOB", 3000-2*90)
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 4 {
-		t.Errorf("after the float: want 4 IPO shares, got %d", held)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 4 {
+		t.Errorf("after the float: want 4 unsold shares passed to the bank pool, got %d", pool)
 	}
 }
 
@@ -282,8 +281,8 @@ func Test1889ParBuysPresidentCertAndFloatsAt50(t *testing.T) {
 		PlayerShares("ALICE", "PRR", 2).
 		PlayerCash("ALICE", 3000-2*80).
 		President("PRR", "ALICE")
-	if held := tc.State().GetSharesHeld(game.IPOOwner, "PRR"); held != 8 {
-		t.Errorf("after the president cert: want 8 IPO shares, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 8 {
+		t.Errorf("after the president cert: want 8 company-held IPO shares, got %d", held)
 	}
 	if escrow := tc.State().Companies["PRR"].Escrow; escrow != 2*80 {
 		t.Errorf("president cert escrow: want ¥%d, got ¥%d", 2*80, escrow)
@@ -308,8 +307,8 @@ func Test1889ParBuysPresidentCertAndFloatsAt50(t *testing.T) {
 }
 
 // Test18USAParFloatsOnPresidentCert verifies the 10-share 18USA flow: par
-// issues pool shares unfloated, and the president-certificate size (2 shares)
-// floats the corporation immediately.
+// issues the shares to the company unfloated, and the president-certificate
+// size (2 shares) floats the corporation immediately.
 func Test18USAParFloatsOnPresidentCert(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -349,8 +348,11 @@ func Test18USAParFloatsOnPresidentCert(t *testing.T) {
 		PlayerCash("ALICE", 5000-2*100).
 		PlayerCash("BOB", 5000-100).
 		CompanyCash("NYC", 3*100) // incremental: only the shares sold
-	if pool := tc.State().GetPoolShares("NYC"); pool != 7 {
-		t.Errorf("after the float: want 7 pool shares, got %d", pool)
+	if held := tc.State().GetSharesHeld("NYC", "NYC"); held != 7 {
+		t.Errorf("after the float: want 7 company-held shares, got %d", held)
+	}
+	if pool := tc.State().GetPoolShares("NYC"); pool != 0 {
+		t.Errorf("18USA floats do not move unsold stock to the bank pool, got %d", pool)
 	}
 }
 
@@ -402,8 +404,8 @@ func Test18USATwoShareFloatsOnFirstCert(t *testing.T) {
 		PlayerCash("BOB", 5000-100).
 		CompanyCash("PRR", 100).
 		President("PRR", "BOB")
-	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
-		t.Errorf("after the float: want 1 pool share, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 1 {
+		t.Errorf("after the float: want 1 company-held share, got %d", held)
 	}
 }
 

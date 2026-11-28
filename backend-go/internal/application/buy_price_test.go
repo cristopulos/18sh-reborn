@@ -24,8 +24,8 @@ func Test18USAExplicitPriceHonored(t *testing.T) {
 		President("NYC", "BOB").
 		CompanyCash("NYC", 2*120). // actual paid amount, not par×count
 		CompanyValue("NYC", 115)
-	if pool := tc.State().GetPoolShares("NYC"); pool != 8 {
-		t.Errorf("after the buy: want 8 pool shares, got %d", pool)
+	if held := tc.State().GetSharesHeld("NYC", "NYC"); held != 8 {
+		t.Errorf("after the buy: want 8 company-held shares, got %d", held)
 	}
 	if !tc.State().Companies["NYC"].Floated {
 		t.Error("the 2-share president certificate must float the 10-share corporation")

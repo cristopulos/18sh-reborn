@@ -50,9 +50,9 @@ func TestPresidentAssignmentLegacyPath(t *testing.T) {
 	tc.Assert().President("B&O", "BOB")
 }
 
-// TestPresidencyTransferBelowSixty verifies a president below 60% loses the
-// seat to a strictly larger holder, and that the transfer is logged.
-func TestPresidencyTransferBelowSixty(t *testing.T) {
+// TestPresidencyTransferByStrictMajority verifies a president loses the seat
+// to a strictly larger single holder, and that the transfer is logged.
+func TestPresidencyTransferByStrictMajority(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 20000")
@@ -61,9 +61,9 @@ func TestPresidencyTransferBelowSixty(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
 
-	tc.Execute("Alice buys 5 PRR @100 from PRR") // president, 5/10 < 60%
+	tc.Execute("Alice buys 5 PRR @100 from PRR") // president, 5/10 — ahead of every player
 	tc.Execute("Bob buys 4 PRR @100 from PRR")
-	tc.Assert().President("PRR", "ALICE").Secure("PRR", false)
+	tc.Assert().President("PRR", "ALICE").Secure("PRR", true)
 
 	// 4 vs 4 after the sale: no strict majority → no transfer.
 	tc.Execute("Alice sells 1 PRR @100")
@@ -90,9 +90,9 @@ func TestPresidencyTransferBelowSixty(t *testing.T) {
 	}
 }
 
-// TestNoPresidencyTransferAtSixty verifies a secure president (≥60%) keeps the
-// seat even when another player buys up.
-func TestNoPresidencyTransferAtSixty(t *testing.T) {
+// TestNoPresidencyTransferWhenSecure verifies a secure president keeps the
+// seat even when another player buys up: nobody can out-hold them.
+func TestNoPresidencyTransferWhenSecure(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 20000")

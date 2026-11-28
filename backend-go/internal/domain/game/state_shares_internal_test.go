@@ -1,6 +1,10 @@
 package game
 
-import "testing"
+import (
+	"testing"
+
+	"18sh-backend/internal/domain/entity"
+)
 
 // TestAddSharesRejectsFreshNegative: subtracting from a holding that was never
 // created must not manufacture a negative record (AddShares keeps its
@@ -35,5 +39,40 @@ func TestAddSharesRejectsFreshNegative(t *testing.T) {
 	s.AddShort("ALICE", "PRR", 2)
 	if got := s.GetSharesHeld("ALICE", "PRR"); got != 0 {
 		t.Fatalf("short leaked into long holdings: %d", got)
+	}
+}
+
+// TestMigrateRemapsLegacyReservedOwners: saves from the reserved-bucket era kept
+// issued stock under "ISSUE" and pre-float IPO shares under "IPO". Both are
+// abstract owners; the migration hands the shares to the owning company, or to
+// the bank pool when a floated company's leftover IPO stock meets the new
+// ownership model.
+func TestMigrateRemapsLegacyReservedOwners(t *testing.T) {
+	s := NewState("legacy", "18USA")
+	company := &entity.Company{Name: "PRR", ShareSize: 10, Floated: true}
+	s.AddCompany(company)
+	bank := &entity.Company{Name: "B&O", ShareSize: 10}
+	s.AddCompany(bank)
+	s.Shares = []*entity.Share{
+		entity.NewShare("ISSUE", "PRR", 4),
+		entity.NewShare("IPO", "PRR", 2), // floated → bank pool
+		entity.NewShare("IPO", "B&O", 3), // not floated → company
+	}
+
+	s.Migrate()
+
+	if got := s.GetSharesHeld("PRR", "PRR"); got != 4 {
+		t.Errorf("ISSUE stock must belong to the company: got %d", got)
+	}
+	if got := s.GetPoolShares("PRR"); got != 2 {
+		t.Errorf("a floated company's IPO stock must pass to the bank pool: got %d", got)
+	}
+	if got := s.GetSharesHeld("B&O", "B&O"); got != 3 {
+		t.Errorf("pre-float IPO stock must belong to the company: got %d", got)
+	}
+	for _, share := range s.Shares {
+		if share.Owner == "ISSUE" || share.Owner == "IPO" {
+			t.Errorf("reserved owner %q survived the migration", share.Owner)
+		}
 	}
 }
