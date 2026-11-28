@@ -23,17 +23,17 @@ test.describe('LogPanel', () => {
     await expect(page.locator('.round-badge')).toHaveText('OR 3.2');
   });
 
-  test('renders log entries chronologically (newest at the bottom) with round-boundary separators', async ({ page }) => {
+  test('renders log entries newest-first with round-boundary separators', async ({ page }) => {
     await mockWebSocketState(page, fullMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
     await expect(page.locator('.log-panel')).toBeVisible();
 
-    // Oldest entry (seq 2) first, newest (seq 5) last — the rail is
-    // chronological with the tail anchored at the bottom.
+    // Newest entry (seq 5) first at the top, oldest (seq 2) last — the rail
+    // reads newest to oldest downward.
     const entries = page.locator('.log-entries .log-entry');
-    await expect(entries.first()).toContainText('Alice buys 2 PRR');
-    await expect(entries.last()).toContainText('Bob shorts 2 PRR');
+    await expect(entries.first()).toContainText('Bob shorts 2 PRR');
+    await expect(entries.last()).toContainText('Alice buys 2 PRR');
 
     // Round transitions render as separators, not rows
     const separators = page.locator('.log-entries .log-separator');
@@ -70,8 +70,8 @@ test.describe('LogPanel', () => {
 
     await expect(page.locator('.log-panel')).toBeVisible();
     await expect(page.locator('.log-entries .log-entry')).toHaveCount(220);
-    // Newest still last (chronological, tail anchored at the bottom)
-    await expect(page.locator('.log-entries .log-entry').last()).toContainText('#220');
+    // Newest still first (top-anchored rail)
+    await expect(page.locator('.log-entries .log-entry').first()).toContainText('#220');
   });
 
   test('appends live updates when a new state arrives', async ({ page }) => {
@@ -84,7 +84,7 @@ test.describe('LogPanel', () => {
 
     // Second state brings the log and the 18USA round label
     await expect(page.locator('.round-badge')).toHaveText('OR 3.2');
-    await expect(page.locator('.log-entries .log-entry').last()).toContainText('Bob shorts 2 PRR');
+    await expect(page.locator('.log-entries .log-entry').first()).toContainText('Bob shorts 2 PRR');
   });
 
   test('legacy payload without log renders an empty panel', async ({ page }) => {
