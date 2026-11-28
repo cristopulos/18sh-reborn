@@ -110,11 +110,12 @@
   let companyCount = $derived(Object.keys(gameState?.companies ?? {}).length);
   let logCount = $derived(gameState?.log?.length ?? 0);
 
-  // Stock-round pointer: only meaningful while the game is in a stock round
-  // (the engine leaves the field empty until the first `next sr`).
-  let nextSRPlayer = $derived(
-    gameState?.round === 'SR' ? (gameState.nextSRPlayer ?? '') : ''
-  );
+  // Stock-round pointer: shown in EVERY round. During the SR it marks who acts
+  // next; afterwards it stays meaningful — the next SR starts with the player
+  // after the last one who acted, which is exactly where the pointer rests
+  // (the engine never clears it between rounds). Empty until the first
+  // `next sr`.
+  let nextSRPlayer = $derived(gameState?.nextSRPlayer ?? '');
 
   // --- loan track (broadcast loanState; nothing is re-derived without it) ---
   let loanState = $derived(gameState?.loanState ?? null);
