@@ -15,7 +15,19 @@
     loanDue: number | null;
     loanDueIsNext: boolean;
     distressed: boolean;
+    /** 1-based position in the frozen operating queue; null outside it. */
+    queuePosition: number | null;
   }
+
+  // The engine never re-sorts mid-round, but it does keep the last OR's queue
+  // in the payload through the following stock round, so the queue is only
+  // real while the round is OR. Outside OR nothing is badged or re-ordered.
+  let orQueue = $derived(
+    $gameState?.round === 'OR'
+      ? [...new Set(($gameState?.orQueue ?? []).filter(Boolean))]
+      : []
+  );
+  let queueTotal = $derived(orQueue.length);
 
   let companies = $derived.by((): CompanyDisplay[] => {
     const state = $gameState;
@@ -23,7 +35,12 @@
 
     const variant = state.gameVariant || '1846';
 
-    return Object.entries(state.companies).map(([name, company]) => {
+    const queuePosition = new Map<string, number>();
+    orQueue.forEach((name, index) => {
+      if (!queuePosition.has(name)) queuePosition.set(name, index + 1);
+    });
+
+    const cards: CompanyDisplay[] = Object.entries(state.companies).map(([name, company]) => {
       // Calculate treasury shares: sum of all shares owned by this company
       const treasuryShares = state.shares
         .filter(share => share.owner === name && share.company === name)
@@ -75,9 +92,19 @@
         interestAmount,
         loanDue,
         loanDueIsNext,
-        distressed
+        distressed,
+        queuePosition: queuePosition.get(name) ?? null
       };
     });
+
+    if (queuePosition.size === 0) return cards;
+
+    // Operating order first, in queue order; everything else (unfloated,
+    // RED, LIQUIDATED) keeps the payload's alphabetical order after it.
+    const queued = cards.filter((card) => card.queuePosition !== null);
+    const others = cards.filter((card) => card.queuePosition === null);
+    queued.sort((a, b) => (a.queuePosition as number) - (b.queuePosition as number));
+    return [...queued, ...others];
   });
 
   let currency = $derived($gameState?.currency ?? '$');
@@ -222,7 +249,11 @@
   let showLegend = $derived(density === 'slim' || density === 'dense');
 </script>
 
-<div class="companies-root" bind:clientWidth={gridWidth} bind:clientHeight={tileHeight}>
+<div
+  class="companies-root {tileHeight > 0 ? 'measured' : ''}"
+  bind:clientWidth={gridWidth}
+  bind:clientHeight={tileHeight}
+>
   {#if showLegend}
     <div class="dense-legend" aria-hidden="true">share price · shares · revenue</div>
   {/if}
@@ -231,21 +262,28 @@
     data-density={density}
     style="--company-columns: {columns}; --card-height: {cardHeight}px;"
   >
-  {#each companies as { name, company, treasuryShares, colors, presidentColor, status, interestAmount, loanDue, loanDueIsNext, distressed }}
+  {#each companies as { name, company, treasuryShares, colors, presidentColor, status, interestAmount, loanDue, loanDueIsNext, distressed, queuePosition }}
     {@const hasPresident = !!company.president}
     {@const secureKnown = typeof company.secure === 'boolean'}
     {@const hasLoans = typeof company.loans === 'number' && company.loans > 0}
     {@const hasPar = typeof company.par === 'number' && company.par > 0}
     {@const showPar = hasPar && !(incrementalCap && isFloated(company))}
-    {@const hasMeta = hasPresident || secureKnown || showPar}
+    {@const hasMeta = hasPresident || secureKnown || showPar || queuePosition !== null}
     {@const isActive = operatingRound && activeCompany === name}
     {@const isDone = operatingRound && !isActive && company.done === true}
     <div
-      class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''} {isActive ? 'is-active' : ''} {isDone ? 'is-done' : ''}"
+      class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''} {isActive ? 'is-active' : ''} {isDone ? 'is-done' : ''} {queuePosition !== null ? 'has-queue' : ''}"
       style="background-color: {colors.background}; color: {colors.text};"
     >
       <div class="company-header" style="border-bottom-color: {colors.text}20;">
         <span class="company-title">
+          {#if queuePosition !== null}
+            <span
+              class="queue-tag tag-inline"
+              title="Operating order — #{queuePosition} of {queueTotal}"
+              aria-label="Operating order {queuePosition} of {queueTotal}"
+            >#{queuePosition}</span>
+          {/if}
           <span class="company-name" style="color: {colors.text};">{name}</span>
           {#if status}
             <span class="status-tag status-{status.toLowerCase()}" style="color: {colors.text};">
@@ -281,6 +319,15 @@
 
       {#if hasMeta}
         <div class="company-meta">
+          <!-- Same badge, dropped to the meta line on very narrow cards where
+               it would squeeze the ticker into an ellipsis. -->
+          {#if queuePosition !== null}
+            <span
+              class="queue-tag tag-meta"
+              title="Operating order — #{queuePosition} of {queueTotal}"
+              aria-label="Operating order {queuePosition} of {queueTotal}"
+            >#{queuePosition}</span>
+          {/if}
           {#if hasPresident}
             <span class="meta-chip president-chip" title="President: {company.president}">
               {#if presidentColor}
@@ -382,7 +429,15 @@
     flex: 1;
     min-height: 0;
     min-width: 0;
+    /* Clipped until the tile has been measured (the first pass would paint
+       every card in one tall column), then visible: the ACTIVE ring is drawn
+       outside the card's border box so it hugs the edge, and must not be
+       clipped at the tile boundary. */
     overflow: hidden;
+  }
+
+  .companies-root.measured {
+    overflow: visible;
   }
 
   .dense-legend {
@@ -406,6 +461,12 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
+  }
+
+  /* Same reason as .companies-root: the ACTIVE ring paints 3px past the card
+     border box, into the grid gap and the tile padding. */
+  .companies-root.measured .companies {
+    overflow: visible;
   }
 
   .company-card {
@@ -455,10 +516,18 @@
     opacity: 0.75;
   }
 
-  /* The operating corporation: gold ring over the card's own color plus a
-     soft outer glow. Inset so the ring never crosses into the grid gap. */
+  /* The operating corporation: a crisp gold ring plus a soft glow.
+     `outline` hugs the border box on all four sides — including across the
+     4px color strip — and follows the border radius, which the old inset
+     shadow did not: it clipped against the strip and read as a detached,
+     asymmetric outline. The outline also paints above the card's content, so
+     the compact debt pill's 2px overflow cannot break the ring. The grid
+     keeps its overflow visible so the ring paints into the tile gap instead
+     of being clipped at the tile edge. */
   .company-card.is-active {
-    box-shadow: inset 0 0 0 3px #ffd54a, 0 0 16px 2px rgba(255, 193, 7, 0.6);
+    box-shadow: 0 0 14px 2px rgba(255, 193, 7, 0.45);
+    outline: 3px solid #ffd54a;
+    outline-offset: 0;
     z-index: 1;
   }
 
@@ -491,6 +560,13 @@
     align-items: center;
     gap: 0.45rem;
     min-width: 0;
+  }
+
+  /* A queued card carries one more item in the title row; tighten the gaps
+     slightly so the ticker never ellipsizes on a narrow full-tier card
+     (1600px, ACTIVE word shown) just because the position badge is there. */
+  .company-card.has-queue .company-title {
+    gap: 0.26rem;
   }
 
   .company-name {
@@ -563,6 +639,36 @@
   .turn-glyph {
     font-size: 0.62rem;
     line-height: 1;
+  }
+
+  /* Operating-order badge (#1, #2, …). The number is the point, so it is set
+     larger than the ACTIVE/DONE tags, in tabular figures, on a dark pill that
+     holds contrast on every card color. Neutral ink on purpose: gold stays
+     the "operating now" signal and the two never read as the same thing. */
+  .queue-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 1.5em;
+    padding: 0.12rem 0.28rem;
+    border-radius: 4px;
+    background: rgba(14, 21, 28, 0.82);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9rem;
+    font-weight: 900;
+    letter-spacing: -0.2px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  /* One badge per card: beside the ticker while there is room for it, on the
+     meta line on the narrowest cards (see the container query below). */
+  .queue-tag.tag-meta {
+    display: none;
   }
 
   .header-cash {
@@ -903,6 +1009,11 @@
     letter-spacing: 0.4px;
   }
 
+  .companies[data-density='compact'] .queue-tag {
+    font-size: 0.82rem;
+    padding: 0.09rem 0.24rem;
+  }
+
   /* ── slim cards (mid-game: 15+ corporations in a half-height tile) ────── */
   .companies[data-density='slim'] {
     gap: 5px;
@@ -988,6 +1099,11 @@
     padding: 0.06rem 0.22rem;
     letter-spacing: 0.3px;
     gap: 0.12rem;
+  }
+
+  .companies[data-density='slim'] .queue-tag {
+    font-size: 0.76rem;
+    padding: 0.07rem 0.22rem;
   }
 
   /* ── dense cards (last resort: many corporations in a short tile) ─────── */
@@ -1076,6 +1192,12 @@
     gap: 0;
   }
 
+  .companies[data-density='dense'] .queue-tag {
+    font-size: 0.68rem;
+    padding: 0.05rem 0.18rem;
+    min-width: 1.45em;
+  }
+
   .companies[data-density='dense'] .turn-word {
     display: none;
   }
@@ -1106,6 +1228,20 @@
      or the debt row overflow. The pips give way to a compact count+amount pill
      — the amount must never disappear. */
   @container (max-width: 185px) {
+    /* At these widths the ticker + position badge + turn tag + cash no longer
+       share one line without ellipsizing the ticker, so the badge moves to the
+       meta line directly underneath instead of shrinking below legibility. */
+    .queue-tag.tag-inline {
+      display: none;
+    }
+
+    .queue-tag.tag-meta {
+      display: inline-flex;
+      font-size: 0.68rem;
+      min-width: 1.4em;
+      padding: 0.03rem 0.16rem;
+    }
+
     .companies[data-density='dense'] .stat .value,
     .companies[data-density='dense'] .stat.share-price-stat .share-price-value,
     .companies[data-density='dense'] .stat.revenue-stat .revenue-value,

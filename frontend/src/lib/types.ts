@@ -276,6 +276,8 @@ export interface GameState {
   privates?: PrivateCompany[];
   /** Auto-derived corporation operating now: first undone entry of the queue frozen at `next OR`; advanced only by `<CO> done` (""/absent = none). */
   activeCompany?: string;
+  /** Operating order frozen at `next OR` (price desc → market position desc → name); not re-sorted mid-round. Optional — may still carry the previous OR's queue during a stock round. */
+  orQueue?: string[];
   /** Player to highlight next in the stock round. Set on `next SR`, advanced by player actions. */
   nextSRPlayer?: string;
 }

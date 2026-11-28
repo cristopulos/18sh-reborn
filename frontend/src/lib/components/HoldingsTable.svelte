@@ -1,6 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
-  import { hexToRgbaBackground } from '../companyColors';
+  import { hexToRgbaBackground, resolveCompanyColors } from '../companyColors';
   import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
   /**
@@ -63,9 +63,15 @@
               {:else}
                 {#each summary.holdings as holding (holding.company)}
                   {@const presides = isPresident(summary.name, holding.company)}
+                  {@const cc = resolveCompanyColors(
+                    $gameState?.gameVariant ?? '',
+                    holding.company,
+                    $gameState?.companies?.[holding.company]
+                  )}
                   <span
                     class="holding-chip"
                     class:is-president={presides}
+                    style="background-color: {cc.background}; color: {cc.text};"
                     title="{holding.company}: {holding.count} shares · {holding.percentage.toFixed(0)}% of the company · {currency}{holding.value.toLocaleString()}{presides ? ` — President of ${holding.company}` : ''}"
                   >
                     {#if presides}
@@ -210,19 +216,18 @@
     max-width: 100%;
     padding: 0.05rem 0.32rem;
     border-radius: 999px;
-    background: #fff;
-    border: 1px solid #dde3e7;
+    /* Background + text come inline from the company's colors (same palette
+       as the company cards), so each chip is distinguishable at wall distance. */
+    border: 1px solid rgba(0, 0, 0, 0.18);
     font-family: 'SF Mono', Monaco, monospace;
     font-size: 0.7rem;
     line-height: 1.3;
   }
 
-  /* President chip: a gold hairline on the pill plus one small "P" badge.
-     Two quiet signals keep the white chip the calmest thing in the row while
-     still being readable at a glance. */
+  /* President chip: the company's own colors plus a gold hairline and the
+     small "P" badge — control reads at a glance without a tooltip. */
   .holding-chip.is-president {
     border-color: #e7bf4a;
-    background: linear-gradient(180deg, #fffdf4, #fff7e0);
     box-shadow: inset 0 0 0 1px rgba(231, 191, 74, 0.35);
   }
 
@@ -249,13 +254,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 700;
-    color: #2c3e50;
+    /* Inherit the chip's company text color; opacity drops the weight so the
+       ticker and count separate without a fixed grey. */
+    color: inherit;
   }
 
   .h-count {
     flex-shrink: 0;
     font-weight: 600;
-    color: #5f6b70;
+    color: inherit;
+    opacity: 0.78;
   }
 
   .none {
