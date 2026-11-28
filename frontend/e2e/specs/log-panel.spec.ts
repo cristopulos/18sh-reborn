@@ -19,20 +19,21 @@ test.describe('LogPanel', () => {
     await mockWebSocketState(page, fullMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.log-section')).toBeVisible();
+    await expect(page.locator('.log-panel')).toBeVisible();
     await expect(page.locator('.round-badge')).toHaveText('OR 3.2');
   });
 
-  test('renders log entries newest-first with round-boundary separators', async ({ page }) => {
+  test('renders log entries chronologically (newest at the bottom) with round-boundary separators', async ({ page }) => {
     await mockWebSocketState(page, fullMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.log-section')).toBeVisible();
+    await expect(page.locator('.log-panel')).toBeVisible();
 
-    // Newest entry (seq 5) first, oldest (seq 2, after the first separator) last
+    // Oldest entry (seq 2) first, newest (seq 5) last — the rail is
+    // chronological with the tail anchored at the bottom.
     const entries = page.locator('.log-entries .log-entry');
-    await expect(entries.first()).toContainText('Bob shorts 2 PRR');
-    await expect(entries.last()).toContainText('Alice buys 2 PRR');
+    await expect(entries.first()).toContainText('Alice buys 2 PRR');
+    await expect(entries.last()).toContainText('Bob shorts 2 PRR');
 
     // Round transitions render as separators, not rows
     const separators = page.locator('.log-entries .log-separator');
@@ -63,14 +64,14 @@ test.describe('LogPanel', () => {
     await expect(nycCard).toHaveClass(/card-flash/);
   });
 
-  test('caps the rendered list at 200 entries for performance', async ({ page }) => {
+  test('keeps the full history — no rendered-list cap', async ({ page }) => {
     await mockWebSocketState(page, stateWithManyLogEntries(220));
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.log-section')).toBeVisible();
-    await expect(page.locator('.log-entries .log-entry')).toHaveCount(200);
-    // Newest still first
-    await expect(page.locator('.log-entries .log-entry').first()).toContainText('#220');
+    await expect(page.locator('.log-panel')).toBeVisible();
+    await expect(page.locator('.log-entries .log-entry')).toHaveCount(220);
+    // Newest still last (chronological, tail anchored at the bottom)
+    await expect(page.locator('.log-entries .log-entry').last()).toContainText('#220');
   });
 
   test('appends live updates when a new state arrives', async ({ page }) => {
@@ -83,41 +84,34 @@ test.describe('LogPanel', () => {
 
     // Second state brings the log and the 18USA round label
     await expect(page.locator('.round-badge')).toHaveText('OR 3.2');
-    await expect(page.locator('.log-entries .log-entry').first()).toContainText('Bob shorts 2 PRR');
+    await expect(page.locator('.log-entries .log-entry').last()).toContainText('Bob shorts 2 PRR');
   });
 
   test('legacy payload without log renders an empty panel', async ({ page }) => {
     await mockWebSocketState(page, legacyMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.log-section')).toBeVisible();
+    await expect(page.locator('.log-panel')).toBeVisible();
     await expect(page.locator('.log-panel')).toContainText('No events yet.');
     await expect(page.locator('.round-badge')).toHaveText('OR2');
   });
 });
 
 test.describe('Short exposure', () => {
-  test('shows a short badge row and nets shorts into the total', async ({ page }) => {
+  test('renders short positions as chips in the holdings column', async ({ page }) => {
     await mockWebSocketState(page, fullMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
     await expect(page.locator('.players-table')).toBeVisible();
 
-    // Bob: cash 450 + 1 NYC @90 − 2 PRR @100 = 340
+    // The redesigned players table shows shorts as chips in the last column
+    // (no second line per position).
     const bobRow = page.locator('.players-table .player-row', { hasText: 'Bob' });
-    await expect(bobRow.locator('.total-value')).toHaveText('$340');
+    await expect(bobRow.locator('.short-chip')).toHaveText(/PRR/);
+    await expect(bobRow.locator('.short-chip')).toContainText('×2');
 
-    // Short sub-row lists the position
-    const shortRow = page.locator('.short-row');
-    await expect(shortRow).toHaveCount(1);
-    await expect(shortRow.locator('.short-badge')).toHaveText('short');
-    await expect(shortRow.locator('.short-pos')).toHaveText('PRR ×2');
-    await expect(shortRow).toContainText('PRR ×2');
-
-    // Alice has no short row
+    // Alice has no short chips.
     const aliceRow = page.locator('.players-table .player-row', { hasText: 'Alice' });
-    await expect(aliceRow.locator('.total-value')).toHaveText('$800');
-    // Exactly one short row exists (Bob's)
-    await expect(page.locator('.short-row')).toHaveCount(1);
+    await expect(aliceRow.locator('.short-chip')).toHaveCount(0);
   });
 });
