@@ -499,12 +499,6 @@
     box-shadow: 0 2px 10px rgba(192, 57, 43, 0.28);
   }
 
-  /* A finished corporation dims but stays readable; the DONE tag and the
-     lower contrast both read from a distance. */
-  .company-card.is-done {
-    opacity: 0.6;
-  }
-
   .company-card.is-liquidated {
     filter: grayscale(0.9);
     opacity: 0.55;
@@ -626,6 +620,9 @@
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
   }
 
+  /* Done turn signal: the tile keeps its full colors (user rule — no dimming);
+     the tag itself is the only accent on the card. The dimmed-chip treatment
+     lives on the stock track (MarketPanel). */
   .done-tag {
     background: rgba(0, 0, 0, 0.42);
     color: #fff;

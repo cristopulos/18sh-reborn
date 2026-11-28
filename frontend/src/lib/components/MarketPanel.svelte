@@ -38,6 +38,7 @@
     par: number;
     red: boolean;
     liquidated: boolean;
+    done: boolean;
   }
 
   const GAP = 3;
@@ -292,6 +293,7 @@
         par: typeof company.par === 'number' && company.par > 0 ? company.par : 0,
         red: company.status === 'RED',
         liquidated: company.status === 'LIQUIDATED',
+        done: company.done === true,
       });
       map.set(key, list);
     }
@@ -318,6 +320,7 @@
         par: typeof company.par === 'number' && company.par > 0 ? company.par : 0,
         red: company.status === 'RED',
         liquidated: false,
+        done: company.done === true,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   });
@@ -469,11 +472,15 @@
                     class="company-chip"
                     class:is-red={company.red}
                     class:is-liquidated={company.liquidated}
+                    class:is-done={company.done}
                     style="background-color: {company.colors.background}; color: {company.colors.text};"
                     title={chipTooltip(company)}
                   >
                     <span class="chip-dot" style="background-color: {company.colors.background};"></span>
                     <span class="chip-ticker">{company.name}</span>
+                    {#if company.done}
+                      <span class="chip-done" title="Finished this operating round">✓</span>
+                    {/if}
                   </span>
                 {/each}
                 {#if plan.hidden.length > 0}
@@ -527,11 +534,15 @@
                       class="company-chip"
                       class:is-red={company.red}
                       class:is-liquidated={company.liquidated}
+                      class:is-done={company.done}
                       style="background-color: {company.colors.background}; color: {company.colors.text};"
                       title={chipTooltip(company)}
                     >
                       <span class="chip-dot" style="background-color: {company.colors.background};"></span>
                       <span class="chip-ticker">{company.name}</span>
+                      {#if company.done}
+                        <span class="chip-done" title="Finished this operating round">✓</span>
+                      {/if}
                     </span>
                   {/each}
                   {#if plan.hidden.length > 0}
@@ -931,6 +942,27 @@
   .company-chip.is-liquidated {
     opacity: 0.5;
     text-decoration: line-through;
+  }
+
+  /* Done this OR: the chip dims and carries a small check — the turn signal
+     lives on the stock track, not by repainting the company tile. */
+  .company-chip.is-done {
+    opacity: 0.55;
+  }
+
+  .chip-done {
+    flex-shrink: 0;
+    font-size: 0.78em;
+    font-weight: 900;
+    line-height: 1;
+    opacity: 0.9;
+  }
+
+  /* In the tiniest chip modes there is no room for the check — the dimming
+     alone carries the signal. */
+  .cell-companies[data-mode='dense'] .chip-done,
+  .cell-companies[data-mode='dots'] .chip-done {
+    display: none;
   }
 
   /* Footer: companies not yet on the table */
