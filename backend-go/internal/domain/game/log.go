@@ -7,8 +7,8 @@ const LogCap = 500
 
 // LogEntry is one entry in the game's event log.
 // The log records every successful command (and round transitions, income
-// payouts, auction events) as a history of what was commanded — it is NOT a
-// state snapshot: undo appends an entry but never rewinds the log.
+// payouts) as a history of what was commanded — it is NOT a state snapshot:
+// undo appends an entry but never rewinds the log.
 type LogEntry struct {
 	Seq         int      `json:"seq"`
 	Time        string   `json:"time"`

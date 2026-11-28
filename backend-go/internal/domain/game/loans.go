@@ -56,17 +56,18 @@ func LoanInterestRate(loansTaken, playerCount int) int {
 // MaxLoansFor returns the per-company loan cap: one per share (2/5/10), plus
 // one when the company owns private P15 (Western Land Grant).
 //
-// Tracker note: privates are player-owned in this app (the auction assigns
-// them to players), so the P15 bonus effectively never triggers; it is still
-// evaluated in case an imported save assigns P15 to a corporation.
+// Tracker note: privates are player-owned in this app (the manual `buy`
+// command assigns them to players), so the P15 bonus effectively never
+// triggers; it is still evaluated in case an imported save assigns P15 to a
+// corporation.
 func (s *State) MaxLoansFor(company string) int {
 	comp := s.Companies[company]
 	if comp == nil {
 		return 0
 	}
 	maxLoans := comp.ShareSize
-	if s.Auction != nil && s.Rules().LoanPrivateID != "" {
-		if bonus := s.Auction.GetCompany(s.Rules().LoanPrivateID); bonus != nil && bonus.Owner == company {
+	if s.Rules().LoanPrivateID != "" {
+		if bonus := s.GetPrivate(s.Rules().LoanPrivateID); bonus != nil && bonus.Owner == company {
 			maxLoans++
 		}
 	}

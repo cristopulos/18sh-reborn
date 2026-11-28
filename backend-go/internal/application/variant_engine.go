@@ -2,7 +2,7 @@
 //
 // Phase F2/F3 engine helpers: 1830 full-capitalization float, 1846 incremental
 // float, profile-driven sale/dividend/end-of-SR movement, certificate and
-// ownership limits, phase bookkeeping and the 1846 private draft.
+// ownership limits, and phase bookkeeping.
 //
 // All rule constants come from
 // Agents/2026-11-14-18xx-18usa-compliance-scan/1830-1846-constants.md.
@@ -16,7 +16,6 @@ import (
 
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
-	"18sh-backend/internal/domain/game/variants"
 )
 
 // ---------------------------------------------------------------------------
@@ -56,6 +55,9 @@ func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 		// EndgameTiming decides when play actually stops.
 		gs.state.EndgameTriggered = true
 	}
+	// RED is derived from the token: moving off/onto a close cell updates the
+	// broadcast label here, the single market-position writer.
+	gs.syncCompanyStatus(comp)
 	if !gs.rules().Market.IsGrid() || pos == game.NotOnMarket {
 		comp.MarketCell = nil
 		return
@@ -417,238 +419,6 @@ func validPhase(rules game.RulesProfile, phase int) bool {
 }
 
 // ---------------------------------------------------------------------------
-// 1846 private draft
-// ---------------------------------------------------------------------------
-
-// startDraftRound builds the draft deck and opens the draft.
-func (gs *GameService) startDraftRound() *game.Result {
-	if !gs.rules().DraftEnabled {
-		return game.NewResult(false, "Draft rounds are only available in 1846", false)
-	}
-	if gs.state.Draft != nil && gs.state.Draft.Active {
-		return game.NewResult(false, "A draft is already in progress", false)
-	}
-	if len(gs.state.Players) < 2 {
-		return game.NewResult(false, "The private draft needs at least 2 players", false)
-	}
-
-	order := game.SeatingReversed(gs.state.TurnOrder)
-	if len(order) == 0 {
-		names := make([]string, 0, len(gs.state.Players))
-		for name := range gs.state.Players {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		order = game.SeatingReversed(names)
-	}
-
-	var privates []*game.PrivateCompany
-	if gs.state.Auction != nil && len(gs.state.Auction.Companies) > 0 {
-		// Re-draft: only the still-unowned privates go back into the deck.
-		for _, card := range gs.state.Auction.Companies {
-			if card.Owner == "" {
-				privates = append(privates, card)
-			}
-		}
-		if len(privates) == 0 {
-			return game.NewResult(false, "All private companies are already owned — no draft needed", false)
-		}
-	} else {
-		// Roster-aware lookup (1889 drops privates by player count); for 1846 —
-		// the only draft variant — this returns exactly DefaultPrivates1846.
-		privates = variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
-		// Register the privates in the auction record so ownership, certificate
-		// counting and scoring see them (the auction flow itself is not used).
-		gs.state.Auction = &game.AuctionState{
-			Active:     false,
-			Companies:  privates,
-			Bids:       map[string][]game.Bid{},
-			BidderCash: map[string]int{},
-			Status:     game.AuctionInactive,
-		}
-	}
-
-	deck := append([]*game.PrivateCompany{}, privates...)
-	passCards := 0
-	if len(order) > 2 {
-		passCards = len(order)
-	}
-	for i := 0; i < passCards; i++ {
-		deck = append(deck, &game.PrivateCompany{Name: game.PassCardName})
-	}
-
-	visibleCount := len(order) + 2
-	if len(order) == 2 {
-		// 2-player variant: every card is visible.
-		visibleCount = len(deck)
-	}
-	if visibleCount > len(deck) {
-		visibleCount = len(deck)
-	}
-
-	draft := &game.DraftState{
-		Active:  true,
-		Order:   order,
-		Deck:    deck[visibleCount:],
-		Visible: deck[:visibleCount],
-	}
-	gs.state.Draft = draft
-	gs.state.Round = game.RoundDraft
-
-	res := game.NewResult(true, fmt.Sprintf("Draft round started — order: %s | visible: %s",
-		strings.Join(order, " → "), draft.VisibleNames()), true)
-	res.Effects = append(res.Effects, draft.ActivateLastCard()...)
-	return res
-}
-
-// draftPick executes a draft pick by the acting player.
-func (gs *GameService) draftPick(params map[string]interface{}) *game.Result {
-	d := gs.state.Draft
-	if d == nil || !d.Active {
-		return game.NewResult(false, "No draft in progress (use: next draft)", false)
-	}
-
-	player := strings.ToUpper(getString(params, "player"))
-	cardName := strings.ToUpper(getString(params, "company"))
-	current := d.CurrentPlayer()
-	if player == "" {
-		player = current
-	}
-	if player != current {
-		return game.NewResult(false, fmt.Sprintf("It is %s's draft turn", current), false)
-	}
-	if cardName == "" {
-		return game.NewResult(false, "Draft requires a card (use: <player> draft <card>)", false)
-	}
-
-	// Find the card in the visible batch.
-	idx := -1
-	for i, card := range d.Visible {
-		if card.Name == cardName {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return game.NewResult(false, fmt.Sprintf("%s is not in the visible draft batch", cardName), false)
-	}
-	card := d.Visible[idx]
-
-	price := card.FaceValue
-	if d.LastCard == card.Name {
-		price = d.LastCardPrice
-	}
-
-	// Pass card: no cost, no ownership.
-	if card.Name == game.PassCardName {
-		d.Visible = append(d.Visible[:idx], d.Visible[idx+1:]...)
-		d.Refill()
-		d.AdvanceTurn()
-		res := game.NewResult(true, fmt.Sprintf("%s passes", player), true)
-		res.Actor = player
-		res.Effects = append(res.Effects, d.ActivateLastCard()...)
-		return res
-	}
-
-	playerObj := gs.state.Players[player]
-	if playerObj == nil {
-		return game.NewResult(false, fmt.Sprintf("Player %s not found", player), false)
-	}
-	if playerObj.Cash < price {
-		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", player, price, card.Name, playerObj.Cash), false)
-	}
-
-	playerObj.AdjustCash(-price)
-	card.Owner = player
-	card.SoldFor = price
-	playerObj.Income += card.Revenue
-
-	var effects []string
-	effects = append(effects, fmt.Sprintf("%s drafts %s for $%d", player, card.Name, price))
-	if card.Revenue > 0 {
-		effects = append(effects, fmt.Sprintf("%s income +$%d", player, card.Revenue))
-	}
-	if card.Treasury > 0 {
-		effects = append(effects, fmt.Sprintf("%s treasury $%d + 2-train (trains not modelled)", card.Name, card.Treasury))
-	}
-
-	d.Visible = append(d.Visible[:idx], d.Visible[idx+1:]...)
-	if d.LastCard == card.Name {
-		d.LastCard = ""
-		d.LastCardPrice = 0
-		d.Passes = 0
-	}
-	d.Refill()
-	d.AdvanceTurn()
-
-	if len(d.Visible) == 0 && len(d.Deck) == 0 {
-		d.Active = false
-		gs.state.Round = game.RoundSR
-		effects = append(effects, "Draft complete — all privates are owned")
-	} else {
-		effects = append(effects, d.ActivateLastCard()...)
-	}
-
-	res := game.NewResult(true, strings.Join(effects, " | "), true)
-	res.Actor = player
-	res.Effects = effects
-	return res
-}
-
-// draftPass lowers the last-card price by $10 (forced at $0).
-func (gs *GameService) draftPass(player string) *game.Result {
-	d := gs.state.Draft
-	if d == nil || !d.Active {
-		return game.NewResult(false, "No draft in progress", false)
-	}
-	if d.LastCard == "" {
-		return game.NewResult(false, "You must pick a card — passing is only possible on the last private", false)
-	}
-	current := d.CurrentPlayer()
-	if player != "" {
-		if upper := strings.ToUpper(player); upper != current {
-			return game.NewResult(false, fmt.Sprintf("It is %s's draft turn", current), false)
-		}
-	}
-
-	d.LastCardPrice -= 10
-	if d.LastCardPrice <= 0 {
-		d.LastCardPrice = 0
-		// Forced acquisition at $0: hand the card to the acting player.
-		for i, card := range d.Visible {
-			if card.Name == d.LastCard {
-				owner := gs.state.Players[current]
-				if owner != nil {
-					card.Owner = current
-					card.SoldFor = 0
-					owner.Income += card.Revenue
-				}
-				d.Visible = append(d.Visible[:i], d.Visible[i+1:]...)
-				break
-			}
-		}
-		compName := d.LastCard
-		d.LastCard = ""
-		d.LastCardPrice = 0
-		d.Passes = 0
-		d.Refill()
-		d.AdvanceTurn()
-		if len(d.Visible) == 0 && len(d.Deck) == 0 {
-			d.Active = false
-			gs.state.Round = game.RoundSR
-		}
-		res := game.NewResult(true, fmt.Sprintf("%s is forced to take %s at $0", current, compName), true)
-		res.Actor = current
-		return res
-	}
-
-	d.AdvanceTurn()
-	res := game.NewResult(true, fmt.Sprintf("%s passes — %s drops to $%d", current, d.LastCard, d.LastCardPrice), true)
-	res.Actor = current
-	return res
-}
-
-// ---------------------------------------------------------------------------
 // Phase command
 // ---------------------------------------------------------------------------
 
@@ -671,9 +441,9 @@ func (gs *GameService) setPhase(params map[string]interface{}) *game.Result {
 
 	// Profiles with a private-closing phase mark them closed as a bookkeeping
 	// reminder (1846 Phase III, 1889 first 5-train). No income/train effects.
-	if rules.PrivateClosePhase > 0 && phase >= rules.PrivateClosePhase && gs.state.Auction != nil {
+	if rules.PrivateClosePhase > 0 && phase >= rules.PrivateClosePhase {
 		closed := 0
-		for _, private := range gs.state.Auction.Companies {
+		for _, private := range gs.state.Privates {
 			if rules.PrivateNeverCloses(private.Name) {
 				continue
 			}

@@ -39,8 +39,7 @@ func CertLimitFor(playerCount int) int {
 //   - a 5-share president certificate is 1 share (20%) = 1 certificate, and a
 //     2-share president certificate is 1 share (50%) = 1 certificate, so no
 //     adjustment is needed for those sizes,
-//   - player-owned privates count 1 certificate each (they are auction-owned
-//     in this app),
+//   - player-owned privates count 1 certificate each,
 //   - short positions never count (they are liabilities, not certificates).
 func (s *State) GetCertCount(player string) int {
 	return s.certCount(player, "", 0)
@@ -111,11 +110,11 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 // privateCertCount returns the certificate contribution of player-owned
 // privates (1 each when the variant counts them).
 func (s *State) privateCertCount(player string) int {
-	if player == "" || !s.Rules().Certs.PrivatesCount || s.Auction == nil {
+	if player == "" || !s.Rules().Certs.PrivatesCount {
 		return 0
 	}
 	total := 0
-	for _, private := range s.Auction.Companies {
+	for _, private := range s.Privates {
 		if private.Owner == player {
 			total++
 		}

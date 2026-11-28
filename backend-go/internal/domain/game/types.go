@@ -5,10 +5,10 @@ package game
 type RoundType string
 
 const (
-	RoundSR    RoundType = "SR"    // Stock Round
-	RoundOR    RoundType = "OR"    // Operating Round
-	RoundMA    RoundType = "MA"    // M&A round (18USA conversions/mergers; counters untouched)
-	RoundDraft RoundType = "DRAFT" // private-company draft round (1846)
+	RoundSR RoundType = "SR" // Stock Round
+	RoundOR RoundType = "OR" // Operating Round
+	RoundMA RoundType = "MA" // M&A round (18USA conversions/mergers; counters untouched)
+	RoundAR RoundType = "AR" // Acquisition round (18USA acquisitions/liquidations)
 )
 
 // RoundingMethod represents the dividend rounding method

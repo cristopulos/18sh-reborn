@@ -372,8 +372,6 @@ type RulesProfile struct {
 	MAEnabled          bool `json:"maEnabled"`
 	LiquidationEnabled bool `json:"liquidationEnabled"`
 	ShortsEnabled      bool `json:"shortsEnabled"`
-	// DraftEnabled selects the private-company draft instead of the auction.
-	DraftEnabled bool `json:"draftEnabled"`
 	// PrivateSet selects the roster-aware private-company composition rule
 	// (the variants registry keys its deck builders by this id). Empty = the
 	// variant's full private list.
@@ -482,9 +480,6 @@ func (p RulesProfile) FeatureList() []string {
 	}
 	if p.Certs.Rule != CertRuleNone {
 		features = append(features, "certLimits")
-	}
-	if p.DraftEnabled {
-		features = append(features, "draft")
 	}
 	if p.PhasesEnabled {
 		features = append(features, "phases")
@@ -799,7 +794,7 @@ func Profile1830() RulesProfile {
 }
 
 // Profile1846 is the 1846 engine: single-row market, 20% incremental float,
-// corps-in-play certificate table, reverse-order private draft.
+// corps-in-play certificate table, full private roster.
 func Profile1846() RulesProfile {
 	return withPalette(RulesProfile{
 		Variant: "1846",
@@ -853,7 +848,6 @@ func Profile1846() RulesProfile {
 		MAEnabled:          false,
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
-		DraftEnabled:       true,
 		PhasesEnabled:      true,
 		ValidPhases:        []int{1, 2, 3, 4},
 		PrivateClosePhase:  3, // Phase III closes the privates (MAIL exception)

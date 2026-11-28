@@ -1,7 +1,7 @@
 package application_test
 
 import (
-	"fmt"
+	"strings"
 	"testing"
 
 	"18sh-backend/internal/domain/game"
@@ -311,86 +311,46 @@ func Test1846PhaseCommand(t *testing.T) {
 	}
 }
 
-// Test1846DraftFlow verifies the reverse-order draft, the visible batch and a
-// full draft to completion.
-func Test1846DraftFlow(t *testing.T) {
+// Test1846DraftRetired verifies the private draft is gone (a clear retirement
+// message instead of an unknown-round error) while 1846 privates remain
+// acquirable with the manual `buy <name>` command.
+func Test1846DraftRetired(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1846")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
-	tc.Execute("player Carol 1000")
-	tc.Execute("set_order ALICE BOB CAROL")
+	tc.Execute("set_order ALICE BOB")
 
-	// The 1846 draft replaces the zipper auction.
-	if tc.ExecuteSilent("auction") {
-		t.Error("1846 must not run the 1830 private auction")
+	// `next draft` fails with a pointer to the manual command.
+	res := tc.Service().Execute(&game.Command{
+		Type:   game.CmdNextRound,
+		Params: map[string]interface{}{"round": "draft"},
+	})
+	if res.Success {
+		t.Fatal("next draft must fail after the draft was retired")
 	}
-
-	tc.Execute("next draft")
-	draft := tc.State().Draft
-	if draft == nil || !draft.Active {
-		t.Fatal("draft did not start")
-	}
-	if tc.State().Round != game.RoundDraft {
-		t.Errorf("round: want DRAFT, got %q", tc.State().Round)
-	}
-	// Reverse seating order: Carol, Bob, Alice.
-	if fmt.Sprint(draft.Order) != "[CAROL BOB ALICE]" {
-		t.Errorf("draft order: want [CAROL BOB ALICE], got %v", draft.Order)
-	}
-	// Visible batch = players + 2.
-	if len(draft.Visible) != 5 {
-		t.Errorf("visible batch: want 5 cards, got %d", len(draft.Visible))
-	}
-	if len(draft.Deck) != 10 { // 12 privates − 5 visible + 3 pass cards
-		t.Errorf("deck: want 10 cards, got %d", len(draft.Deck))
+	if !strings.Contains(res.Message, "retired") || !strings.Contains(res.Message, "buy <name>") {
+		t.Errorf("retirement message: got %q", res.Message)
 	}
 
-	// Out-of-turn picks are rejected; passing is only allowed on the last card.
-	if tc.ExecuteSilent("Alice draft MS") {
-		t.Error("the draft must enforce the acting order")
+	// Manual purchase records ownership and charges face value.
+	tc.Execute("buy MS")
+	ms := tc.State().GetPrivate("MS")
+	if ms == nil || ms.Owner != "ALICE" {
+		t.Fatalf("buy MS must assign the private to the priority-deal holder, got %+v", ms)
 	}
-	if tc.ExecuteSilent("pass") {
-		t.Error("passing is only allowed on the last private")
-	}
-
-	// Carol drafts MS at its draft price.
-	tc.Execute("Carol draft MS")
-	if cash := tc.State().Players["CAROL"].Cash; cash != 1000-140 {
-		t.Errorf("MS draft price: want $860 left, got $%d", cash)
-	}
-	if owner := tc.State().Draft.Visible[0].Owner; owner != "" {
-		t.Errorf("drafted card must leave the visible batch, got owner %q", owner)
+	if cash := tc.State().Players["ALICE"].Cash; cash != 1000-140 {
+		t.Errorf("ALICE cash after buying MS: want $860, got $%d", cash)
 	}
 
-	// Complete the draft: every turn drafts the first visible card.
-	for i := 0; i < 200 && tc.State().Draft.Active; i++ {
-		d := tc.State().Draft
-		player := d.Order[d.TurnIndex%len(d.Order)]
-		if len(d.Visible) == 0 {
-			t.Fatalf("draft stopped with no visible cards but still active")
-		}
-		cardName := d.Visible[0].Name
-		if !tc.ExecuteSilent(player + " draft " + cardName) {
-			t.Fatalf("draft pick %s %s failed at step %d", player, cardName, i)
-		}
+	// A second private can still be recorded.
+	tc.Execute("buy BIG4")
+	big4 := tc.State().GetPrivate("BIG4")
+	if big4 == nil || big4.Owner != "ALICE" {
+		t.Fatalf("buy BIG4 failed: %+v", big4)
 	}
-	if tc.State().Draft.Active {
-		t.Fatal("draft did not complete")
-	}
-	if tc.State().Round != game.RoundSR {
-		t.Errorf("after the draft the round returns to SR, got %q", tc.State().Round)
-	}
-
-	// All 12 privates are owned.
-	owned := 0
-	for _, card := range tc.State().Auction.Companies {
-		if card.Owner != "" {
-			owned++
-		}
-	}
-	if owned != 12 {
-		t.Errorf("expected all 12 privates owned, got %d", owned)
+	if cash := tc.State().Players["ALICE"].Cash; cash != 1000-140-100 {
+		t.Errorf("ALICE cash after two privates: want $760, got $%d", cash)
 	}
 }
 

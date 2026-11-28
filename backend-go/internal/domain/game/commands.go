@@ -29,23 +29,17 @@ const (
 	CmdLoan           CommandType = "loan"
 	CmdRepay          CommandType = "repay"
 	CmdInterest       CommandType = "interest"
-	CmdMarkRed        CommandType = "mark_red"
+	CmdMarkRed        CommandType = "mark_red" // retired: RED is derived from the market token
 	CmdLiquidate      CommandType = "liquidate"
+	CmdAcquire        CommandType = "acquire"
 	CmdEndGame        CommandType = "end_game"
 	CmdConvert        CommandType = "convert"
 	CmdMerge          CommandType = "merge"
 	CmdTransferShares CommandType = "transfer_shares"
 	CmdSetPhase       CommandType = "set_phase" // bookkeeping-only phase (1830/1846)
-	CmdDraft          CommandType = "draft"     // 1846 private-company draft pick
-	// Auction commands
-	CmdSetOrder        CommandType = "set_order"
-	CmdStartAuction    CommandType = "start_auction"
-	CmdBuyPrivate      CommandType = "buy_private"
-	CmdBidPrivate      CommandType = "bid_private"
-	CmdPassAuction     CommandType = "pass"
-	CmdResolveAuction  CommandType = "resolve_auction"
-	CmdEndAuction      CommandType = "end_auction"
-	CmdForceEndAuction CommandType = "force_end_auction"
+	// Private companies and turn order
+	CmdSetOrder   CommandType = "set_order"
+	CmdBuyPrivate CommandType = "buy_private"
 )
 
 type Command struct {

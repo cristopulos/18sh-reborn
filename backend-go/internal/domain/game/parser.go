@@ -144,24 +144,9 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		}
-	case "draft":
-		// Global form: draft <card> (the acting player is implied).
-		if len(parts) >= 2 {
-			return &Command{
-				Type: CmdDraft,
-				Params: map[string]interface{}{
-					"company": parts[1],
-				},
-			}
-		}
 	case "undo", "u":
 		return &Command{
 			Type:   CmdUndo,
-			Params: map[string]interface{}{},
-		}
-	case "auction", "start_auction":
-		return &Command{
-			Type:   CmdStartAuction,
 			Params: map[string]interface{}{},
 		}
 	case "set_order":
@@ -174,58 +159,15 @@ func ParseCommandParts(parts []string) *Command {
 			}
 		}
 	case "buy":
-		// buy - Buy cheapest unsold at face value
+		// buy [private] - Buy a named private, or the cheapest unsold one at
+		// face value when no name is given.
+		params := map[string]interface{}{}
+		if len(parts) >= 2 {
+			params["company"] = parts[1]
+		}
 		return &Command{
 			Type:   CmdBuyPrivate,
-			Params: map[string]interface{}{},
-		}
-	case "pass":
-		return &Command{
-			Type:   CmdPassAuction,
-			Params: map[string]interface{}{},
-		}
-	case "resolve":
-		// resolve <player> <amount>
-		if len(parts) >= 3 {
-			return &Command{
-				Type: CmdResolveAuction,
-				Params: map[string]interface{}{
-					"player": parts[1],
-					"amount": atoi(parts[2]),
-				},
-			}
-		}
-	case "end_auction":
-		return &Command{
-			Type:   CmdEndAuction,
-			Params: map[string]interface{}{},
-		}
-	case "force_end_auction":
-		return &Command{
-			Type:   CmdForceEndAuction,
-			Params: map[string]interface{}{},
-		}
-	}
-
-	// Check for auction bid (format: bid <amount> <company>)
-	if strings.ToLower(parts[0]) == "bid" && len(parts) >= 3 {
-		return &Command{
-			Type: CmdBidPrivate,
-			Params: map[string]interface{}{
-				"amount":  atoi(parts[1]),
-				"company": parts[2],
-			},
-		}
-	}
-
-	// Check for auction bid (backward compat: <player> bids <amount> <company>)
-	if len(parts) >= 4 && strings.ToLower(parts[1]) == "bids" {
-		return &Command{
-			Type: CmdBidPrivate,
-			Params: map[string]interface{}{
-				"amount":  atoi(parts[2]),
-				"company": parts[3],
-			},
+			Params: params,
 		}
 	}
 
@@ -398,7 +340,8 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		case "red":
-			// <company> red — manually flag a corporation as RED (liquidation)
+			// <company> red — RETIRED. RED is derived from the market token
+			// (0l), never set by hand; the handler explains the auto-RED rules.
 			return &Command{
 				Type: CmdMarkRed,
 				Params: map[string]interface{}{
@@ -406,12 +349,31 @@ func ParseCommandParts(parts []string) *Command {
 				},
 			}
 		case "liquidate":
-			// <company> liquidate
-			return &Command{
-				Type: CmdLiquidate,
-				Params: map[string]interface{}{
-					"company": entity,
-				},
+			// <company> liquidate <bid> [<acquirer>]
+			if len(parts) >= 3 {
+				cmd := &Command{
+					Type: CmdLiquidate,
+					Params: map[string]interface{}{
+						"company": entity,
+						"bid":     atoi(parts[2]),
+					},
+				}
+				if len(parts) >= 4 {
+					cmd.Params["acquirer"] = parts[3]
+				}
+				return cmd
+			}
+		case "acquire":
+			// <company> acquire <acquirer> <bid>
+			if len(parts) >= 4 {
+				return &Command{
+					Type: CmdAcquire,
+					Params: map[string]interface{}{
+						"company":  entity,
+						"acquirer": parts[2],
+						"bid":      atoi(parts[3]),
+					},
+				}
 			}
 		case "convert":
 			// <company> convert — 2→5 or 5→10 share conversion (M&A round)
@@ -420,17 +382,6 @@ func ParseCommandParts(parts []string) *Command {
 				Params: map[string]interface{}{
 					"company": entity,
 				},
-			}
-		case "draft":
-			// <player> draft <card> — 1846 private draft pick.
-			if len(parts) >= 3 {
-				return &Command{
-					Type: CmdDraft,
-					Params: map[string]interface{}{
-						"player":  entity,
-						"company": parts[2],
-					},
-				}
 			}
 		case "transfer":
 			// <player> transfer <n> <company> to <player2> — friendly sale (M&A)

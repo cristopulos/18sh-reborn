@@ -89,46 +89,18 @@ func newCloneFixture(t *testing.T) *game.State {
 		{Owner: "BOB", Company: "B&O", Count: 2},
 	}
 
-	s.Auction = &game.AuctionState{
-		Active:       true,
-		CurrentOffer: "SVN",
-		Companies: []*game.PrivateCompany{
-			{
-				ID:        "SVN",
-				Name:      "SVN",
-				FullName:  "Savannah & Western",
-				FaceValue: 40,
-				Revenue:   15,
-				Owner:     "CAROL",
-				SoldFor:   55,
-				Treasury:  70,
-				Closed:    true,
-			},
+	s.Privates = []*game.PrivateCompany{
+		{
+			ID:        "SVN",
+			Name:      "SVN",
+			FullName:  "Savannah & Western",
+			FaceValue: 40,
+			Revenue:   15,
+			Owner:     "CAROL",
+			SoldFor:   55,
+			Treasury:  70,
+			Closed:    true,
 		},
-		Bids:             map[string][]game.Bid{"SVN": {{Player: "ALICE", Amount: 50}, {Player: "BOB", Amount: 55}}},
-		BidderCash:       map[string]int{"ALICE": 50, "BOB": 55},
-		TurnIndex:        2,
-		Status:           game.AuctionPaused,
-		StatusMessage:    "waiting for resolution",
-		LastBuyer:        "BOB",
-		PassCount:        1,
-		AnyCompanyBought: true,
-	}
-
-	s.Draft = &game.DraftState{
-		Active:    true,
-		Order:     []string{"CAROL", "BOB", "ALICE"},
-		TurnIndex: 1,
-		Deck: []*game.PrivateCompany{
-			{ID: "MS", Name: "MS", FullName: "Mississippi", FaceValue: 60, Revenue: 20, Treasury: 80},
-		},
-		Visible: []*game.PrivateCompany{
-			{ID: "BIG4", Name: "BIG4", FullName: "Big 4", FaceValue: 40, Revenue: 15, Treasury: 60},
-		},
-		Passes:        2,
-		LastCardPrice: 30,
-		LastCard:      "BIG4",
-		Cycle:         3,
 	}
 
 	s.Log = []game.LogEntry{
@@ -209,11 +181,9 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	// Independent nested storage: mutating the clone must not touch the original.
 	clone.Players["ALICE"].Cash = -1
 	clone.Log[0].Effects[0] = "corrupted"
-	clone.Auction.Bids["SVN"][0].Amount = -1
-	clone.Auction.BidderCash["ALICE"] = -1
+	clone.Privates[0].FaceValue = -1
 	clone.SaleBundles["ALICE"] = "mutated"
 	clone.CertCounts["ALICE"] = -1
-	clone.Draft.Order[0] = "mutated"
 	clone.Shorts[0].Count = -1
 	clone.FinalScores["ALICE"] = -1
 	clone.RulesProfile.Features[0] = "mutated"
@@ -222,11 +192,9 @@ func TestStateCloneIsFaithful(t *testing.T) {
 
 	if original.Players["ALICE"].Cash != 1234 ||
 		original.Log[0].Effects[0] != "PRR.cash +250" ||
-		original.Auction.Bids["SVN"][0].Amount != 50 ||
-		original.Auction.BidderCash["ALICE"] != 50 ||
+		original.Privates[0].FaceValue != 40 ||
 		original.SaleBundles["ALICE"] != "SR3" ||
 		original.CertCounts["ALICE"] != 6 ||
-		original.Draft.Order[0] != "CAROL" ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||
 		original.RulesProfile.Features[0] != "market" ||

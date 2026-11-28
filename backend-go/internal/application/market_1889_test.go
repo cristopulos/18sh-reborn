@@ -252,16 +252,16 @@ func Test1889PrivatesComposition(t *testing.T) {
 		}
 	}
 
-	// End-to-end: the waterfall auction uses the composition.
+	// End-to-end: the manual buy path materialises the roster-aware composition.
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1889 Shikkoku")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
 	tc.Execute("player Carol 1000")
 	tc.Execute("set_order ALICE BOB CAROL")
-	tc.Execute("auction")
-	if auction := tc.State().Auction; auction == nil || len(auction.Companies) != 6 {
-		t.Errorf("3p auction must hold 6 privates, got %v", auction)
+	tc.Execute("buy")
+	if privates := tc.State().Privates; len(privates) != 6 {
+		t.Errorf("3p buy must materialise 6 privates, got %d", len(privates))
 	}
 }
 
@@ -303,7 +303,6 @@ func Test1889CertLimit(t *testing.T) {
 
 	// Player-owned privates count as certificates.
 	tc.Execute("set_order ALICE BOB CAROL DAVE")
-	tc.Execute("auction")
 	tc.Execute("buy") // cheapest private (TR, ¥20)
 	tc.Assert().CertCount("ALICE", 2)
 }
@@ -347,12 +346,12 @@ func Test1889PhaseClosing(t *testing.T) {
 	tc.Execute("player Carol 1000")
 	tc.Execute("player Dave 1000")
 	tc.Execute("set_order ALICE BOB CAROL DAVE")
-	tc.Execute("auction")
+	tc.Execute("buy") // materialise the roster; the buy itself is irrelevant here
 
 	tc.Execute("phase 5")
 	closed := 0
 	var utfClosed bool
-	for _, private := range tc.State().Auction.Companies {
+	for _, private := range tc.State().Privates {
 		if private.Closed {
 			closed++
 			if private.Name == "UTF" {

@@ -42,9 +42,8 @@ func TestCertCountIncludesPresidentCertCover(t *testing.T) {
 		CertCount("BOB", 0).
 		PlayerShorts("BOB", "PRR", 2)
 
-	// Privates count 1 cert each (auction-owned).
+	// Privates count 1 cert each.
 	tc.Execute("set_order Alice Bob")
-	tc.Execute("auction")
 	tc.Execute("buy")                 // cheapest private (P1) at face value
 	tc.Assert().CertCount("ALICE", 3) // pres cert + 1 share + P1
 }

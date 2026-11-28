@@ -51,7 +51,7 @@ func Privates18USA() []*game.PrivateCompany {
 	privates := make([]*game.PrivateCompany, 0, len(defs))
 	for _, d := range defs {
 		privates = append(privates, &game.PrivateCompany{
-			Name:      d.id, // auction references privates by short ID (P1…P30)
+			Name:      d.id, // commands reference privates by short ID (P1…P30)
 			FullName:  d.name,
 			FaceValue: d.face,
 			Revenue:   0, // ability privates — no revenue

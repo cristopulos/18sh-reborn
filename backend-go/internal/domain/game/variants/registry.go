@@ -4,8 +4,8 @@ package variants
 import "18sh-backend/internal/domain/game"
 
 // PrivateCompanyRegistry maps game variants to their private company configurations.
-// Variants without an entry have no private companies — the auction must
-// return a clear error instead of silently reusing 1830's privates.
+// Variants without an entry have no private companies — the `buy` command
+// returns a clear error instead of silently reusing 1830's privates.
 var PrivateCompanyRegistry = map[string]func() []*game.PrivateCompany{
 	"1830":          DefaultPrivates1830,
 	"1846":          DefaultPrivates1846,

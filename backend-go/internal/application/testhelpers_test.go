@@ -30,14 +30,14 @@ func setupTestService(t *testing.T) *application.GameService {
 	t.Helper()
 
 	// Create temp directory for test data
-	tmpDir, err := os.MkdirTemp("", "auction-test-*")
+	tmpDir, err := os.MkdirTemp("", "private-test-*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(tmpDir) })
 
 	repo := persistence.NewRepository(tmpDir)
-	service := application.NewGameService("test-auction", "1830", repo)
+	service := application.NewGameService("test-private", "1830", repo)
 
 	// Add some test players
 	service.Execute(&game.Command{

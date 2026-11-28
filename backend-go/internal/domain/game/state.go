@@ -2,6 +2,8 @@
 package game
 
 import (
+	"encoding/json"
+
 	"18sh-backend/internal/domain/entity"
 )
 
@@ -21,10 +23,13 @@ type State struct {
 	RoundingMethod RoundingMethod             `json:"roundingMethod"`
 	CompanyCredits bool                       `json:"companyCredits"`
 	SharesToBank   bool                       `json:"sharesToBank"`
-	// Auction and turn order fields
-	TurnOrder    []string      `json:"turnOrder"`    // Player names in turn order
-	PriorityDeal string        `json:"priorityDeal"` // Player with priority deal token
-	Auction      *AuctionState `json:"auction"`      // Current auction state
+	// Turn order and private-company fields
+	TurnOrder    []string `json:"turnOrder"`    // Player names in turn order
+	PriorityDeal string   `json:"priorityDeal"` // Player with priority deal token
+	// Privates is the variant's private-company roster and ownership record.
+	// It is materialised on the first manual `buy` (the composition can depend
+	// on the player count) and persists with the save.
+	Privates []*PrivateCompany `json:"privates,omitempty"`
 	// Certificate limits (18USA). PlayerCount is frozen at game start; a zero
 	// PlayerCount means "not locked" (legacy saves / unlimited).
 	PlayerCount int            `json:"playerCount"`
@@ -41,8 +46,6 @@ type State struct {
 	VariantLocked bool `json:"variantLocked"`
 	// Phase is the bookkeeping-only phase counter for 1830/1846 (F2/F3).
 	Phase int `json:"phase,omitempty"`
-	// Draft is the 1846 private-company draft state.
-	Draft *DraftState `json:"draft,omitempty"`
 	// EndgameTriggered is set when a corporation's price lands on an `e`
 	// (endgame) market cell; the profile's EndgameTiming decides when play
 	// actually stops.
@@ -57,6 +60,27 @@ type State struct {
 	MarketLayout *MarketLayout `json:"marketLayout,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
+
+	// legacyAuction captures the retired top-level "auction" JSON block while
+	// loading an old save. Migrate moves its companies into Privates and clears
+	// it; the field is unexported so it is never written back.
+	legacyAuction *legacyAuctionState
+}
+
+// UnmarshalJSON decodes a State and captures the retired "auction" save block
+// so Migrate can preserve the private-company roster. Every other field keeps
+// the default encoding/json behaviour.
+func (s *State) UnmarshalJSON(data []byte) error {
+	type stateAlias State
+	aux := struct {
+		*stateAlias
+		Auction *legacyAuctionState `json:"auction,omitempty"`
+	}{stateAlias: (*stateAlias)(s)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	s.legacyAuction = aux.Auction
+	return nil
 }
 
 // NewState creates a new game state
@@ -77,7 +101,6 @@ func NewState(gameName string, gameVariant string) *State {
 		SharesToBank:   false,
 		TurnOrder:      make([]string, 0),
 		PriorityDeal:   "",
-		Auction:        nil,
 		CertCounts:     make(map[string]int),
 		SaleBundles:    make(map[string]string),
 		Log:            make([]LogEntry, 0),
@@ -99,6 +122,9 @@ func (s *State) RefreshRulesProfile() {
 	s.RulesProfile = profile.Summary()
 	s.MarketLayout = profile.BuildMarketLayout()
 	s.SyncMarketCells()
+	// RED is derived from the token: re-derive it whenever the profile/layout
+	// resolves (new game, load, variant switch) so a stale flag never survives.
+	s.SyncCompanyStatuses()
 }
 
 // SyncMarketCells recomputes the broadcast row/col coordinates of every
@@ -137,6 +163,16 @@ func (s *State) Migrate() {
 	if s.ORNumber == 0 {
 		s.ORNumber = 1
 	}
+
+	// Auction retirement: old saves stored the private-company roster inside
+	// the top-level "auction" block. Move those companies into the first-class
+	// Privates collection so ownership, income, certificate counting and
+	// scoring survive the load. A save that already has Privates wins — never
+	// overwrite a migrated save with a stale roster.
+	if len(s.Privates) == 0 && s.legacyAuction != nil && len(s.legacyAuction.Companies) > 0 {
+		s.Privates = s.legacyAuction.Companies
+	}
+	s.legacyAuction = nil
 
 	// C1: legacy saves stored shorts as negative Share.Count entries.
 	// Split them out into the dedicated Shorts list so share math only
@@ -214,7 +250,7 @@ func (s *State) RemovePlayer(name string) {
 	delete(s.Players, name)
 
 	// Keep the turn order and priority deal consistent with the remaining
-	// roster — a stale entry here would shift/panic auction turn indexing.
+	// roster — a stale entry here would shift turn indexing.
 	filtered := make([]string, 0, len(s.TurnOrder))
 	for _, player := range s.TurnOrder {
 		if player != name {
@@ -228,35 +264,6 @@ func (s *State) RemovePlayer(name string) {
 		} else {
 			s.PriorityDeal = ""
 		}
-	}
-
-	// Drop the player from any in-progress auction: their bids vanish and
-	// their committed cash returns to them.
-	if s.Auction != nil {
-		if len(s.TurnOrder) > 0 {
-			// Re-clamp the turn index to the filtered order.
-			if s.Auction.TurnIndex >= len(s.TurnOrder) {
-				s.Auction.TurnIndex %= len(s.TurnOrder)
-			}
-		} else {
-			s.Auction.TurnIndex = 0
-		}
-		for company, bids := range s.Auction.Bids {
-			kept := make([]Bid, 0, len(bids))
-			for _, bid := range bids {
-				if bid.Player != name {
-					kept = append(kept, bid)
-				}
-			}
-			if len(kept) != len(bids) {
-				if len(kept) == 0 {
-					delete(s.Auction.Bids, company)
-				} else {
-					s.Auction.Bids[company] = kept
-				}
-			}
-		}
-		delete(s.Auction.BidderCash, name)
 	}
 
 	// Move long holdings to POOL (merged per company).
@@ -282,21 +289,6 @@ func (s *State) RemovePlayer(name string) {
 			s.Shorts[i].Owner = PoolOwner
 		}
 	}
-}
-
-// CurrentAuctionPlayer returns the name of the player whose turn it is in the
-// active auction, or "" when there is no auction, the turn index is out of
-// range, or the indexed player no longer exists (e.g. removed mid-auction).
-// Callers must treat "" as an error instead of indexing TurnOrder directly.
-func (s *State) CurrentAuctionPlayer() string {
-	if s.Auction == nil || s.Auction.TurnIndex < 0 || s.Auction.TurnIndex >= len(s.TurnOrder) {
-		return ""
-	}
-	name := s.TurnOrder[s.Auction.TurnIndex]
-	if _, ok := s.Players[name]; !ok {
-		return ""
-	}
-	return name
 }
 
 // AddCompany adds a company to the game
@@ -384,6 +376,51 @@ func (s *State) ClearCompanyShares(company string) {
 		}
 	}
 	s.Shares = kept
+}
+
+// ClearCompanyShorts removes every open short position in a company. The
+// liquidation/acquisition reset deletes all share records, including negative
+// (short) positions, with no settlement.
+func (s *State) ClearCompanyShorts(company string) {
+	kept := make([]entity.Share, 0, len(s.Shorts))
+	for _, short := range s.Shorts {
+		if short.Company != company {
+			kept = append(kept, short)
+		}
+	}
+	s.Shorts = kept
+}
+
+// SyncCompanyStatus derives the broadcast RED label from the market token. A
+// corporation is RED if and only if it sits on a close/liquidation cell (0l
+// for 18USA); the label is never assigned by a command. LIQUIDATED shells keep
+// their terminal status, and variants without a liquidation model never carry
+// RED.
+func (s *State) SyncCompanyStatus(comp *entity.Company) {
+	if comp == nil || comp.Status == CompanyStatusLiquidated {
+		return
+	}
+	if !s.Rules().LiquidationEnabled {
+		if comp.Status == CompanyStatusRed {
+			comp.Status = ""
+		}
+		return
+	}
+	ops := s.Rules().Ops()
+	onCloseCell := ops.Valid() && comp.MarketPos != NotOnMarket && ops.Zones(comp.MarketPos).Close
+	if onCloseCell {
+		comp.Status = CompanyStatusRed
+	} else if comp.Status == CompanyStatusRed {
+		comp.Status = ""
+	}
+}
+
+// SyncCompanyStatuses refreshes the derived RED label for every corporation
+// (used on the load path after the rules profile is resolved).
+func (s *State) SyncCompanyStatuses() {
+	for _, comp := range s.Companies {
+		s.SyncCompanyStatus(comp)
+	}
 }
 
 // GetPoolShares returns the number of shares of a company sitting in the bank pool.
@@ -513,10 +550,6 @@ func (s *State) Clone() *State {
 		}
 	}
 
-	if s.Draft != nil {
-		clone.Draft = s.Draft.Clone()
-	}
-
 	if s.CertCounts != nil {
 		clone.CertCounts = make(map[string]int, len(s.CertCounts))
 		for name, count := range s.CertCounts {
@@ -558,46 +591,19 @@ func (s *State) Clone() *State {
 		}
 	}
 
-	// Clone Auction state if exists
-	if s.Auction != nil {
-		clone.Auction = &AuctionState{
-			Active:           s.Auction.Active,
-			CurrentOffer:     s.Auction.CurrentOffer,
-			Bids:             make(map[string][]Bid),
-			BidderCash:       make(map[string]int),
-			TurnIndex:        s.Auction.TurnIndex,
-			Status:           s.Auction.Status,
-			StatusMessage:    s.Auction.StatusMessage,
-			PassCount:        s.Auction.PassCount,
-			LastBuyer:        s.Auction.LastBuyer,
-			AnyCompanyBought: s.Auction.AnyCompanyBought,
-		}
-
-		// Clone companies
-		for _, c := range s.Auction.Companies {
-			clone.Auction.Companies = append(clone.Auction.Companies, &PrivateCompany{
-				ID:        c.ID,
-				Name:      c.Name,
-				FullName:  c.FullName,
-				FaceValue: c.FaceValue,
-				Revenue:   c.Revenue,
-				Owner:     c.Owner,
-				SoldFor:   c.SoldFor,
-				Treasury:  c.Treasury,
-				Closed:    c.Closed,
-			})
-		}
-
-		// Clone bids map (slice of bids per company)
-		for company, bids := range s.Auction.Bids {
-			clone.Auction.Bids[company] = make([]Bid, len(bids))
-			copy(clone.Auction.Bids[company], bids)
-		}
-
-		// Clone bidder cash
-		for player, cash := range s.Auction.BidderCash {
-			clone.Auction.BidderCash[player] = cash
-		}
+	// Clone the private-company roster (deep copy: each record is mutable).
+	for _, c := range s.Privates {
+		clone.Privates = append(clone.Privates, &PrivateCompany{
+			ID:        c.ID,
+			Name:      c.Name,
+			FullName:  c.FullName,
+			FaceValue: c.FaceValue,
+			Revenue:   c.Revenue,
+			Owner:     c.Owner,
+			SoldFor:   c.SoldFor,
+			Treasury:  c.Treasury,
+			Closed:    c.Closed,
+		})
 	}
 
 	// Broadcast-derived payloads: undo must restore the profile/layout that

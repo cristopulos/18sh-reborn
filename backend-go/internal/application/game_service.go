@@ -208,6 +208,8 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.markCompanyRed(cmd.Params)
 	case game.CmdLiquidate:
 		return gs.liquidateCompany(cmd.Params)
+	case game.CmdAcquire:
+		return gs.acquireCompany(cmd.Params)
 	case game.CmdEndGame:
 		return gs.endGame(cmd.Params)
 	case game.CmdConvert:
@@ -240,27 +242,13 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.setVariant(cmd.Params)
 	case game.CmdSetPhase:
 		return gs.setPhase(cmd.Params)
-	case game.CmdDraft:
-		return gs.draftPick(cmd.Params)
 	case game.CmdUndo:
 		return gs.Undo()
-	// Auction commands
+	// Private companies and turn order
 	case game.CmdSetOrder:
 		return gs.setOrder(cmd.Params)
-	case game.CmdStartAuction:
-		return gs.startAuction(cmd.Params)
 	case game.CmdBuyPrivate:
-		return gs.buyPrivate(cmd.Params)
-	case game.CmdBidPrivate:
-		return gs.bidPrivate(cmd.Params)
-	case game.CmdPassAuction:
-		return gs.passAuction(cmd.Params)
-	case game.CmdResolveAuction:
-		return gs.resolveAuction(cmd.Params)
-	case game.CmdEndAuction:
-		return gs.endAuction(cmd.Params)
-	case game.CmdForceEndAuction:
-		return gs.forceEndAuction(cmd.Params)
+		return gs.buyPrivateDirect(cmd.Params)
 	default:
 		return game.NewResult(false, "Unknown command", false)
 	}
@@ -661,8 +649,15 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 	return res
 }
 
-// payInterest settles the interest due for the current OR. If the company
-// cannot cover it the corporation is flagged RED (E5) and nothing is paid.
+// payInterest settles the interest due for the current OR.
+//
+// Path A (spec R3.1): the corporation first takes mandatory loans while its
+// cash is short (each loan +$100, price 2 left, capped by share size and the
+// shared pool), recomputing the debt as the rate bracket rises. If the debt is
+// still unpayable the corporation is forced into liquidation (token 0l), its
+// remaining treasury is handed to the president, and the president pays the
+// full interest personally (cash → forced sales → bankruptcy). The loans stay
+// outstanding for the Acquisition Round liquidation pot.
 func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 
@@ -678,19 +673,60 @@ func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s has no interest due", company), false)
 	}
 
+	var effects []string
 	due := comp.InterestDue
-	if comp.Cash < due {
-		comp.Status = game.CompanyStatusRed
-		res := game.NewResult(true, fmt.Sprintf("%s cannot pay $%d interest (has $%d) — marked RED", company, due, comp.Cash), true)
+
+	// Mandatory loans: take one at a time and recompute the debt, because the
+	// pool rate can rise into a new bracket as loans are drawn.
+	for comp.Cash < due {
+		line, ok := gs.drawLoanInternal(comp, "for interest")
+		if !ok {
+			break
+		}
+		effects = append(effects, line)
+		due = game.LoanInterestRate(gs.state.LoansTaken, gs.state.PlayerCountForLimit()) * comp.Loans
+		comp.InterestDue = due
+	}
+
+	if comp.Cash >= due {
+		comp.AdjustCash(-due)
+		comp.InterestDue = 0
+		msg := fmt.Sprintf("%s pays $%d interest", company, due)
+		if len(effects) > 0 {
+			msg += " after loans: " + strings.Join(effects, "; ")
+		}
+		res := game.NewResult(true, msg, true)
 		res.Actor = company
-		res.Effects = []string{fmt.Sprintf("%s status RED (unpaid interest $%d)", company, due)}
+		res.Effects = effects
 		return res
 	}
 
-	comp.AdjustCash(-due)
+	// Interest failure (T2): force RED, hand the treasury to the president and
+	// charge the full amount to them personally.
+	handover := comp.Cash
+	comp.Cash = 0
 	comp.InterestDue = 0
-	res := game.NewResult(true, fmt.Sprintf("%s pays $%d interest", company, due), true)
+	effects = append(effects, gs.forceLiquidation(comp)...)
+
+	president := gs.presidentFor(company)
+	if president != "" && handover > 0 {
+		gs.state.Players[president].AdjustCash(handover)
+		effects = append(effects, fmt.Sprintf("%s receives $%d remaining treasury", president, handover))
+	}
+	effects = append(effects, gs.coverLiquidationDeficit(company, due)...)
+
+	msg := fmt.Sprintf("%s cannot pay $%d interest even after loans — forced into liquidation", company, due)
+	if len(effects) > 0 {
+		msg += ": " + strings.Join(effects, "; ")
+	}
+	res := game.NewResult(true, msg, true)
 	res.Actor = company
+	res.Effects = effects
+
+	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
+		res.Message += " | " + line
+		res.Effects = append(res.Effects, endEffects...)
+	}
 	return res
 }
 
@@ -738,13 +774,6 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 	return fmt.Sprintf("%s price $%d → $%d", comp.Name, old, comp.Value), true
 }
 
-// markCompanyRed flags a corporation for liquidation (E5).
-//
-// Trigger gaps (documented): the tracker has no trains and no station markers,
-// so the automatic 18USA triggers (trainless at end of turn, missing mandatory
-// markers) cannot fire. RED therefore comes from unpaid interest or from this
-// manual command after the user runs the end-of-SR checks.
-
 // computeScores returns each player's net worth: cash + share value − short
 // liability + private face value. Company-held assets count for nothing (they
 // belong to the corporation, not to a player).
@@ -769,11 +798,9 @@ func (gs *GameService) computeScores() map[string]int {
 				worth -= short.Count * comp.Value
 			}
 		}
-		if gs.state.Auction != nil {
-			for _, private := range gs.state.Auction.Companies {
-				if private.Owner == name {
-					worth += private.FaceValue
-				}
+		for _, private := range gs.state.Privates {
+			if private.Owner == name {
+				worth += private.FaceValue
 			}
 		}
 		scores[name] = worth
@@ -890,6 +917,12 @@ func (gs *GameService) setIncome(params map[string]interface{}) *game.Result {
 func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	roundType := game.RoundType(strings.ToUpper(getString(params, "round")))
 
+	// The 1846 private draft is retired: the table plays it physically and the
+	// tracker records ownership with `buy <name>`.
+	if roundType == game.RoundType("DRAFT") {
+		return game.NewResult(false, "The private draft has been retired — acquire privates with `buy <name>`", false)
+	}
+
 	// Phase G: an `e` market cell ends the game at the end of the current OR
 	// set for `current_or`-style variants.
 	if gs.state.EndgameTriggered && gs.rules().EndgameTiming == "current_or" {
@@ -977,17 +1010,35 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		}
 		return res
 
-	case game.RoundDraft:
-		// Private-company draft (1846). The stock/OR counters are untouched.
-		res := gs.startDraftRound()
-		if res.Success {
-			lockEffects := gs.lockRoster()
-			res.Effects = append(res.Effects, lockEffects...)
+	case game.RoundAR:
+		// Acquisition round (18USA): the second M&A round, where 0a
+		// corporations are acquired and 0l corporations liquidated. The
+		// round/or counters are deliberately untouched.
+		if !gs.rules().MAEnabled || !gs.rules().LiquidationEnabled {
+			return game.NewResult(false, "Acquisition rounds are only available in 18USA", false)
+		}
+		gs.state.Round = game.RoundAR
+
+		offerings := gs.acquisitionOrder()
+		var orderEffects []string
+		if len(offerings) > 0 {
+			lines := make([]string, 0, len(offerings))
+			for _, name := range offerings {
+				lines = append(lines, fmt.Sprintf("%s ($%d)", name, gs.state.Companies[name].Value))
+			}
+			orderEffects = append(orderEffects, "Acquisition order: "+strings.Join(lines, " → "))
+		}
+
+		res := game.NewResult(true, "Next AR round", true)
+		res.Effects = append(res.Effects, lockEffects...)
+		res.Effects = append(res.Effects, orderEffects...)
+		if len(orderEffects) > 0 {
+			res.Message += " | " + strings.Join(orderEffects, "; ")
 		}
 		return res
 
 	default:
-		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR, MA or draft)", roundType), false)
+		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR, MA or AR)", roundType), false)
 	}
 }
 
@@ -1277,5 +1328,3 @@ func getBool(params map[string]interface{}, key string) bool {
 	}
 	return false
 }
-
-// Auction handlers

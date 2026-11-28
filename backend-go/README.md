@@ -29,10 +29,10 @@ Run the TUI and press F1/`?` for the full list.
 - `<entity> cash <amount>` - Adjust cash (relative; use `+100` / `-50`)
 - `<company> revenue <amount> keep|div|half` - Pay revenue
 - `<company> loan <n>` / `<company> repay <n>` / `<company> interest` - Loans
-- `<company> red` / `<company> liquidate` - Liquidation (1889)
+- `<company> liquidate <bid> [<acquirer>]` / `<company> acquire <acquirer> <bid>` - Acquisition Round settlement (18USA)
 - `merge <a> + <b>`, `<company> convert`, `<player> transfer <n> <company> to <player2>` - M&A
-- `next SR|OR|MA|draft`, `phase <token>`, `<player> draft <card>` - Rounds/phases
-- `set_order ...`, `start_auction`, `buy`, `bid <amt> <co>`, `pass`, `resolve <player> <amt>`, `end_auction`, `force_end_auction` - Auction
+- `next SR|OR|MA|AR`, `phase <token>` - Rounds/phases
+- `set_order ...`, `buy [<private>]` - Turn order / manual private purchase at face value
 - `variant <name>`, `colors`, `banksize <amount>`, `rounding <method>`,
   `sharestobank on|off`, `companycredits`, `end_game`
 - `undo` - Undo last command

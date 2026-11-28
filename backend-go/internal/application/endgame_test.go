@@ -23,11 +23,7 @@ func TestScoringWithShortsAndPrivates(t *testing.T) {
 
 	// A private held by Alice counts at face value (P1 = $30).
 	tc.Execute("set_order Alice Bob")
-	tc.Execute("auction")
 	tc.Execute("buy")
-	if tc.State().Auction == nil {
-		t.Fatal("auction state missing")
-	}
 
 	tc.Execute("end_game")
 
