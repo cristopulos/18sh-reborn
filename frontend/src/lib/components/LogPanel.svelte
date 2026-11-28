@@ -7,9 +7,10 @@
   // Perf cap: never build more than this many rows.
   const MAX_RENDERED = 200;
 
-  // Every entry row is exactly this tall (round separators are shorter), so
-  // the rail can render as many rows as fit and never needs a scrollbar.
-  const ROW_HEIGHT = 42;
+  // Minimum entry-row height (dot + one summary line). Rows grow taller when a
+  // summary or an effects line wraps; the rail keeps as many whole rows as the
+  // measured panel allows and never needs a scrollbar.
+  const ROW_MIN = 42;
 
   let variant = $derived($gameState?.gameVariant || '1846');
 
@@ -33,14 +34,49 @@
     return out;
   });
 
-  // Height of the list body, measured by the browser (bind:clientHeight).
-  let bodyHeight = $state(0);
-  let capacity = $derived(Math.max(1, Math.floor((bodyHeight - 6) / ROW_HEIGHT)));
-  let visibleRows = $derived(rows.slice(0, capacity));
+  // Height of the rail body, measured by the browser (bind:clientHeight); the
+  // width is measured too because wrapping changes how tall the rows get.
+  let panelHeight = $state(0);
+  let panelWidth = $state(0);
+  let listEl = $state<HTMLDivElement | null>(null);
+  let fittedHeight = $state(0);
+
+  // Upper bound on how many rows can possibly fit, at the minimum row height.
+  let capacity = $derived(Math.max(1, Math.floor((panelHeight - 6) / ROW_MIN)));
+  let candidates = $derived(rows.slice(0, capacity));
+
+  // After the candidates are in the DOM, keep the newest whole rows that fit
+  // the measured rail. Clipping at a row boundary means the panel never ends on
+  // half a line, and no scrollbar is introduced.
+  $effect(() => {
+    void candidates;
+    void panelWidth;
+
+    const el = listEl;
+    if (!el || panelHeight <= 0) {
+      if (fittedHeight !== 0) fittedHeight = 0;
+      return;
+    }
+
+    // Top padding only: the box's bottom edge becomes the clip line, so the
+    // next (unrendered-in-view) row cannot peek into the bottom padding.
+    let used = 3;
+    for (const child of el.children) {
+      // Fractional heights: offsetHeight rounds each row and the rounding adds
+      // up until the last row is clipped by a pixel.
+      const height = (child as HTMLElement).getBoundingClientRect().height;
+      if (used + height > panelHeight) break;
+      used += height;
+    }
+    const fitted = Math.ceil(used);
+    if (fitted !== fittedHeight) fittedHeight = fitted;
+  });
 
   function isRoundBoundary(entry: LogEntry): boolean {
-    if (!entry.actor) return true;
     const cmd = (entry.command ?? '').trim().toLowerCase();
+    // Undo entries carry no actor but are messages ("Undone: …"), not round separators.
+    if (cmd === 'undo') return false;
+    if (!entry.actor) return true;
     return cmd === 'next sr' || cmd === 'next or' || cmd === 'next ma' || cmd === 'next ar';
   }
 
@@ -111,12 +147,20 @@
   }
 </script>
 
-<div class="log-panel">
+<div
+  class="log-panel"
+  bind:clientHeight={panelHeight}
+  bind:clientWidth={panelWidth}
+>
   {#if rows.length === 0}
     <div class="log-empty">No events yet.</div>
   {:else}
-    <div class="log-entries" bind:clientHeight={bodyHeight}>
-      {#each visibleRows as row (row.entry.seq)}
+    <div
+      class="log-entries"
+      bind:this={listEl}
+      style={fittedHeight > 0 ? `max-height: ${fittedHeight}px;` : ''}
+    >
+      {#each candidates as row (row.entry.seq)}
         {#if row.separator}
           <div class="log-separator" role="separator">
             <span>{row.label}</span>
@@ -145,7 +189,7 @@
   .log-panel {
     display: flex;
     flex-direction: column;
-    height: 100%;
+    flex: 1;
     min-height: 0;
   }
 
@@ -156,10 +200,13 @@
     text-align: center;
   }
 
-  /* Rows are fixed-height and clipped by count, never by a scrollbar. */
+  /* Rows grow with their text and the list is trimmed by whole rows, never by
+     a scrollbar. The measured max-height (inline style) ends the list on a row
+     boundary; older entries simply stay unrendered. */
   .log-entries {
     flex: 1;
     min-height: 0;
+    max-height: 100%;
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -192,12 +239,13 @@
     flex-shrink: 0;
   }
 
-  /* Log rows: dot + actor + summary on the first line, cash/price effects
-     underneath in a muted second line. Fixed height keeps the row count
-     predictable, which is what lets the rail avoid a scrollbar. */
+  /* Log rows: dot + actor + summary on the first line(s), cash/price effects
+     underneath in a muted second block. Rows are at least 42px tall and grow
+     when the text wraps; the rail measures them and keeps only whole rows. */
   .log-entry {
-    flex: 0 0 42px;
-    height: 42px;
+    flex: 0 0 auto;
+    min-height: 42px;
+    height: auto;
     display: grid;
     grid-template-columns: 9px minmax(48px, 90px) minmax(0, 1fr);
     grid-template-areas:
@@ -207,7 +255,7 @@
     align-items: center;
     column-gap: 0.45rem;
     row-gap: 1px;
-    padding: 0 0.4rem;
+    padding: 0.2rem 0.4rem;
     background: transparent;
     border: none;
     border-radius: 5px;
@@ -256,17 +304,17 @@
 
   .entry-summary {
     grid-area: summary;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .entry-effects {
     grid-area: effects;
+    min-width: 0;
     color: #9aa7ad;
     font-size: 0.75rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>

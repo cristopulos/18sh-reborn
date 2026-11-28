@@ -106,14 +106,119 @@
     return Array.isArray(rows) ? rows.length : 0;
   });
 
-  // Loan pool: 70 loans at up to 4 players, 76 at 5+.
-  let loanPoolSize = $derived((gameState?.playerCount ?? 0) >= 5 ? 76 : 70);
-  let showLoansTaken = $derived(typeof gameState?.loansTaken === 'number');
-  let showInterestRate = $derived(typeof gameState?.interestRate === 'number');
-
   let playerCount = $derived(Object.keys(gameState?.players ?? {}).length);
   let companyCount = $derived(Object.keys(gameState?.companies ?? {}).length);
   let logCount = $derived(gameState?.log?.length ?? 0);
+
+  // Stock-round pointer: only meaningful while the game is in a stock round
+  // (the engine leaves the field empty until the first `next sr`).
+  let nextSRPlayer = $derived(
+    gameState?.round === 'SR' ? (gameState.nextSRPlayer ?? '') : ''
+  );
+
+  // --- loan track (broadcast loanState; nothing is re-derived without it) ---
+  let loanState = $derived(gameState?.loanState ?? null);
+
+  // Loans in the pool. The state counter is authoritative when present; the
+  // rate track is only used if an older payload omits it.
+  let loansTaken = $derived.by(() => {
+    if (!loanState) return 0;
+    if (typeof gameState?.loansTaken === 'number') return gameState.loansTaken;
+
+    const brackets = (loanState.brackets ?? []).filter((n) => typeof n === 'number' && n > 0);
+    const step = loanState.nextRate > loanState.rate ? loanState.nextRate - loanState.rate : 0;
+    if (step <= 0 || brackets.length === 0) {
+      return loanState.loansToNextRate === 0 ? loanState.poolSize : 0;
+    }
+    const index = Math.round(loanState.rate / step) - 1;
+    const end = brackets[Math.max(0, Math.min(index, brackets.length - 1))];
+    return Math.max(0, Math.min(loanState.poolSize, end - loanState.loansToNextRate));
+  });
+
+  interface LoanSegment {
+    rate: number;
+    span: number;
+    state: 'exhausted' | 'active' | 'future';
+    takenInBracket: number;
+    remaining: number;
+  }
+
+  // One segment per rate step. Widths follow the bracket spans (a 5-loan
+  // bracket is as wide as its share of the pool); states drive the colour.
+  let loanSegments = $derived.by((): LoanSegment[] => {
+    const ls = loanState;
+    if (!ls) return [];
+    const brackets = (ls.brackets ?? [])
+      .filter((n) => typeof n === 'number' && n > 0)
+      .sort((a, b) => a - b);
+    if (brackets.length === 0) return [];
+
+    // Uniform step ladder: nextRate − rate, or rate / segments at the cap.
+    const step =
+      ls.nextRate > ls.rate ? ls.nextRate - ls.rate : Math.max(1, Math.round(ls.rate / brackets.length));
+    const taken = loansTaken;
+    const activeIndex = brackets.findIndex((end) => taken < end);
+
+    return brackets.map((end, index) => {
+      const prev = index === 0 ? 0 : brackets[index - 1];
+      const takenInBracket = Math.max(0, Math.min(taken - prev, end - prev));
+      const state: LoanSegment['state'] =
+        taken >= end ? 'exhausted' : index === activeIndex ? 'active' : 'future';
+      return {
+        rate: step * (index + 1),
+        span: end - prev,
+        state,
+        takenInBracket,
+        remaining: Math.max(0, end - prev - takenInBracket),
+      };
+    });
+  });
+
+  // Two rows of brackets keep each tile wide enough for a readable rate and
+  // count (14 → 7+7, the 12-bracket 5+p ladder → 6+6).
+  let bracketColumns = $derived(Math.max(1, Math.ceil(loanSegments.length / 2)));
+  let loansDueTotal = $derived.by(() => {
+    if (!loanState) return 0;
+    let total = 0;
+    for (const company of Object.values(gameState?.companies ?? {})) {
+      if (typeof company.interestDue === 'number' && company.interestDue > 0) {
+        total += company.interestDue;
+      }
+    }
+    return total;
+  });
+
+  interface LoanDebtor {
+    name: string;
+    loans: number;
+    amount: number;
+    isNext: boolean;
+    distressed: boolean;
+    color: string;
+  }
+
+  // Per-company debt ledger for the players-column loan section: only corps
+  // with loans, biggest amount first. Amounts mirror the card rows (due now or
+  // loans × current rate between ORs).
+  let loanDebtors = $derived.by((): LoanDebtor[] => {
+    const ls = loanState;
+    if (!ls) return [];
+    const out: LoanDebtor[] = [];
+    for (const [name, company] of Object.entries(gameState?.companies ?? {})) {
+      const loans = typeof company.loans === 'number' && company.loans > 0 ? company.loans : 0;
+      if (loans === 0) continue;
+      const dueNow = typeof company.interestDue === 'number' ? company.interestDue : 0;
+      out.push({
+        name,
+        loans,
+        amount: dueNow > 0 ? dueNow : loans * ls.rate,
+        isNext: dueNow <= 0,
+        distressed: dueNow > 0 && company.cash < dueNow,
+        color: company.color || '#888888',
+      });
+    }
+    return out.sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+  });
 
   interface FinalScoreRow {
     name: string;
@@ -163,14 +268,20 @@
           <span class="hstat hstat-bank" title="Cash still in the bank">
             Bank {currency}{$bankRemaining.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           </span>
-          {#if showLoansTaken}
-            <span class="hstat hstat-loans" title="Loans taken / loan pool">
-              Loans {gameState.loansTaken}/{loanPoolSize}
-            </span>
-          {/if}
-          {#if showInterestRate}
-            <span class="hstat hstat-interest" title="Interest charged per loan">
-              Interest {currency}{(gameState.interestRate ?? 0).toLocaleString()}
+          {#if loanState}
+            <span class="hstat hstat-loans loan-meter">
+              <span class="loan-meter-label">Loans</span>
+              <span class="loan-meter-rate">
+                {currency}{loanState.rate}<span class="loan-meter-per">/loan</span>
+              </span>
+              {#if loanState.loansToNextRate <= 0}
+                <span class="loan-meter-next is-cap">AT CAP</span>
+              {:else}
+                <span
+                  class="loan-meter-next"
+                  class:is-warn={loanState.loansToNextRate === 1}
+                >{loanState.loansToNextRate}→{currency}{loanState.nextRate}</span>
+              {/if}
             </span>
           {/if}
         </div>
@@ -206,7 +317,7 @@
           <h2>{gameOver ? 'Final scores' : 'Players'}</h2>
           <span class="zone-chip">{playerCount}</span>
         </div>
-        <div class="zone-body">
+        <div class="zone-body" class:has-loan-panel={loanState !== null}>
           {#if gameOver && finalScores.length > 0}
             <ol class="final-list">
               {#each finalScores as row, index (row.name)}
@@ -222,10 +333,66 @@
               {/each}
             </ol>
           {:else}
-            <PlayerList />
+            <PlayerList nextPlayer={nextSRPlayer} />
           {/if}
 
           <HoldingsTable />
+
+          {#if loanState}
+            <section class="loan-panel" aria-label="Loan pool and rate track">
+              <div class="loan-head">
+                <h3>Loan pool</h3>
+              </div>
+
+              <div class="loan-hero">
+                <span class="loan-rate">
+                  <span class="loan-rate-value">{currency}{loanState.rate}</span>
+                  <span class="loan-rate-caption">per loan</span>
+                </span>
+                {#if loanState.loansToNextRate <= 0}
+                  <span class="loan-next is-cap">AT CAP</span>
+                {:else}
+                  <span
+                    class="loan-next"
+                    class:is-warn={loanState.loansToNextRate === 1}
+                  >{loanState.loansToNextRate} → {currency}{loanState.nextRate}</span>
+                {/if}
+              </div>
+
+              <div class="loan-brackets" style="--bracket-columns: {bracketColumns};">
+                {#each loanSegments as segment}
+                  <span
+                    class="loan-bracket is-{segment.state}"
+                  >
+                    <span class="bracket-rate">{segment.rate}</span>
+                    <span class="bracket-count">{segment.remaining}L</span>
+                  </span>
+                {/each}
+              </div>
+
+              {#if loanDebtors.length > 0}
+                <div class="loan-ledger">
+                  <div class="loan-ledger-head">
+                    <span>Debt by company</span>
+                    <span>{currency}{loansDueTotal.toLocaleString()} due this OR</span>
+                  </div>
+                  <div class="loan-ledger-list">
+                    {#each loanDebtors as debtor (debtor.name)}
+                      <div class="ledger-row" class:is-distress={debtor.distressed}>
+                        <span class="ledger-dot" style="background-color: {debtor.color};"></span>
+                        <span class="ledger-name">{debtor.name}</span>
+                        <span class="ledger-loans">{debtor.loans} loan{debtor.loans === 1 ? '' : 's'}</span>
+                        <span class="ledger-amount">
+                          {#if debtor.distressed}<span class="ledger-alert" aria-hidden="true">!</span>{/if}
+                          {currency}{debtor.amount.toLocaleString()}<span class="ledger-suffix">{debtor.isNext ? '/OR next' : 'due'}</span>
+                        </span>
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+            </section>
+          {/if}
 
           {#if gameState.turnOrder?.length}
             <div class="turn-foot">
@@ -276,7 +443,13 @@
         <section class="zone-card companies-card" aria-label="Companies">
           <div class="zone-head">
             <h2>Companies</h2>
-            <span class="zone-chip">{companyCount}</span>
+            {#if loansDueTotal > 0}
+              <span class="zone-chip">
+                {companyCount} cos&nbsp;·&nbsp;{currency}{loansDueTotal.toLocaleString()} due this OR
+              </span>
+            {:else}
+              <span class="zone-chip">{companyCount}</span>
+            {/if}
           </div>
           <div class="zone-body">
             {#if companyCount > 0}
@@ -400,6 +573,55 @@
     background: rgba(155, 89, 182, 0.2);
   }
 
+  /* Header loan chip: current rate and the next step only — loan counts live
+     on the bracket segments in the players column. */
+  .loan-meter {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.14rem 0.45rem;
+  }
+
+  .loan-meter-label {
+    font-size: 0.6rem;
+    font-weight: 800;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    opacity: 0.85;
+  }
+
+  .loan-meter-rate {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.9rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .loan-meter-per {
+    font-size: 0.56rem;
+    font-weight: 700;
+    opacity: 0.8;
+  }
+
+  .loan-meter-next {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.7rem;
+    font-weight: 800;
+    background: rgba(255, 255, 255, 0.16);
+    padding: 0.04rem 0.28rem;
+    border-radius: 4px;
+  }
+
+  .loan-meter-next.is-warn {
+    background: #c0392b;
+    color: #fff;
+  }
+
+  .loan-meter-next.is-cap {
+    background: #2c3e50;
+    color: #fff;
+  }
+
   .header-right {
     display: flex;
     align-items: center;
@@ -517,6 +739,366 @@
   /* Zone 1: players */
   .players-card .zone-body {
     gap: 0.35rem;
+  }
+
+  /* The loan section sits directly under the portfolio and takes the column's
+     slack. That only works if the portfolio stops growing: its block is the
+     flex filler today. Scoped to the loan case so old payloads keep the
+     pinned-footer column exactly as before. */
+  .players-card .zone-body.has-loan-panel :global(.holdings-block) {
+    flex: 0 0 auto;
+  }
+
+  .loan-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    container-type: size;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem 0.55rem 0.55rem;
+    border-top: 1px solid #e6eaed;
+    background: linear-gradient(180deg, #fffdf6, #ffffff);
+    overflow: hidden;
+  }
+
+  .loan-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .loan-head h3 {
+    margin: 0;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: #55636a;
+  }
+
+  .loan-hero {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .loan-rate {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    flex-shrink: 0;
+  }
+
+  .loan-rate-value {
+    display: inline-block;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 2.9rem;
+    font-weight: 800;
+    line-height: 1.15;
+    color: #2c3e50;
+  }
+
+  .loan-rate-caption {
+    font-size: 0.62rem;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #9a8a6a;
+  }
+
+  .loan-next {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 0.28rem 0.6rem;
+    border-radius: 6px;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 1rem;
+    font-weight: 800;
+    color: #8a5a00;
+    background: #fff3d6;
+    white-space: nowrap;
+  }
+
+  .loan-next.is-warn {
+    background: #c0392b;
+    color: #fff;
+  }
+
+  .loan-next.is-cap {
+    background: #2c3e50;
+    color: #fff;
+  }
+
+  .loan-brackets {
+    display: grid;
+    grid-template-columns: repeat(var(--bracket-columns, 7), minmax(0, 1fr));
+    gap: 6px 2px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+
+  .loan-bracket {
+    min-width: 0;
+    min-height: 46px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 5px;
+    padding: 2px 1px;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    background: #eef1f3;
+    color: #8798a0;
+  }
+
+  .bracket-rate {
+    font-size: 1.05rem;
+    font-weight: 800;
+  }
+
+  .bracket-count {
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+  }
+
+  .loan-bracket.is-exhausted {
+    background: #f6dfb3;
+    color: #8a6a1f;
+  }
+
+  .loan-bracket.is-active {
+    background: #f5b301;
+    color: #241c00;
+    outline: 2px solid #b26a00;
+    outline-offset: -2px;
+    z-index: 1;
+  }
+
+  .loan-bracket.is-active .bracket-rate {
+    font-size: 1.12rem;
+    font-weight: 800;
+  }
+
+  .loan-bracket.is-active .bracket-count {
+    font-size: 0.82rem;
+    font-weight: 900;
+  }
+
+  /* Debt ledger: the per-company tally that the extra room affords. */
+  .loan-ledger {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid #eef1f3;
+    overflow: hidden;
+  }
+
+  .loan-ledger-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.6rem;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: #8798a0;
+    flex-shrink: 0;
+  }
+
+  .loan-ledger-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+  }
+
+  .ledger-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.18rem 0.3rem;
+    border-radius: 4px;
+    font-size: 0.85rem;
+  }
+
+  .ledger-row:nth-child(odd) {
+    background: rgba(44, 62, 80, 0.035);
+  }
+
+  .ledger-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+  }
+
+  .ledger-name {
+    font-weight: 800;
+    color: #2c3e50;
+    flex-shrink: 0;
+  }
+
+  .ledger-loans {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #95a5a6;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ledger-amount {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.2rem;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.92rem;
+    font-weight: 800;
+    color: #2c3e50;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ledger-suffix {
+    font-size: 0.55rem;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    opacity: 0.7;
+  }
+
+  .ledger-alert {
+    font-weight: 900;
+    color: #b03a2e;
+  }
+
+  .ledger-row.is-distress {
+    background: #fbeae7;
+  }
+
+  .ledger-row.is-distress .ledger-name,
+  .ledger-row.is-distress .ledger-amount {
+    color: #b03a2e;
+  }
+
+  /* Squeezed players column (a huge portfolio): shed the loan section from the
+     bottom up instead of clipping it. Real games never reach the last step. */
+  @container (max-height: 240px) {
+    .loan-ledger {
+      display: none;
+    }
+  }
+
+  @container (max-height: 160px) {
+    .loan-brackets {
+      display: none;
+    }
+  }
+
+  @container (max-height: 90px) {
+    .loan-head {
+      display: none;
+    }
+
+    .loan-rate-value {
+      font-size: 1.9rem;
+    }
+  }
+
+  @container (max-height: 48px) {
+    .loan-hero {
+      display: none;
+    }
+  }
+
+  /* A short section (1366/1280): the two rows stay, the rate labels go and the
+     tiles shrink to one line so the counts and the ledger still fit. */
+  @container (max-height: 470px) {
+    .bracket-rate {
+      display: none;
+    }
+
+    .loan-brackets {
+      gap: 4px 2px;
+    }
+
+    .loan-bracket {
+      min-height: 28px;
+      gap: 0;
+    }
+
+    .bracket-count,
+    .loan-bracket.is-active .bracket-count {
+      font-size: 0.95rem;
+    }
+
+    .loan-rate-value {
+      font-size: 2.5rem;
+    }
+  }
+
+  /* Short players column (1366/1280, or a long roster): the counts never
+     leave; only the per-segment rate labels are dropped, the big numeral
+     carries the rate. Tiles become single-line and the ledger tightens so all
+     debtor rows stay inside the section. */
+  @container (max-width: 355px) {
+    .bracket-rate {
+      display: none;
+    }
+
+    .loan-brackets {
+      gap: 4px 2px;
+    }
+
+    .loan-bracket {
+      min-height: 28px;
+      gap: 0;
+    }
+
+    .bracket-count,
+    .loan-bracket.is-active .bracket-count {
+      font-size: 0.95rem;
+    }
+
+    .loan-rate-value {
+      font-size: 2.5rem;
+    }
+
+    .loan-panel {
+      gap: 0.4rem;
+    }
+
+    .loan-ledger {
+      gap: 0.15rem;
+    }
+
+    .ledger-row {
+      font-size: 0.76rem;
+      padding: 0.06rem 0.26rem;
+    }
+
+    .ledger-name {
+      font-size: 0.8rem;
+    }
+
+    .ledger-amount {
+      font-size: 0.84rem;
+    }
   }
 
   /* Zone 2: companies over market */

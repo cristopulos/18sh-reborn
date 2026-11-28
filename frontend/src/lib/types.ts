@@ -65,6 +65,23 @@ export interface MarketLayout {
   rows: MarketCell[][];
 }
 
+/**
+ * Broadcast loan-track state (council contract). All numbers are computed by
+ * the engine; the display never re-derives the pool size or rate ladder.
+ */
+export interface LoanState {
+  /** Loan pool size for this game. */
+  poolSize: number;
+  /** Per-loan interest rate in force now. */
+  rate: number;
+  /** Rate once the current bracket is exhausted (== rate at cap). */
+  nextRate: number;
+  /** Loans still available in the current bracket (0 at cap). */
+  loansToNextRate: number;
+  /** Cumulative loan counts per rate step, e.g. [5, 10, …, 70]. */
+  brackets: number[];
+}
+
 /** Resolved ruleset summary, broadcast per game. */
 export interface RulesProfile {
   /** Variant name (present in the engine summary; lets the UI disambiguate cert tokens). */
@@ -173,6 +190,8 @@ export interface Company {
   color?: string;
   /** Text color that pairs with `color`. Optional — old payloads omit it. */
   textColor?: string;
+  /** True once the corporation finished its actions for the current OR (cleared by `next OR`). Optional — old payloads omit it. */
+  done?: boolean;
 }
 
 export interface Share {
@@ -240,6 +259,8 @@ export interface GameState {
   finalScores?: Record<string, number>;
   /** Resolved per-variant ruleset summary. Optional — old payloads omit it (tracker mode). */
   rulesProfile?: RulesProfile;
+  /** Loan pool + rate track from the engine. Optional — old payloads render no loan UI. */
+  loanState?: LoanState;
   /** Resolved stock-market layout (single row for linear markets). Optional — omitted without a market. */
   marketLayout?: MarketLayout;
   /** Private-draft state (1846). Optional — present only while a draft is on. */
@@ -253,6 +274,10 @@ export interface GameState {
   priorityDeal: string;
   /** Private-company roster and ownership (manual `buy <private>`). Optional — absent without privates. */
   privates?: PrivateCompany[];
+  /** Auto-derived corporation operating now: first undone entry of the queue frozen at `next OR`; advanced only by `<CO> done` (""/absent = none). */
+  activeCompany?: string;
+  /** Player to highlight next in the stock round. Set on `next SR`, advanced by player actions. */
+  nextSRPlayer?: string;
 }
 
 export interface WebSocketMessage {

@@ -4,26 +4,35 @@
   import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
   /**
-   * Portfolio block of the players zone: one line per player with the long
-   * positions as inline chips. The number of chips is derived from the measured
-   * block width, so a company-heavy portfolio collapses into a "+N" chip
-   * instead of widening the table.
+   * Portfolio block of the players zone: one line per player with every long
+   * position as an inline chip. The chips wrap onto as many lines as the
+   * portfolio needs — a holding is prominent enough that it is never
+   * abbreviated to a "+N" chip — and the row grows with them.
    *
    * The percentages and the per-holding value live in the chip tooltip; the
    * column only carries the share count, which is what the eye needs.
+   *
+   * A company this player presides over gets a gold "P" badge and a gold
+   * hairline on its chip, so control is readable without opening a tooltip.
    */
 
   let summaries = $derived(buildPlayerSummaries($gameState));
   let currency = $derived($gameState?.currency ?? '$');
 
-  let blockWidth = $state(0);
-  const CHIP_PX = 58;
+  function isPresident(player: string, company: string): boolean {
+    return $gameState?.companies?.[company]?.president === player;
+  }
 
-  // Name column ≈ 34%, value column ≈ 16% → the remainder holds the chips.
-  let visibleChips = $derived(Math.max(1, Math.floor((blockWidth * 0.5 - 6) / CHIP_PX)));
+  // One density step, in the spirit of CompanyGrid's ladder: a player with a
+  // long book gets smaller chips and a narrower name column so every chip
+  // still fits the tile instead of being clipped.
+  let maxHoldings = $derived(
+    summaries.reduce((max, summary) => Math.max(max, summary.holdings.length), 0)
+  );
+  let density = $derived(maxHoldings >= 5 ? 'tight' : 'normal');
 </script>
 
-<div class="holdings-block" bind:clientWidth={blockWidth}>
+<div class="holdings-block" data-density={density}>
   <div class="holdings-head">
     <h3>Portfolio</h3>
     <span class="holdings-hint">long positions</span>
@@ -40,40 +49,36 @@
     <tbody>
       {#each summaries as summary (summary.name)}
         {@const color = summary.player.color || '#888888'}
-        {@const visible = summary.holdings.slice(0, visibleChips)}
-        {@const hidden = summary.holdings.length - visible.length}
         <tr style="background-color: {hexToRgbaBackground(color)};">
           <td class="col-name">
             <div class="pname-cell">
               <span class="pdot" style="background-color: {color};"></span>
-              <span class="pname" style="color: {color};">{summary.name}</span>
+              <span class="pname" style="color: {color};" title={summary.name}>{summary.name}</span>
             </div>
           </td>
           <td class="col-holdings">
             <div class="chips">
-              {#if visible.length === 0}
+              {#if summary.holdings.length === 0}
                 <span class="none">No shares</span>
               {:else}
-                {#each visible as holding (holding.company)}
+                {#each summary.holdings as holding (holding.company)}
+                  {@const presides = isPresident(summary.name, holding.company)}
                   <span
                     class="holding-chip"
-                    title="{holding.company}: {holding.count} shares · {holding.percentage.toFixed(0)}% of the company · {currency}{holding.value.toLocaleString()}"
+                    class:is-president={presides}
+                    title="{holding.company}: {holding.count} shares · {holding.percentage.toFixed(0)}% of the company · {currency}{holding.value.toLocaleString()}{presides ? ` — President of ${holding.company}` : ''}"
                   >
+                    {#if presides}
+                      <span
+                        class="p-badge"
+                        title="President of {holding.company}"
+                        aria-label="President of {holding.company}"
+                      >P</span>
+                    {/if}
                     <span class="h-company">{holding.company}</span>
                     <span class="h-count">×{holding.count}</span>
                   </span>
                 {/each}
-                {#if hidden > 0}
-                  <span
-                    class="more"
-                    title={summary.holdings
-                      .slice(visible.length)
-                      .map((h) => `${h.company} ×${h.count}`)
-                      .join(', ')}
-                  >
-                    +{hidden}
-                  </span>
-                {/if}
               {/if}
             </div>
           </td>
@@ -149,12 +154,14 @@
     border-bottom: none;
   }
 
+  /* Player names are short; the money is right-aligned and needs the room
+     for a five-figure value, so the name column gives way, not the chips. */
   .col-name {
-    width: 34%;
+    width: 28%;
   }
 
   .col-value {
-    width: 16%;
+    width: 22%;
     text-align: right;
     font-family: 'SF Mono', Monaco, monospace;
     font-variant-numeric: tabular-nums;
@@ -188,16 +195,19 @@
 
   .chips {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.2rem;
-    overflow: hidden;
+    gap: 0.16rem 0.2rem;
+    min-width: 0;
   }
 
   .holding-chip {
     display: inline-flex;
     align-items: baseline;
-    gap: 0.2rem;
-    flex-shrink: 0;
+    gap: 0.22rem;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     padding: 0.05rem 0.32rem;
     border-radius: 999px;
     background: #fff;
@@ -207,30 +217,81 @@
     line-height: 1.3;
   }
 
+  /* President chip: a gold hairline on the pill plus one small "P" badge.
+     Two quiet signals keep the white chip the calmest thing in the row while
+     still being readable at a glance. */
+  .holding-chip.is-president {
+    border-color: #e7bf4a;
+    background: linear-gradient(180deg, #fffdf4, #fff7e0);
+    box-shadow: inset 0 0 0 1px rgba(231, 191, 74, 0.35);
+  }
+
+  .p-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 3px;
+    background: #edc23f;
+    color: #402f04;
+    font-size: 0.55rem;
+    font-weight: 900;
+    line-height: 1;
+    flex: 0 0 auto;
+  }
+
   .h-company {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 700;
     color: #2c3e50;
   }
 
   .h-count {
+    flex-shrink: 0;
     font-weight: 600;
     color: #5f6b70;
-  }
-
-  .more {
-    flex-shrink: 0;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.68rem;
-    font-weight: 700;
-    color: #6d7b82;
-    padding: 0.05rem 0.3rem;
-    border-radius: 999px;
-    background: #eef1f3;
   }
 
   .none {
     color: #b6c0c5;
     font-style: italic;
     font-size: 0.78rem;
+  }
+
+  /* ── tight portfolio (a player holds five or more companies) ───────────── */
+  .holdings-block[data-density='tight'] td {
+    padding: 0.24rem 0.3rem;
+  }
+
+  .holdings-block[data-density='tight'] .col-name {
+    width: 24%;
+  }
+
+  .holdings-block[data-density='tight'] .col-value {
+    width: 22%;
+    font-size: 0.88rem;
+  }
+
+  .holdings-block[data-density='tight'] .chips {
+    gap: 0.12rem 0.18rem;
+  }
+
+  .holdings-block[data-density='tight'] .holding-chip {
+    gap: 0.16rem;
+    padding: 0.03rem 0.27rem;
+    font-size: 0.66rem;
+    line-height: 1.25;
+  }
+
+  .holdings-block[data-density='tight'] .p-badge {
+    width: 0.78rem;
+    height: 0.78rem;
+    font-size: 0.5rem;
   }
 </style>

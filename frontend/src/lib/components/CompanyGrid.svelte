@@ -12,6 +12,9 @@
     presidentColor: string;
     status: '' | 'RED' | 'LIQUIDATED';
     interestAmount: number | null;
+    loanDue: number | null;
+    loanDueIsNext: boolean;
+    distressed: boolean;
   }
 
   let companies = $derived.by((): CompanyDisplay[] => {
@@ -52,6 +55,16 @@
         interestAmount = company.loans * state.interestRate;
       }
 
+      // Debt row (loanState era): what is due now, or — between operating
+      // rounds (interestDue 0/absent) — the standing loans × the current rate,
+      // which is what the next OR will charge.
+      const loans = typeof company.loans === 'number' && company.loans > 0 ? company.loans : 0;
+      const dueNow = typeof company.interestDue === 'number' ? company.interestDue : 0;
+      const loanRate = state.loanState?.rate ?? 0;
+      const loanDue = dueNow > 0 ? dueNow : loans > 0 && loanRate > 0 ? loans * loanRate : null;
+      const loanDueIsNext = dueNow <= 0 && loanDue !== null;
+      const distressed = dueNow > 0 && company.cash < dueNow;
+
       return {
         name,
         company,
@@ -59,7 +72,10 @@
         colors,
         presidentColor,
         status,
-        interestAmount
+        interestAmount,
+        loanDue,
+        loanDueIsNext,
+        distressed
       };
     });
   });
@@ -70,6 +86,39 @@
   // keeps the state-currency prefix it has always used.
   let priceSuffix = $derived(marketCurrency($gameState?.rulesProfile));
 
+  // Incremental-cap games (18USA, 1846) only use par at IPO: shares are bought
+  // from the company at par until it floats, and from then on the market price
+  // is the only price. Full-cap variants keep par as a standing market property,
+  // and old payloads without a rules profile keep the chip whenever par is set.
+  let incrementalCap = $derived(
+    ($gameState?.rulesProfile?.floatMode ?? '').toLowerCase() === 'incremental'
+  );
+
+  let loanState = $derived($gameState?.loanState ?? null);
+
+  // The engine broadcasts `floated` on every company, but the shared frontend
+  // Company type predates it; read it defensively instead of widening types.ts
+  // in this change.
+  type CompanyWithFloat = Company & { floated?: boolean };
+
+  /**
+   * Floated = the engine finished the IPO float. The authoritative `floated`
+   * flag matters here: `par` already places the token on the market cell while
+   * the company is still unfloated (shares are still sold at par), so
+   * `marketPos >= 0` alone would hide the chip too early. `operated` and the
+   * position are only fallbacks for payloads that omit the flag.
+   */
+  function isFloated(company: Company): boolean {
+    const floated = (company as CompanyWithFloat).floated;
+    if (typeof floated === 'boolean') return floated;
+    if (company.operated === true) return true;
+    const cell = company.marketCell;
+    if (cell && Number.isInteger(cell.row) && Number.isInteger(cell.col) && cell.row >= 0 && cell.col >= 0) {
+      return true;
+    }
+    return typeof company.marketPos === 'number' && company.marketPos >= 0;
+  }
+
   function parPrice(par: number): string {
     return priceSuffix
       ? formatMarketPrice(par, priceSuffix)
@@ -79,6 +128,12 @@
   let highlightedCompany = $derived(
     $highlightTarget?.kind === 'company' ? $highlightTarget.name : ''
   );
+
+  // Turn tracking: the engine only marks the operating round's corps, so the
+  // spotlight/dim are gated on OR to prevent stale DONE flags dimming cards
+  // during a stock round.
+  let operatingRound = $derived($gameState?.round === 'OR');
+  let activeCompany = $derived($gameState?.activeCompany ?? '');
 
   /**
    * Density ladder for a half-height tile.
@@ -176,14 +231,17 @@
     data-density={density}
     style="--company-columns: {columns}; --card-height: {cardHeight}px;"
   >
-  {#each companies as { name, company, treasuryShares, colors, presidentColor, status, interestAmount }}
+  {#each companies as { name, company, treasuryShares, colors, presidentColor, status, interestAmount, loanDue, loanDueIsNext, distressed }}
     {@const hasPresident = !!company.president}
     {@const secureKnown = typeof company.secure === 'boolean'}
     {@const hasLoans = typeof company.loans === 'number' && company.loans > 0}
     {@const hasPar = typeof company.par === 'number' && company.par > 0}
-    {@const hasMeta = hasPresident || secureKnown || hasPar}
+    {@const showPar = hasPar && !(incrementalCap && isFloated(company))}
+    {@const hasMeta = hasPresident || secureKnown || showPar}
+    {@const isActive = operatingRound && activeCompany === name}
+    {@const isDone = operatingRound && !isActive && company.done === true}
     <div
-      class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''}"
+      class="company-card {highlightedCompany === name ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''} {isActive ? 'is-active' : ''} {isDone ? 'is-done' : ''}"
       style="background-color: {colors.background}; color: {colors.text};"
     >
       <div class="company-header" style="border-bottom-color: {colors.text}20;">
@@ -192,6 +250,15 @@
           {#if status}
             <span class="status-tag status-{status.toLowerCase()}" style="color: {colors.text};">
               {status === 'RED' ? 'RED ZONE' : 'LIQUIDATED'}
+            </span>
+          {/if}
+          {#if isActive}
+            <span class="turn-tag active-tag" title="Operating now">
+              <span class="turn-glyph" aria-hidden="true">▶</span><span class="turn-word">Active</span>
+            </span>
+          {:else if isDone}
+            <span class="turn-tag done-tag" title="Finished this operating round">
+              <span class="turn-glyph" aria-hidden="true">✓</span><span class="turn-word">Done</span>
             </span>
           {/if}
         </span>
@@ -233,8 +300,13 @@
               </span>
             {/if}
           {/if}
-          {#if hasPar}
-            <span class="meta-chip par-chip" title="IPO par price — the company started on this market cell">
+          {#if showPar}
+            <span
+              class="meta-chip par-chip"
+              title={incrementalCap
+                ? 'Par price — IPO shares are bought at this price until the company floats'
+                : 'IPO par price — the company started on this market cell'}
+            >
               <span class="par-label">Par</span>
               <span class="par-value">{parPrice(company.par ?? 0)}</span>
             </span>
@@ -260,16 +332,40 @@
       </div>
 
       {#if hasLoans}
-        <div class="company-loans" style="border-top-color: {colors.text}20;">
-          <span class="loans-label" style="color: {colors.text}cc;">Loans:</span>
-          <span class="loans-value" style="color: {colors.text};">
-            <span class="loan-count">{company.loans}</span>
-            {#if interestAmount !== null && interestAmount > 0}
-              <span class="loans-sep">·</span>
-              <span class="loan-interest">Interest due {currency}{interestAmount.toLocaleString()}</span>
-            {/if}
-          </span>
-        </div>
+        {#if loanState}
+          <div
+            class="company-loans debt-row {distressed ? 'is-distress' : ''}"
+            style="border-top-color: {colors.text}20;"
+          >
+            <span class="loans-count">
+              <span class="loans-label">Loans</span>
+              <span class="loan-count">{company.loans}</span>
+            </span>
+            <span class="loans-amount">
+              {#if distressed}<span class="loan-alert" aria-hidden="true">!</span>{/if}
+              {#if loanDue !== null}
+                {currency}{loanDue.toLocaleString()}<span class="loans-due">{loanDueIsNext ? '/OR next' : 'due'}</span>
+              {:else}
+                —
+              {/if}
+            </span>
+            <span class="loans-compact">
+              {#if distressed}<span class="loan-alert" aria-hidden="true">!</span>{/if}
+              {company.loans}L{#if loanDue !== null} · {currency}{loanDue.toLocaleString()}{/if}{#if loanDueIsNext}<span class="loans-due">/next</span>{:else if loanDue !== null}<span class="loans-due">/OR</span>{/if}
+            </span>
+          </div>
+        {:else}
+          <div class="company-loans" style="border-top-color: {colors.text}20;">
+            <span class="loans-label" style="color: {colors.text}cc;">Loans:</span>
+            <span class="loans-value" style="color: {colors.text};">
+              <span class="loan-count">{company.loans}</span>
+              {#if interestAmount !== null && interestAmount > 0}
+                <span class="loans-sep">·</span>
+                <span class="loan-interest">Interest due {currency}{interestAmount.toLocaleString()}</span>
+              {/if}
+            </span>
+          </div>
+        {/if}
       {/if}
       </div>
     {/each}
@@ -342,6 +438,12 @@
     box-shadow: 0 2px 10px rgba(192, 57, 43, 0.28);
   }
 
+  /* A finished corporation dims but stays readable; the DONE tag and the
+     lower contrast both read from a distance. */
+  .company-card.is-done {
+    opacity: 0.6;
+  }
+
   .company-card.is-liquidated {
     filter: grayscale(0.9);
     opacity: 0.55;
@@ -351,6 +453,13 @@
   .company-card.is-liquidated:hover {
     transform: none;
     opacity: 0.75;
+  }
+
+  /* The operating corporation: gold ring over the card's own color plus a
+     soft outer glow. Inset so the ring never crosses into the grid gap. */
+  .company-card.is-active {
+    box-shadow: inset 0 0 0 3px #ffd54a, 0 0 16px 2px rgba(255, 193, 7, 0.6);
+    z-index: 1;
   }
 
   /* Flash highlight (triggered by clicking a matching log entry) */
@@ -385,6 +494,10 @@
   }
 
   .company-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 1.55rem;
     font-weight: 800;
     letter-spacing: -0.2px;
@@ -412,6 +525,44 @@
     background: rgba(0, 0, 0, 0.35);
     color: #fff !important;
     border-color: transparent;
+  }
+
+  /* Operating-round markers. The gold inset ring + glow is the
+     across-the-room signal; the tag names it up close. */
+  .turn-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    flex-shrink: 0;
+    padding: 0.1rem 0.3rem;
+    border-radius: 4px;
+    font-size: 0.56rem;
+    font-weight: 900;
+    letter-spacing: 0.6px;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .active-tag {
+    background: #ffd54a;
+    color: #241c00;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
+  }
+
+  .done-tag {
+    background: rgba(0, 0, 0, 0.42);
+    color: #fff;
+  }
+
+  .turn-check {
+    font-size: 0.62rem;
+    line-height: 1;
+  }
+
+  .turn-glyph {
+    font-size: 0.62rem;
+    line-height: 1;
   }
 
   .header-cash {
@@ -554,10 +705,11 @@
     font-size: 1.3rem;
   }
 
-  /* Loans row */
+  /* Loans row: readable numbers, not pips — `LOANS 3` left, `$45 DUE` right.
+     Both sides are ≥1rem so the wall display can read them from a distance. */
   .company-loans {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 0.6rem;
     margin-top: 0.45rem;
@@ -565,12 +717,94 @@
     border-top: 1px solid;
   }
 
-  .loans-label {
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+  .loans-count {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.3rem;
+    min-width: 0;
   }
 
+  .loans-label {
+    font-size: 0.68rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    opacity: 0.85;
+  }
+
+  .loan-count {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  .loans-amount {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.2rem;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.05rem;
+    font-weight: 800;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .loans-due {
+    font-size: 0.58rem;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    opacity: 0.78;
+  }
+
+  /* Compact fallback for slim/dense cards: `3L · $125` in text, never a pip
+     strip and never without the amount. */
+  .loans-compact {
+    display: none;
+    align-items: baseline;
+    gap: 0.12rem;
+    padding: 0.02rem 0.28rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.9);
+    color: #3a2f0a;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.64rem;
+    font-weight: 800;
+    white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  }
+
+  .loan-alert {
+    font-weight: 900;
+    color: #c0392b;
+  }
+
+  /* Distress: cash cannot cover the interest that is due now. */
+  .debt-row.is-distress {
+    border-top-color: #c0392b !important;
+  }
+
+  .debt-row.is-distress .loans-amount {
+    background: #c0392b;
+    color: #fff;
+    padding: 0.02rem 0.3rem;
+    border-radius: 4px;
+  }
+
+  .debt-row.is-distress .loans-compact {
+    background: #c0392b;
+    color: #fff;
+  }
+
+  .debt-row.is-distress .loan-alert {
+    color: #fff;
+  }
+
+  /* Legacy row (payloads without loanState) keeps the original typography. */
   .loans-value {
     font-family: 'SF Mono', Monaco, monospace;
     font-weight: 700;
@@ -663,6 +897,12 @@
     padding: 0.06rem 0.24rem;
   }
 
+  .companies[data-density='compact'] .turn-tag {
+    font-size: 0.52rem;
+    padding: 0.08rem 0.26rem;
+    letter-spacing: 0.4px;
+  }
+
   /* ── slim cards (mid-game: 15+ corporations in a half-height tile) ────── */
   .companies[data-density='slim'] {
     gap: 5px;
@@ -741,6 +981,13 @@
 
   .companies[data-density='slim'] .status-tag {
     display: none;
+  }
+
+  .companies[data-density='slim'] .turn-tag {
+    font-size: 0.48rem;
+    padding: 0.06rem 0.22rem;
+    letter-spacing: 0.3px;
+    gap: 0.12rem;
   }
 
   /* ── dense cards (last resort: many corporations in a short tile) ─────── */
@@ -822,6 +1069,21 @@
     display: none;
   }
 
+  .companies[data-density='dense'] .turn-tag {
+    font-size: 0.5rem;
+    padding: 0.05rem 0.16rem;
+    letter-spacing: 0;
+    gap: 0;
+  }
+
+  .companies[data-density='dense'] .turn-word {
+    display: none;
+  }
+
+  .companies[data-density='dense'] .turn-glyph {
+    font-size: 0.6rem;
+  }
+
   /* Narrow *full* cards (a three-across centre column on a 1600px screen):
      tighten the stat labels and the loans line instead of dropping to two
      columns, so the market keeps the height. */
@@ -840,9 +1102,9 @@
     }
   }
 
-  /* Narrowest dense cards (small desktops, many corporations): one type step
-     down instead of letting a stat or the loans line overflow the card.
-     Selectors carry the density attribute so they outrank the dense scale. */
+  /* Narrowest cards (slim/dense): one type step down instead of letting a stat
+     or the debt row overflow. The pips give way to a compact count+amount pill
+     — the amount must never disappear. */
   @container (max-width: 185px) {
     .companies[data-density='dense'] .stat .value,
     .companies[data-density='dense'] .stat.share-price-stat .share-price-value,
@@ -856,20 +1118,53 @@
       font-size: 0.5rem;
     }
 
-    /* At this width the interest amount no longer fits beside the count:
-       keep "LOANS: 3" as a compact left-aligned pair and drop the money tail. */
+    /* Legacy payloads still drop the long interest tail here; loanState rows
+       switch to the compact pill instead. */
     .companies[data-density='dense'] .loans-sep,
     .companies[data-density='dense'] .loan-interest {
       display: none;
     }
 
-    .companies[data-density='dense'] .company-loans {
+    .debt-row .loans-count,
+    .debt-row .loans-amount {
+      display: none;
+    }
+
+    /* Text pill, not pips: `3L · $125` stays readable and keeps the amount. */
+    .debt-row .loans-compact {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.01rem 0.24rem;
+      font-size: 0.62rem;
+    }
+
+    .companies[data-density='dense'] .debt-row .loans-compact {
+      font-size: 0.56rem;
+      padding: 0.01rem 0.18rem;
+    }
+
+    .debt-row .loans-compact .loans-due {
+      font-size: 0.5rem;
+    }
+
+    .debt-row {
       justify-content: flex-start;
       gap: 0.3rem;
+      margin-top: 0;
+      padding-top: 0.02rem;
     }
 
     .companies[data-density='dense'] .company-card {
-      padding-bottom: 0.3rem;
+      padding-top: 0.1rem;
+      padding-bottom: 0.1rem;
+    }
+
+    .companies[data-density='dense'] .company-header {
+      margin-bottom: 0.02rem;
+    }
+
+    .companies[data-density='dense'] .company-meta {
+      margin-bottom: 0.04rem;
     }
   }
 </style>

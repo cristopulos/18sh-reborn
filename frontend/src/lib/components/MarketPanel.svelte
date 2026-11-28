@@ -26,6 +26,9 @@
    *  - type size follows the solved cell: ≥56px cells use the full scale,
    *    36–56px the dense scale (smaller price + ticker), below that the ticker
    *    collapses to a company-colour dot.
+   *  - the price label keeps its solved size; the company chips take the height
+   *    that is left, stepping down (or into a two-column mini-grid, then a
+   *    "+N" badge) so a pile never crosses the cell border.
    */
 
   interface PlacedCompany {
@@ -137,6 +140,84 @@
   });
 
   let tickerSize = $derived(Math.round(Math.min(11.5, Math.max(8, priceSize * 0.58))));
+
+  // --- per-cell chip ladder ------------------------------------------------
+  // The price label keeps the size the track solved for it; the chips take the
+  // height that is left. The plan is computed per cell (not just per count)
+  // because the board solves its own cell height: three chips are comfortable
+  // at 1080p and need the two-column mini-grid at 768p.
+  type ChipMode = 'normal' | 'compact' | 'dense' | 'dots';
+
+  interface ChipPlan {
+    mode: ChipMode;
+    columns: number;
+    visible: PlacedCompany[];
+    hidden: PlacedCompany[];
+  }
+
+  const CHIP_GAP = 1;
+
+  function chipPlan(placed: PlacedCompany[], cell: MarketCell | null): ChipPlan {
+    const all = (mode: ChipMode, columns = 1): ChipPlan => ({
+      mode,
+      columns,
+      visible: placed,
+      hidden: [],
+    });
+
+    if (placed.length === 0) return all('normal');
+    // Before the track is measured there is nothing on screen yet; render the
+    // calm layout instead of a flash of the overflow badge.
+    if (track.cellH <= 0 || track.cellW <= 0) return all('normal');
+
+    const cellH = Math.round(track.cellH);
+    // Cell borders (2) + vertical padding (0.1rem × 2 ≈ 3) + the flex gap
+    // between the price and the chips (2). Endgame cells also carry the END
+    // tag in the flow.
+    const tag = zoneOf(cell) === 'endgame' ? 9 : 0;
+    const avail = cellH - 2 - 3 - priceSize - 2 - tag;
+
+    const rowCount = (count: number, columns: number) => Math.ceil(count / columns);
+    const fits = (count: number, line: number, columns: number) => {
+      const rows = rowCount(count, columns);
+      return rows * line + (rows - 1) * CHIP_GAP <= avail;
+    };
+    const overflow = (mode: ChipMode, columns: number, line: number): ChipPlan => {
+      const rowsFit = Math.max(0, Math.floor((avail + CHIP_GAP) / (line + CHIP_GAP)));
+      const slots = rowsFit * columns;
+      // One slot in the last row becomes the "+N" badge.
+      const visibleCount = Math.max(0, Math.min(placed.length, slots - 1));
+      return {
+        mode,
+        columns,
+        visible: placed.slice(0, visibleCount),
+        hidden: placed.slice(visibleCount),
+      };
+    };
+
+    if (density === 'micro') {
+      // Dot chips: an 8px dot plus 0.05rem padding each side.
+      const line = 8 + 1.6;
+      const columns = track.cellW >= 30 ? 3 : 2;
+      if (fits(placed.length, line, columns)) return all('dots', columns);
+      return overflow('dots', columns, line);
+    }
+
+    const normalLine = tickerSize * 1.2 + 0.7;
+    const compactLine = tickerSize * 0.86 * 1.1;
+
+    if (fits(placed.length, normalLine, 1)) return all('normal');
+    if (fits(placed.length, compactLine, 1)) return all('compact');
+    if (fits(placed.length, compactLine, 2)) return all('dense', 2);
+
+    // Even the mini-grid cannot hold the pile: keep the full list in the badge
+    // tooltip. The company cards and the portfolio still show every holding.
+    return overflow('dense', 2, compactLine);
+  }
+
+  function overflowTooltip(hidden: PlacedCompany[]): string {
+    return `${hidden.length} more on this cell: ${hidden.map((company) => company.name).join(', ')}`;
+  }
 
   // --- cell helpers --------------------------------------------------------
   function zoneOf(cell: MarketCell | null | undefined): ZoneKind {
@@ -354,6 +435,7 @@
       >
         {#each gridRows[0] ?? [] as cell, col}
           {@const placed = companiesOnMarket.get(`0:${col}`) ?? []}
+          {@const plan = chipPlan(placed, cell)}
           <div
             class="market-cell {zoneClass(cell)}"
             class:is-blank={!cell}
@@ -377,8 +459,12 @@
               <span class="cell-value">{cellValue(cell)}</span>
             {/if}
             {#if placed.length > 0}
-              <div class="cell-companies">
-                {#each placed as company (company.name)}
+              <div
+                class="cell-companies"
+                data-mode={plan.mode}
+                style="--chip-columns: {plan.columns};"
+              >
+                {#each plan.visible as company (company.name)}
                   <span
                     class="company-chip"
                     class:is-red={company.red}
@@ -390,6 +476,15 @@
                     <span class="chip-ticker">{company.name}</span>
                   </span>
                 {/each}
+                {#if plan.hidden.length > 0}
+                  <span
+                    class="company-chip overflow-chip"
+                    title={overflowTooltip(plan.hidden)}
+                    aria-hidden="true"
+                  >
+                    +{plan.hidden.length}
+                  </span>
+                {/if}
               </div>
             {/if}
           </div>
@@ -400,6 +495,7 @@
         {#each gridRows as row, rowIndex}
           {#each row as cell, colIndex}
             {@const placed = companiesOnMarket.get(`${rowIndex}:${colIndex}`) ?? []}
+            {@const plan = chipPlan(placed, cell)}
             <div
               class="market-cell {zoneClass(cell)}"
               class:is-blank={!cell}
@@ -421,8 +517,12 @@
                 <span class="cell-value">{cellValue(cell)}</span>
               {/if}
               {#if placed.length > 0}
-                <div class="cell-companies">
-                  {#each placed as company (company.name)}
+                <div
+                  class="cell-companies"
+                  data-mode={plan.mode}
+                  style="--chip-columns: {plan.columns};"
+                >
+                  {#each plan.visible as company (company.name)}
                     <span
                       class="company-chip"
                       class:is-red={company.red}
@@ -434,6 +534,15 @@
                       <span class="chip-ticker">{company.name}</span>
                     </span>
                   {/each}
+                  {#if plan.hidden.length > 0}
+                    <span
+                      class="company-chip overflow-chip"
+                      title={overflowTooltip(plan.hidden)}
+                      aria-hidden="true"
+                    >
+                      +{plan.hidden.length}
+                    </span>
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -634,6 +743,9 @@
   }
 
   .cell-value {
+    flex-shrink: 0;
+    position: relative;
+    z-index: 1;
     font-size: var(--price-size, 15px);
     font-weight: 700;
     line-height: 1;
@@ -739,6 +851,39 @@
     gap: 1px;
     width: 100%;
     min-width: 0;
+    min-height: 0;
+    /* Last guard only: the per-cell plan should make this a no-op. */
+    overflow: hidden;
+  }
+
+  /* Occupancy ladder: as a cell fills up, the chips step down one type size so
+     the whole pile (price label included) still fits inside the border. */
+  .cell-companies[data-mode='compact'] .company-chip,
+  .cell-companies[data-mode='dense'] .company-chip {
+    font-size: calc(var(--ticker-size, 9px) * 0.86);
+    line-height: 1.1;
+    padding-block: 0;
+    letter-spacing: 0;
+  }
+
+  /* Piles wrap into a mini-grid instead of a tall column: two columns for
+     tickers, three for colour dots on micro cells. */
+  .cell-companies[data-mode='dense'],
+  .cell-companies[data-mode='dots'] {
+    display: grid;
+    grid-template-columns: repeat(var(--chip-columns, 2), minmax(0, 1fr));
+    align-content: center;
+    gap: 1px;
+  }
+
+  /* Count chip shown only when even the mini-grid cannot hold the pile; its
+     tooltip lists the hidden names and the cards/portfolio still show them. */
+  .overflow-chip {
+    background: #4a5560;
+    color: #fff;
+    font-weight: 800;
+    letter-spacing: 0;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
 
   .company-chip {
@@ -758,6 +903,13 @@
     overflow: hidden;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     cursor: help;
+  }
+
+  .chip-ticker {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* The colour dot is always drawn; it is the only company mark left in
@@ -846,6 +998,15 @@
     padding: 0.05rem;
     background: transparent !important;
     box-shadow: none;
+  }
+
+  /* The count chip is the one micro-cell chip that must stay a readable
+     surface: dots carry no text, so it keeps its dark fill. */
+  .market-panel[data-density='micro'] .overflow-chip {
+    background: #4a5560 !important;
+    font-size: 7px;
+    font-weight: 800;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
 
   .market-panel[data-density='micro'] .zone-badge,

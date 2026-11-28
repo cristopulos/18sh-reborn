@@ -13,7 +13,13 @@
    * The table is `table-layout: fixed` with a measured column width, so the
    * number of short chips is derived from the space actually available — no
    * horizontal overflow and no clipped chips.
+   *
+   * `nextPlayer` (only set during a stock round) marks that player's row with a
+   * gold accent and a "Next" chip under the name: the name cell is too narrow in
+   * the 1280px layout for an inline chip beside the certificates.
    */
+
+  let { nextPlayer = '' }: { nextPlayer?: string } = $props();
 
   let summaries = $derived(buildPlayerSummaries($gameState));
 
@@ -70,16 +76,19 @@
         {@const textColor = player.color || '#666666'}
         {@const isHighlighted = highlightedPlayer === summary.name}
         {@const isBankrupt = player.bankrupt === true}
+        {@const isNext = nextPlayer !== '' && nextPlayer === summary.name}
         {@const shortList = summary.shorts.slice(0, visibleShorts)}
         {@const extraShorts = summary.shorts.length - shortList.length}
         <tr
-          class="player-row {isHighlighted ? 'card-flash' : ''} {isBankrupt ? 'is-bankrupt' : ''}"
+          class="player-row {isHighlighted ? 'card-flash' : ''} {isBankrupt ? 'is-bankrupt' : ''} {isNext ? 'is-next' : ''}"
           style="background-color: {bgColor};"
         >
           <td class="col-name player-name" style="color: {textColor};"><span class="player-dot" style="background-color: {textColor};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts}<span
                 class="cert-badge {summary.overCertLimit ? 'is-over' : ''}"
                 title="{certTitle} — {summary.certCount} of {summary.certLimit}"
-              >{summary.certCount}/{summary.certLimit}</span>{/if}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}</td>
+              >{summary.certCount}/{summary.certLimit}</span>{/if}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}{#if isNext}<span class="next-badge">
+              <span class="next-arrow" aria-hidden="true">▶</span>Next
+            </span>{/if}</td>
           <td class="col-money cash-value">{formatMoney(currency, summary.cash)}</td>
           <td class="col-money total-value">{formatMoney(currency, summary.total)}</td>
           {#if showShorts}
@@ -261,6 +270,35 @@
 
   .player-row.is-bankrupt {
     opacity: 0.55;
+  }
+
+  /* Stock-round pointer: a gold edge on the row plus a compact "Next" chip
+     under the name. The chip has its own line because the 1280px name column
+     has no room beside the certificate badge. */
+  .player-row.is-next {
+    background-image: linear-gradient(90deg, #ffd54a 0 4px, transparent 4px);
+  }
+
+  .next-badge {
+    display: block;
+    width: fit-content;
+    margin: 2px 0 0 0.22rem;
+    padding: 0.04rem 0.3rem;
+    border-radius: 3px;
+    background: #ffd54a;
+    color: #241c00;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 0.56rem;
+    font-weight: 900;
+    letter-spacing: 0.6px;
+    line-height: 1.2;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .next-arrow {
+    font-size: 0.6rem;
+    line-height: 1;
   }
 
   .player-row.is-bankrupt .player-name-text,

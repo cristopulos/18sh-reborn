@@ -136,7 +136,6 @@ const FEATURE_LABELS: Record<string, string> = {
   ma: 'M&A',
   liquidation: 'Liquidation',
   shorts: 'Shorts',
-  phases: 'Phases',
 };
 
 const FEATURE_TITLES: Record<string, string> = {
@@ -144,7 +143,6 @@ const FEATURE_TITLES: Record<string, string> = {
   ma: 'Mergers and acquisitions (including share conversions) are in play',
   liquidation: 'Companies can be liquidated when they cannot pay',
   shorts: 'Players can take short positions',
-  phases: 'Train-less phase counter runs the game clock',
 };
 
 const FEATURE_RANK: Record<string, number> = {
@@ -152,7 +150,6 @@ const FEATURE_RANK: Record<string, number> = {
   ma: 2,
   liquidation: 3,
   shorts: 4,
-  phases: 6,
 };
 
 function humanize(flag: string): string {
@@ -227,9 +224,9 @@ export function certRuleInfo(profile: RulesProfile | null | undefined): CertRule
   }
   if (variant === '1846' || rule === '1846' || rule === 'corps') {
     return {
-      badge: 'by phase',
+      badge: 'by corps',
       title:
-        'Certificates held / 1846 limit — the limit depends on the current phase and the number of corporations in play',
+        'Certificates held / 1846 limit — the limit depends on the number of corporations in play and the player count',
     };
   }
   if (rule === 'table') {
