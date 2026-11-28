@@ -21,6 +21,21 @@ const fullGameCompaniesState: GameState = {
   },
 };
 
+// Bank pool populated: PRR 6 + BnO 5 unsold shares parked in the bank, fed
+// straight over the mocked socket like the other display states.
+const bankPoolState: GameState = {
+  ...fullMockState,
+  companies: {
+    ...fullMockState.companies,
+    BnO: { name: 'BnO', cash: 1000, value: 100, shareSize: 10, income: 50, lastRevenue: 0 },
+  },
+  shares: [
+    ...fullMockState.shares,
+    { owner: 'POOL', company: 'BnO', count: 5 },
+    { owner: 'POOL', company: 'PRR', count: 6 },
+  ],
+};
+
 test.describe('Game Display', () => {
   test.beforeEach(async ({ cleanupGames }) => {
     await cleanupGames();
@@ -50,6 +65,27 @@ test.describe('Game Display', () => {
     await expect(gameDisplay.playersSection).toBeVisible();
     await expect(gameDisplay.companiesSection).toBeVisible();
     await expect(gameDisplay.holdingsSection).toBeVisible();
+  });
+
+  // The bank-pool block renders one chip per company with unsold shares in
+  // the bank, in the players column under the portfolio — and stays hidden
+  // when the pool is empty (fullMockState carries no POOL shares).
+  test('should display bank pool shares under the portfolio', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, bankPoolState);
+    await gameDisplay.gotoGame('BankPoolTestGame');
+
+    const pool = page.locator('.bank-pool');
+    await expect(pool).toBeVisible();
+    await expect(pool.locator('.pool-chip')).toHaveCount(2);
+    await expect(pool.locator('.pool-chip', { hasText: 'PRR' })).toContainText('×6');
+    await expect(pool.locator('.pool-chip', { hasText: 'BnO' })).toContainText('×5');
+  });
+
+  test('should hide bank pool section when empty', async ({ page, gameDisplay }) => {
+    await mockWebSocketState(page, fullMockState);
+    await gameDisplay.gotoGame('NoBankPoolTestGame');
+
+    await expect(page.locator('.bank-pool')).toHaveCount(0);
   });
 
   // Round information comes from the mocked state (fullMockState is in OR 3).

@@ -3,6 +3,7 @@
   import PlayerList from './PlayerList.svelte';
   import CompanyGrid from './CompanyGrid.svelte';
   import HoldingsTable from './HoldingsTable.svelte';
+  import BankPool from './BankPool.svelte';
   import LogPanel from './LogPanel.svelte';
   import MarketPanel from './MarketPanel.svelte';
   import { bankRemaining } from '../stores';
@@ -338,6 +339,8 @@
           {/if}
 
           <HoldingsTable />
+
+          <BankPool />
 
           {#if loanState}
             <section class="loan-panel" aria-label="Loan pool and rate track">

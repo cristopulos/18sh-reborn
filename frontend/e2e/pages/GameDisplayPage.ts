@@ -27,9 +27,9 @@ export class GameDisplayPage {
     this.round = page.locator('.round-badge');
     this.connectionStatus = page.locator('.connection-status');
     this.errorBanner = page.locator('.error-banner');
-    this.playersSection = page.locator('.players-section');
-    this.companiesSection = page.locator('.companies-section');
-    this.holdingsSection = page.locator('.holdings-section');
+    this.playersSection = page.locator('.players-card');
+    this.companiesSection = page.locator('.companies-card');
+    this.holdingsSection = page.locator('.holdings-block');
     this.refreshButton = page.locator('button[title="Refresh connection"]');
     this.settingsButton = page.locator('button[title="Settings"]');
     this.loadingOverlay = page.locator('.loading-overlay');
