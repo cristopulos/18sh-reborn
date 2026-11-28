@@ -266,7 +266,7 @@ func TestMACommandsLegacyRejected(t *testing.T) {
 	if tc.ExecuteSilent("Alice transfer 1 PRR to Bob") {
 		t.Error("transfer must be rejected outside 18USA")
 	}
-	if tc.ExecuteSilent("PRR liquidate") {
+	if tc.ExecuteSilent("PRR liquidate 0") {
 		t.Error("liquidate must be rejected outside 18USA")
 	}
 }

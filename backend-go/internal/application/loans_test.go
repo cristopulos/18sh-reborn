@@ -161,15 +161,17 @@ func TestInterestAtORStart(t *testing.T) {
 		CompanyInterestDue("PRR", 60) // 6 loans × $10
 }
 
-// TestUnpaidInterestMarksRed verifies an unpayable interest charge flags the
-// corporation RED.
-func TestUnpaidInterestMarksRed(t *testing.T) {
+// TestUnpaidInterestForcesLiquidation verifies Path A: an interest charge that
+// cannot be paid even after taking the maximum loans forces the corporation to
+// 0l (RED), hands its treasury to the president and charges the interest to the
+// president personally. The loans remain for the Acquisition Round pot.
+func TestUnpaidInterestForcesLiquidation(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
 	tc.Execute("player Alice 10000")
 	tc.Execute("player Bob 10000")
-	tc.Execute("PRR par 100")
+	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 10")
 
 	tc.Execute("PRR loan 10")   // $1000 cash
@@ -177,9 +179,42 @@ func TestUnpaidInterestMarksRed(t *testing.T) {
 	tc.Execute("next OR")       // 10 loans → $10 rate → owes $100
 	tc.Assert().CompanyInterestDue("PRR", 100)
 
-	tc.Execute("PRR interest") // cannot pay → RED, nothing paid
+	tc.Execute("PRR interest") // cap reached → forced liquidation
 	tc.Assert().
 		CompanyStatus("PRR", "RED").
-		CompanyCash("PRR", 20).
-		CompanyInterestDue("PRR", 100)
+		CompanyCash("PRR", 0). // treasury handed to the president
+		CompanyInterestDue("PRR", 0).
+		CompanyLoans("PRR", 10). // loans remain for the AR pot
+		LoansTaken(10).
+		PlayerCash("ALICE", 10000+20-100) // $20 handover, then $100 personally
+
+	if pos := tc.State().Companies["PRR"].MarketPos; pos != 0 {
+		t.Errorf("interest failure must force the token to 0l, got position %d", pos)
+	}
+}
+
+// TestInterestAutoLoanPays verifies Path A step 2: the corporation borrows to
+// pay before liquidation is considered, and the raised bracket is recomputed.
+func TestInterestAutoLoanPays(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("player Bob 10000")
+	tc.Execute("PRR par 100 Alice")
+	tc.Execute("PRR float 0 10")
+
+	tc.Execute("PRR loan 5")    // $500 cash; 5 loans → $5 rate
+	tc.Execute("PRR cash -490") // $10 left
+	tc.Execute("next OR")       // owes $25
+	tc.Execute("PRR interest")
+
+	// One mandatory loan: +$100, pool draw 6 → $10 rate, debt $60, pays $60.
+	tc.Assert().
+		CompanyLoans("PRR", 6).
+		LoansTaken(6).
+		CompanyCash("PRR", 10+100-60).
+		CompanyInterestDue("PRR", 0).
+		CompanyStatus("PRR", "").
+		CompanyValue("PRR", 53) // $100 − 2×(5 existing + 1 new) columns
 }

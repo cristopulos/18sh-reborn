@@ -60,14 +60,18 @@ func TestBankruptPlayerStopsEarningIncome(t *testing.T) {
 		PlayerCash("ALICE", 550).
 		PlayerCash("BOB", 5010)
 
-	// Alice goes bankrupt via an uncovered liquidation deficit.
+	// Alice goes bankrupt via the interest-failure path and the resulting
+	// Acquisition Round liquidation deficit.
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 10")
 	tc.Execute("Alice buys 5 PRR @100 from PRR")
 	tc.Execute("Bob buys 4 PRR @100 from PRR")
 	tc.Execute("PRR loan 10")
-	tc.Execute("PRR cash -1900") // obligations $1000, assets $0 → deficit $1000
-	tc.Execute("PRR liquidate")
+	tc.Execute("PRR cash -1900") // debt $1000, no cash
+	tc.Execute("next OR")
+	tc.Execute("PRR interest") // $100 interest personally → $450 left
+	tc.Execute("next AR")
+	tc.Execute("PRR liquidate 0") // $1000 debt → uncovered → bankruptcy
 	if !tc.State().Players["ALICE"].Bankrupt {
 		t.Fatal("ALICE should be bankrupt after an uncovered deficit")
 	}
@@ -78,5 +82,5 @@ func TestBankruptPlayerStopsEarningIncome(t *testing.T) {
 	tc.Execute("next OR")
 	tc.Assert().
 		PlayerCash("ALICE", 0).
-		PlayerCash("BOB", 4620) // 5010 − 400 (shares) + 10 income
+		PlayerCash("BOB", 4630) // 5000 + 3 income payments − 400 (shares)
 }

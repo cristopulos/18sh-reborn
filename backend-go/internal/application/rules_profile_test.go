@@ -269,7 +269,7 @@ func TestTrackerModeDefaultForColorVariants(t *testing.T) {
 			if tc.ExecuteSilent("next MA") {
 				t.Errorf("%s must reject M&A rounds", variant)
 			}
-			if tc.ExecuteSilent("PRR liquidate") {
+			if tc.ExecuteSilent("PRR liquidate 0") {
 				t.Errorf("%s must reject liquidation", variant)
 			}
 		})
