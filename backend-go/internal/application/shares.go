@@ -28,8 +28,10 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
 	lockEffects := gs.lockRoster()
 
-	// Check if buying from treasury when source is specified
-	if source != "" && source != "BANK" && source != company {
+	// Check if buying from treasury when source is specified. POOL is the
+	// bank pool — the same channel as BANK (the TUI command accepts both
+	// spellings).
+	if source != "" && source != "BANK" && source != "POOL" && source != company {
 		return game.NewResult(false, fmt.Sprintf("Can only buy %s shares from the bank or %s", company, gs.shareSourceLabel(company)), false)
 	}
 
@@ -50,8 +52,13 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float; %s buys use: %s buys <n> %s @<price> from %s",
 				company, gs.shareSourceAdjective(company), buyer, company, company), false)
 		}
-		// Bank purchase: pool shares plus the company's own unsold stock.
+		// Bank purchase. The generic bank channel (BANK / no source) draws the
+		// company's own unsold stock first and pool shares second; an explicit
+		// "from POOL" names the pool record itself, so only pool shares count.
 		available := gs.state.GetAvailableShares(company)
+		if source == "POOL" {
+			available = gs.state.GetPoolShares(company)
+		}
 		if count > available {
 			return game.NewResult(false, fmt.Sprintf("Only %d %s %s available", available, company, plural(available, "share", "shares")), false)
 		}
@@ -200,6 +207,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		comp.AdjustCash(drawCost)
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the %s treasury @ $%d", buyer, count, company, company, price), true)
 		capEffect = fmt.Sprintf("%s capitalized $%d", company, drawCost)
+
+	case source == "POOL":
+		// Explicit bank-pool purchase: the buyer names the pool record itself
+		// (player-sold shares). Company treasury stock is not drawn and the
+		// company is not capitalized — pool shares were already paid for when
+		// they were sold.
+		gs.state.AddShares(game.PoolOwner, company, -drawCount)
+		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the bank pool @ $%d", buyer, count, company, price), true)
 
 	default:
 		// Buying from the bank: the company's unsold stock is drawn first

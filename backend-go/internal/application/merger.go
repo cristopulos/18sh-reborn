@@ -271,6 +271,31 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 				fmt.Sprintf("%s pays $%d for the %s presidency", b.President, price, survivor),
 				fmt.Sprintf("%s receives 1 %s share free", a.President, survivor))
 		}
+
+		// The merged president holds EXACTLY the president certificate (2
+		// shares = 40% of the 5-share company, engine convert(): the fixed
+		// layout is pres cert + 3×20%). Any extra the president ends with —
+		// surplus survivor stock or his own absorbed claims converted above —
+		// collapses into the survivor's treasury; a president below the cert
+		// (possible when the survivor's second share was not his) is topped up
+		// out of the same layout. Without this the 1-for-1 exchange lets one
+		// player accumulate up to 80% of the merged company.
+		if b.President != "" {
+			cert := game.PresidentCertShares(newSize)
+			held := gs.state.GetSharesHeld(b.President, survivor)
+			if held > cert {
+				surplus := held - cert
+				gs.state.AddShares(b.President, survivor, -surplus)
+				gs.state.AddShares(survivor, survivor, surplus)
+				effects = append(effects, fmt.Sprintf("%s keeps only the president certificate: %d surplus %s → treasury",
+					b.President, surplus, plural(surplus, "share", "shares")))
+			} else if held < cert {
+				topUp := cert - held
+				gs.state.AddShares(b.President, survivor, topUp)
+				effects = append(effects, fmt.Sprintf("%s receives %d %s to form the president certificate",
+					b.President, topUp, plural(topUp, "share", "shares")))
+			}
+		}
 	} else {
 		// 5+5→10: price = average snapped DOWN; 1-for-1 exchange.
 		newSize = 10
