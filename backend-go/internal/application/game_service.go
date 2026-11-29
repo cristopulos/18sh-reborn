@@ -997,6 +997,59 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 	return res
 }
 
+// settleInterestDue carries out a corporation's outstanding interest payment:
+// mandatory auto-loans while the treasury is short, then the payment. ok=false
+// means even the loan capacity could not cover the debt — the corporation was
+// forced into liquidation and the president charged personally. The effects
+// list carries the whole cascade (auto-loan lines, the liquidation handover,
+// bankruptcy-end lines last).
+func (gs *GameService) settleInterestDue(comp *entity.Company) (effects []string, ok bool, due int) {
+	due = comp.InterestDue
+	// The OR-start rate is frozen for the whole operating round: an interest
+	// auto-loan adds a loan and raises the count, but the payment is still
+	// priced at the rate fixed when the OR began (g_1817 @interest_fixed).
+	rate := gs.state.FrozenInterestRate()
+
+	// Mandatory loans: take one at a time until the treasury covers the debt.
+	// Each draw accrues the frozen rate on the new loan, and the debt is
+	// recomputed at that same frozen rate.
+	for comp.Cash < due {
+		line, drew := gs.drawLoanInternal(comp, "for interest")
+		if !drew {
+			break
+		}
+		effects = append(effects, line)
+		due = rate * comp.Loans
+		comp.InterestDue = due
+	}
+
+	if comp.Cash >= due {
+		comp.AdjustCash(-due)
+		comp.InterestDue = 0
+		return effects, true, due
+	}
+
+	// Interest failure (T2): force RED, hand the treasury to the president and
+	// charge the full amount to them personally.
+	handover := comp.Cash
+	comp.Cash = 0
+	comp.InterestDue = 0
+	effects = append(effects, gs.forceLiquidation(comp)...)
+
+	president := gs.presidentFor(comp.Name)
+	if president != "" && handover > 0 {
+		gs.state.Players[president].AdjustCash(handover)
+		effects = append(effects, fmt.Sprintf("%s receives $%d remaining treasury", president, handover))
+	}
+	effects = append(effects, gs.coverLiquidationDeficit(comp.Name, due)...)
+
+	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
+		effects = append(effects, line)
+		effects = append(effects, endEffects...)
+	}
+	return effects, false, due
+}
+
 // payInterest settles the interest due for the current OR.
 //
 // Path A (spec R3.1): the corporation first takes mandatory loans while its
@@ -1022,58 +1075,17 @@ func (gs *GameService) payInterest(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s has no interest due", company), false)
 	}
 
-	var effects []string
-	due := comp.InterestDue
-	// The OR-start rate is frozen for the whole operating round: an interest
-	// auto-loan adds a loan and raises the count, but the payment is still
-	// priced at the rate fixed when the OR began (g_1817 @interest_fixed).
-	rate := gs.state.FrozenInterestRate()
-
-	// Mandatory loans: take one at a time until the treasury covers the debt.
-	// Each draw accrues the frozen rate on the new loan, and the debt is
-	// recomputed at that same frozen rate.
-	for comp.Cash < due {
-		line, ok := gs.drawLoanInternal(comp, "for interest")
-		if !ok {
-			break
-		}
-		effects = append(effects, line)
-		due = rate * comp.Loans
-		comp.InterestDue = due
-	}
-
-	if comp.Cash >= due {
-		comp.AdjustCash(-due)
-		comp.InterestDue = 0
+	effects, ok, due := gs.settleInterestDue(comp)
+	if ok {
 		res := game.NewResult(true, fmt.Sprintf("%s pays $%d interest", company, due), true)
 		res.Actor = company
 		res.Effects = effects
 		return res
 	}
 
-	// Interest failure (T2): force RED, hand the treasury to the president and
-	// charge the full amount to them personally.
-	handover := comp.Cash
-	comp.Cash = 0
-	comp.InterestDue = 0
-	effects = append(effects, gs.forceLiquidation(comp)...)
-
-	president := gs.presidentFor(company)
-	if president != "" && handover > 0 {
-		gs.state.Players[president].AdjustCash(handover)
-		effects = append(effects, fmt.Sprintf("%s receives $%d remaining treasury", president, handover))
-	}
-	effects = append(effects, gs.coverLiquidationDeficit(company, due)...)
-
-	msg := fmt.Sprintf("%s cannot pay $%d interest even after loans — forced into liquidation", company, due)
-	res := game.NewResult(true, msg, true)
+	res := game.NewResult(true, fmt.Sprintf("%s cannot pay $%d interest even after loans — forced into liquidation", company, due), true)
 	res.Actor = company
 	res.Effects = effects
-
-	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
-		res.Effects = append(res.Effects, line)
-		res.Effects = append(res.Effects, endEffects...)
-	}
 	return res
 }
 

@@ -50,14 +50,41 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 		res.Actor = company
 		return res
 	}
+
+	// Table pattern revenue → interest → done: settle any outstanding
+	// interest here so `done` stays a one-keystroke finish (user request
+	// 2026-11-29). The settlement takes mandatory loans when the treasury is
+	// short and forces liquidation if even that cannot cover the debt — a
+	// force-liquidated corporation stops operating and gets no done flag.
+	var effects []string
+	if comp.InterestDue > 0 {
+		var ok bool
+		var due int
+		effects, ok, due = gs.settleInterestDue(comp)
+		if ok {
+			effects = append(effects, fmt.Sprintf("%s pays $%d interest", company, due))
+		} else {
+			// The main message carries the liquidation; the effects carry
+			// the whole settlement cascade (auto-loans, president handover,
+			// bankruptcy-end lines).
+			gs.state.AdvanceActiveCompany()
+			res := game.NewResult(true, fmt.Sprintf("%s cannot pay $%d interest even after loans — forced into liquidation", company, due), true)
+			res.Actor = company
+			res.Effects = effects
+			return res
+		}
+	}
+
 	comp.Done = true
 	// Any done event re-evaluates the candidate: the spotlight walks forward
 	// through the frozen queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
 	// The main message is the whole action ("DRG done for OR 2.1"); the done
-	// flag is not repeated as an effect.
+	// flag is not repeated as an effect. Interest-settlement effects (auto
+	// loans, the payment) ride along.
 	res := game.NewResult(true, fmt.Sprintf("%s done for OR %d.%d", company, gs.state.RoundNumber, gs.state.ORNumber), true)
 	res.Actor = company
+	res.Effects = effects
 	return res
 }
 

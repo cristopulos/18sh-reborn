@@ -477,3 +477,96 @@ func TestActiveCommandIsGone(t *testing.T) {
 		t.Error("PRR active should not execute")
 	}
 }
+
+// TestDoneSettlesOutstandingInterest pins the table pattern revenue →
+// interest → done (user request 2026-11-29): marking a corporation done pays
+// its outstanding interest automatically. The second done is idempotent — no
+// double settlement.
+func TestDoneSettlesOutstandingInterest(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("PRR par 100 Alice")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR loan 5")    // $500 cash
+	tc.Execute("PRR cash -450") // $50 left
+	tc.Execute("next OR")       // freezes the $5 bracket, owes 5×$5
+
+	res := tc.Service().Execute(mustParse(t, "PRR done"))
+	if !res.Success {
+		t.Fatalf("done rejected: %s", res.Message)
+	}
+	found := false
+	for _, e := range res.Effects {
+		if e == "PRR pays $25 interest" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("interest settlement must ride as an effect, got %v", res.Effects)
+	}
+	tc.Assert().
+		CompanyCash("PRR", 25).
+		CompanyInterestDue("PRR", 0)
+	if !tc.State().Companies["PRR"].Done {
+		t.Error("PRR must be done after the settlement")
+	}
+
+	// Idempotent: the second done is a no-op without a second settlement.
+	res2 := tc.Service().Execute(mustParse(t, "PRR done"))
+	if res2.StateChanged {
+		t.Error("second done must not change state")
+	}
+	tc.Assert().CompanyCash("PRR", 25)
+}
+
+// TestDoneAutoLoansForInterest pins Path A through `done`: a short treasury
+// takes mandatory loans before paying.
+func TestDoneAutoLoansForInterest(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("PRR par 100 Alice")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR loan 5")    // $500 cash
+	tc.Execute("PRR cash -490") // $10 left
+	tc.Execute("next OR")       // freezes $5, owes $25
+
+	res := tc.Service().Execute(mustParse(t, "PRR done"))
+	if !res.Success {
+		t.Fatalf("done rejected: %s", res.Message)
+	}
+	tc.Assert().
+		CompanyLoans("PRR", 6). // one mandatory auto-loan
+		CompanyCash("PRR", 10+100-30).
+		CompanyInterestDue("PRR", 0)
+	if !tc.State().Companies["PRR"].Done {
+		t.Error("PRR must be done after the settlement")
+	}
+}
+
+// TestDoneUnpayableInterestForcesLiquidation pins the failure branch: done on
+// a corporation whose debt exceeds cash + loan capacity forces liquidation
+// and grants NO done flag.
+func TestDoneUnpayableInterestForcesLiquidation(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("PRR par 100 Alice")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("PRR loan 10")    // at the 10-share cap, $1000 cash
+	tc.Execute("PRR cash -1000") // $0 left
+	tc.Execute("next OR")        // freezes $10, owes $100
+
+	res := tc.Service().Execute(mustParse(t, "PRR done"))
+	if !res.Success {
+		t.Fatalf("done rejected: %s", res.Message)
+	}
+	tc.Assert().CompanyStatus("PRR", "RED")
+	if tc.State().Companies["PRR"].Done {
+		t.Error("a force-liquidated corporation must not get a done flag")
+	}
+}
