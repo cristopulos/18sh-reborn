@@ -547,13 +547,18 @@ var variantPalettes = map[string]map[string]CompanyColor{
 		"TP":   {"#800080", "#FFFFFF"},
 		"UP":   {"#FFD700", "#3D3D3D"},
 		"WP":   {"#A52A2A", "#FFFFFF"},
-		// Legacy aliases (pre-official palette names) → their company's colors.
+		// Legacy aliases (pre-official palette names + engine asset spellings)
+		// → their company's colors. NW/GR are the engine's own logo filenames
+		// for N&W/GN; AT&SF is the printed railroad spelling.
 		"CO":    {"#ADD8E6", "#3D3D3D"},
 		"C_O":   {"#ADD8E6", "#3D3D3D"},
 		"BO":    {"#025aaa", "#FFFFFF"},
 		"B_O":   {"#025aaa", "#FFFFFF"},
 		"PR":    {"#9ACD32", "#3D3D3D"},
 		"GNR":   {"#87CEFA", "#3D3D3D"},
+		"GR":    {"#87CEFA", "#3D3D3D"},
+		"NW":    {"#8B0000", "#FFFFFF"},
+		"AT&SF": {"#7090c9", "#FFFFFF"},
 		"MKTR":  {"#018471", "#FFFFFF"},
 		"SPR":   {"#f48221", "#FFFFFF"},
 		"MPR":   {"#4B0082", "#FFFFFF"},

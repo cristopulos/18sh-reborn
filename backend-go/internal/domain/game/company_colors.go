@@ -91,7 +91,8 @@ var variantColorAliases = map[string]map[string]string{
 	"18USA": {
 		"CO": "C&O", "C_O": "C&O",
 		"BO": "B&O", "B_O": "B&O",
-		"PR": "PRR", "GNR": "GN", "MKTR": "MKT", "SPR": "SP", "MPR": "MP",
+		"PR": "PRR", "GNR": "GN", "GR": "GN", "NW": "N&W", "AT&SF": "ATSF",
+		"MKTR": "MKT", "SPR": "SP", "MPR": "MP",
 		"SLSFR": "SLSF", "WPR": "WP", "KCSR": "KCS", "TPR": "TP", "UPR": "UP",
 		"NPR": "NP", "NWR": "N&W", "ICR": "IC",
 	},

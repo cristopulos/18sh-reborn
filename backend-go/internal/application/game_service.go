@@ -243,6 +243,18 @@ var companyTokenParams = map[game.CommandType][]string{
 	game.CmdMerge:          {"absorbed", "survivor"},
 }
 
+// mixedEntityTokenParams lists parameters that may name a player OR a
+// corporation (`B&O cash +100`, `bo gives 50 to nw`, M&A `WPR buys 2 WPR`).
+// Resolution is player-first: an exact player match wins before company
+// resolution, so a company token can never shadow a player (the
+// companyTokenParams rule) — and a player token is never fuzzy-matched.
+var mixedEntityTokenParams = map[game.CommandType][]string{
+	game.CmdAdjustCash:   {"entity"},
+	game.CmdSetIncome:    {"entity"},
+	game.CmdTransferCash: {"from", "to"},
+	game.CmdBuyShares:    {"buyer"},
+}
+
 // resolveCompanyParams rewrites typed company tokens (bo, b&o, ny) to their
 // canonical names before dispatch, so handlers and feedback always use B&O /
 // NYC. Unknown tokens are left untouched (creation/not-found semantics stay
@@ -251,6 +263,29 @@ func (gs *GameService) resolveCompanyParams(cmd *game.Command) *game.Result {
 	for _, key := range companyTokenParams[cmd.Type] {
 		raw, ok := cmd.Params[key].(string)
 		if !ok || raw == "" {
+			continue
+		}
+		name, candidates, resolved := gs.state.ResolveCompanyToken(raw)
+		if resolved {
+			cmd.Params[key] = name
+			continue
+		}
+		if len(candidates) > 1 {
+			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+				strings.ToUpper(raw), strings.Join(candidates, ", ")), false)
+		}
+	}
+
+	// Mixed-entity parameters: resolve company tokens the same way, but an
+	// exact player match wins and skips resolution entirely (player tokens
+	// must never be shadowed by, or fuzzy-matched into, companies).
+	for _, key := range mixedEntityTokenParams[cmd.Type] {
+		raw, ok := cmd.Params[key].(string)
+		if !ok || raw == "" {
+			continue
+		}
+		token := strings.ToUpper(strings.TrimSpace(raw))
+		if _, isPlayer := gs.state.Players[token]; isPlayer {
 			continue
 		}
 		name, candidates, resolved := gs.state.ResolveCompanyToken(raw)
@@ -457,7 +492,11 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 	}
 
 	company := entity.NewCompany(name, cash, shareSize)
-	gs.state.AssignVariantColor(company) // F1: canonical ticker colors
+	var colorEffects []string
+	if !gs.state.AssignVariantColor(company) {
+		colorEffects = append(colorEffects,
+			fmt.Sprintf("%s is not an official %s ticker — no canonical color (check the spelling)", name, gs.rules().Variant))
+	}
 	gs.state.AddCompany(company)
 
 	// F1: floating a company is a game action — the variant freezes here.
@@ -468,11 +507,13 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 		gs.state.AddShares(name, name, shareSize)
 		res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d %s to treasury)", name, cash, shareSize, plural(shareSize, "share", "shares")), true)
 		res.Effects = append(res.Effects, lockEffects...)
+		res.Effects = append(res.Effects, colorEffects...)
 		return res
 	}
 
 	res := game.NewResult(true, fmt.Sprintf("Company %s floated with $%d (%d %s to bank)", name, cash, shareSize, plural(shareSize, "share", "shares")), true)
 	res.Effects = append(res.Effects, lockEffects...)
+	res.Effects = append(res.Effects, colorEffects...)
 	return res
 }
 
@@ -801,7 +842,15 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	gs.setMarketPos(comp, idx)
 	comp.Par = par
 	comp.Value = par
-	gs.state.AssignVariantColor(comp) // F1: canonical ticker colors
+	var colorEffects []string
+	if !gs.state.AssignVariantColor(comp) {
+		// A ticker outside the palette gets no canonical color (the display
+		// renders a grey fallback) — in practice this is a ticker typo that
+		// just created a ghost corporation. Say so immediately instead of
+		// letting the table discover the uncolored chip later.
+		colorEffects = append(colorEffects,
+			fmt.Sprintf("%s is not an official %s ticker — no canonical color (ghost company? check the spelling)", company, rules.Variant))
+	}
 
 	var presidentBuy *game.Result
 	presidentAssigned := false
@@ -840,6 +889,7 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	res := game.NewResult(true, msg, true)
 	res.Actor = company
 	res.Effects = append(res.Effects, lockEffects...)
+	res.Effects = append(res.Effects, colorEffects...)
 	res.Effects = append(res.Effects, fmt.Sprintf("%s opens at market position %d", company, idx))
 	if newCorporation && rules.Float.FloatByCert {
 		res.Effects = append(res.Effects, fmt.Sprintf("%s issued %d %s to its treasury", company, comp.ShareSize, plural(comp.ShareSize, "share", "shares")))

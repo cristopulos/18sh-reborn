@@ -201,3 +201,103 @@ func TestTrackerModeVariantColorAssignment(t *testing.T) {
 		t.Errorf("1849 canonical color: got %q", comp.Color)
 	}
 }
+
+// TestEngineSpellingAliasesGetColors pins the engine-logo spellings (NW, GR,
+// AT&SF — the asset names/printed forms the tobymao engine uses) resolving to
+// their corporation's colors, and that a genuinely unknown ticker warns the
+// operator about the uncolored ghost company.
+func TestEngineSpellingAliasesGetColors(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("player Alice 30000")
+
+	palette := game.GetVariantColors("18USA")
+	for _, tc_ := range []struct{ typed, canonical string }{
+		{"NW", "N&W"}, {"GR", "GN"}, {"AT&SF", "ATSF"},
+	} {
+		res := tc.Service().Execute(mustParse(t, tc_.typed+" par 100"))
+		if !res.Success {
+			t.Fatalf("%s par rejected: %s", tc_.typed, res.Message)
+		}
+		want := palette[tc_.canonical]
+		comp := tc.State().Companies[tc_.typed]
+		if comp == nil {
+			t.Fatalf("%s: company record missing after par", tc_.typed)
+		}
+		if comp.Color != want.Background || comp.TextColor != want.Text {
+			t.Errorf("%s: got %q/%q, want %s %q/%q", tc_.typed, comp.Color, comp.TextColor, tc_.canonical, want.Background, want.Text)
+		}
+	}
+
+	// A typo ticker still creates the company (custom names are allowed) but
+	// now warns immediately about the missing color.
+	res := tc.Service().Execute(mustParse(t, "TCR par 200"))
+	if !res.Success {
+		t.Fatalf("TCR par rejected: %s", res.Message)
+	}
+	warned := false
+	for _, e := range res.Effects {
+		if strings.Contains(e, "not an official 18USA ticker") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Errorf("unknown ticker must warn about the missing canonical color, effects: %v", res.Effects)
+	}
+	ghost := tc.State().Companies["TCR"]
+	if ghost == nil {
+		t.Fatal("TCR record missing (custom names must still work)")
+	}
+	if ghost.Color != "" {
+		t.Errorf("TCR must have no canonical color, got %q", ghost.Color)
+	}
+}
+
+// TestMixedEntityTokensResolveCompanies pins the '&' stripping on the
+// mixed-entity commands (bug report 2026-11-29): `cash`, `income`, `give`
+// and M&A `buys` must resolve stripped/prefixed company tokens
+// (nw → N&W, bo → B&O) — while an exact player token always wins.
+func TestMixedEntityTokensResolveCompanies(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 2000")
+	tc.Execute("N&W par 100")
+	tc.Execute("N&W float 0 10")
+	tc.Execute("N&W cash 300")
+	tc.Execute("Alice buys 2 N&W @100 from N&W") // float on the presidency cert
+	tc.Execute("B&O par 100")
+	tc.Execute("B&O float 0 10")
+	tc.Execute("B&O cash 100")
+	tc.Execute("Alice buys 2 B&O @100 from B&O")
+
+	// Stripped + prefixed company tokens on `cash`.
+	res := tc.Service().Execute(mustParse(t, "nw cash +50"))
+	if !res.Success || !strings.Contains(res.Message, "N&W cash $500 → $550") {
+		t.Fatalf("nw cash: %q", res.Message)
+	}
+	if res := tc.Service().Execute(mustParse(t, "b&o cash +50")); !res.Success || !strings.Contains(res.Message, "B&O cash $300 → $350") {
+		t.Fatalf("b&o cash: %q", res.Message)
+	}
+
+	// `income` resolves the same way.
+	if res := tc.Service().Execute(mustParse(t, "nw income 90")); !res.Success || !strings.Contains(res.Message, "N&W income") {
+		t.Fatalf("nw income: %q", res.Message)
+	}
+
+	// `give` resolves both endpoints.
+	if res := tc.Service().Execute(mustParse(t, "bo give 40 to nw")); !res.Success || !strings.Contains(res.Message, "B&O gives $40 to N&W") {
+		t.Fatalf("bo give to nw: %q", res.Message)
+	}
+	tc.Assert().CompanyCash("B&O", 310).CompanyCash("N&W", 590)
+
+	// M&A-style company buys resolve the buyer (treasury repurchase).
+	if res := tc.Service().Execute(mustParse(t, "nw buys 1 N&W @100 from nw")); !res.Success {
+		t.Fatalf("nw buys: %s", res.Message)
+	}
+
+	// An exact player token wins over company resolution.
+	if res := tc.Service().Execute(mustParse(t, "Alice cash +10")); !res.Success || !strings.Contains(res.Message, "ALICE cash") {
+		t.Fatalf("player cash must not be company-resolved: %q", res.Message)
+	}
+}
