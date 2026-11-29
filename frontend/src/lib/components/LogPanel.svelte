@@ -1,9 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { gameState, logEntries, flashHighlight } from '../stores';
-  import { getCompanyColor } from '../companyColors';
-  import { roundTypeLabel } from '../roundLabel';
-  import type { LogEntry } from '../types';
+  import { buildLogRows, type LogRow, type LogRowContext } from '../logRows';
 
   // No entry cap: a full 10-company / 15-round game logs 2000–4000+ events and
   // every one of them has to stay inspectable. Rendering cost is bounded by
@@ -22,31 +20,21 @@
 
   let variant = $derived($gameState?.gameVariant || '1846');
 
-  interface LogRow {
-    entry: LogEntry;
-    separator: boolean;
-    label: string;
-    time: string;
-    effects: string;
-    dotColor: string;
-    kind: 'player' | 'company' | 'system';
-    // The newest rows render unconditionally (their measured heights keep the
-    // sticky-top anchor exact); older rows opt into content-visibility.
-    tail: boolean;
-  }
-
-  // Backend sends the log oldest-first; display newest-first (newest at the
-  // top) so reading downward walks back through the game. Every entry is
-  // rendered — the full game history must stay inspectable.
-  let rows = $derived.by((): LogRow[] => {
-    const log = $logEntries;
-    const tailFrom = log.length - TAIL_RENDERED;
-    const out: LogRow[] = [];
-    for (let i = log.length - 1; i >= 0; i--) {
-      out.push({ ...toRow(log[i]), tail: i >= tailFrom });
-    }
-    return out;
+  // What the pure row builders need from the current state (see logRows.ts).
+  let rowCtx = $derived.by((): LogRowContext => {
+    const state = $gameState;
+    return {
+      variant,
+      round: state?.round ?? '',
+      orNumber: state?.orNumber,
+      playerColors: Object.fromEntries(
+        Object.entries(state?.players ?? {}).map(([name, p]) => [name, p.color]),
+      ),
+      companyNames: new Set(Object.keys(state?.companies ?? {})),
+    };
   });
+
+  let rows = $derived(buildLogRows($logEntries, rowCtx, TAIL_RENDERED));
 
   let listEl = $state<HTMLDivElement | null>(null);
 
@@ -77,65 +65,6 @@
 
   let showPill = $derived(!following && thumbHeight > 0);
   let thumbVisible = $derived(thumbHeight > 0 && (hovering || active));
-
-  function isRoundBoundary(entry: LogEntry): boolean {
-    const cmd = (entry.command ?? '').trim().toLowerCase();
-    // Undo entries carry no actor but are messages ("Undone: …"), not round separators.
-    if (cmd === 'undo') return false;
-    if (!entry.actor) return true;
-    return cmd === 'next sr' || cmd === 'next or' || cmd === 'next ma' || cmd === 'next ar';
-  }
-
-  function roundLabel(entry: LogEntry): string {
-    const roundType = (entry.round || $gameState?.round || '').toUpperCase();
-    // MA is the 18USA merger/acquisition round — displayed as "M&A", matching the
-    // dashboard badge (see lib/roundLabel.ts).
-    if (roundType === 'MA') {
-      return `${roundTypeLabel('MA')} ${entry.roundNumber}`;
-    }
-    if (roundType === 'OR') {
-      const orNumber = entry.orNumber ?? $gameState?.orNumber ?? 1;
-      return `OR ${entry.roundNumber}.${orNumber}`;
-    }
-    return `${roundTypeLabel(roundType)} ${entry.roundNumber}`;
-  }
-
-  function shortTime(raw: string | undefined): string {
-    if (!raw) return '';
-    // Backend timestamps may be full timestamps; show the last chunk ("15:04" from "2006-01-02 15:04").
-    const parts = raw.trim().split(/[\sT]+/);
-    return parts[parts.length - 1] ?? raw;
-  }
-
-  function dotFor(entry: LogEntry): { color: string; kind: 'player' | 'company' | 'system' } {
-    const state = $gameState;
-    const actor = entry.actor;
-    if (!actor) return { color: 'transparent', kind: 'system' };
-
-    // Player colors come from the state palette.
-    const playerColor = state?.players?.[actor]?.color;
-    if (playerColor) return { color: playerColor, kind: 'player' };
-
-    // Company variant colors come from the shared color map.
-    const companyColor = getCompanyColor(variant, actor);
-    if (companyColor) return { color: companyColor.background, kind: 'company' };
-
-    return { color: '#888888', kind: state?.companies?.[actor] ? 'company' : 'system' };
-  }
-
-  function toRow(entry: LogEntry): Omit<LogRow, 'tail'> {
-    const separator = isRoundBoundary(entry);
-    const dot = separator ? { color: 'transparent', kind: 'system' as const } : dotFor(entry);
-    return {
-      entry,
-      separator,
-      label: separator ? `— ${roundLabel(entry)} —` : '',
-      time: shortTime(entry.time),
-      effects: (entry.effects ?? []).join(' · '),
-      dotColor: dot.color,
-      kind: dot.kind,
-    };
-  }
 
   function onEntryClick(row: LogRow): void {
     const actor = row.entry.actor;

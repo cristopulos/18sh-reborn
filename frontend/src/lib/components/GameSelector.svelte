@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { GameListClient, type ListStatus } from '../gameList';
 
   interface Props {
     onSelect: (gameName: string) => void;
@@ -8,8 +9,6 @@
   }
 
   let { onSelect, host = 'localhost', port = 8080 }: Props = $props();
-
-  type ListStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
 
   let gameName = $state('');
   let error = $state('');
@@ -21,59 +20,9 @@
   let status = $state<ListStatus>('connecting');
   let games = $state<string[]>([]);
 
-  let ws: WebSocket | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let destroyed = false;
-
-  function scheduleReconnect() {
-    if (destroyed || reconnectTimer) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connectListSocket();
-    }, 3000);
-  }
-
-  function connectListSocket() {
-    if (destroyed) return;
-    // A live or pending socket already serves the list request; opening a
-    // second one would double the list_games traffic per selector mount.
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-    status = 'connecting';
-    try {
-      ws = new WebSocket(`ws://${host}:${port}/ws?game=${encodeURIComponent('_list')}`);
-    } catch {
-      status = 'error';
-      scheduleReconnect();
-      return;
-    }
-
-    ws.onopen = () => {
-      status = 'connected';
-      ws?.send(JSON.stringify({ type: 'list_games', payload: null }));
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        if (message.type === 'games_list' && Array.isArray(message.payload)) {
-          games = message.payload;
-        }
-      } catch {
-        // Not JSON — the list socket only cares about games_list frames.
-      }
-    };
-
-    ws.onclose = () => {
-      status = 'disconnected';
-      scheduleReconnect();
-    };
-
-    ws.onerror = () => {
-      status = 'error';
-    };
-  }
+  // Created once with the mount-time host/port, matching the previous
+  // behavior: prop changes never retarget a live list socket.
+  let listClient: GameListClient | null = null;
 
   function submitGame() {
     const nameToUse = selectedGame || gameName.trim();
@@ -97,25 +46,16 @@
   }
 
   onMount(() => {
-    connectListSocket();
+    listClient = new GameListClient(host, port, (nextGames, nextStatus) => {
+      games = nextGames;
+      status = nextStatus;
+    });
+    listClient.connect();
   });
 
   onDestroy(() => {
-    destroyed = true;
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    if (ws) {
-      // Detach handlers before close so no onclose can arm a reconnect
-      // behind our back after the component is gone.
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onclose = null;
-      ws.onerror = null;
-      ws.close();
-      ws = null;
-    }
+    listClient?.destroy();
+    listClient = null;
   });
 </script>
 
