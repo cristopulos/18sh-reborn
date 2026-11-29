@@ -465,6 +465,11 @@ func (a *App) refreshData() {
 
 	row = 1
 	for _, company := range state.Companies {
+		// Closed (merged-away/liquidated) shells stay in the state for the
+		// re-par flows but are not active companies — do not list them.
+		if company.Status == game.CompanyStatusLiquidated {
+			continue
+		}
 		nameCell := company.Name
 		if company.Done {
 			nameCell += " ✓"

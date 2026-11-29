@@ -111,6 +111,11 @@ func (gs *GameService) onLiquidationOrAcquisition(comp *entity.Company) bool {
 // keeps the derived broadcast row/col in sync for grid markets.
 func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 	comp.MarketPos = pos
+	if pos != game.NotOnMarket {
+		// Seniority stamp: the operating order resolves same-price ties by
+		// who occupied the printed price first.
+		gs.state.StampMarketPosition(comp)
+	}
 	ops := gs.rules().Ops()
 	if pos != game.NotOnMarket && ops.Valid() && ops.Zones(pos).Endgame {
 		// `e` cell: the price has entered the endgame zone. The profile's

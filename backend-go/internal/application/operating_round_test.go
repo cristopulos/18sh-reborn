@@ -113,6 +113,31 @@ func TestORQueueTiebreak(t *testing.T) {
 	assertQueue(t, tc, "C&O", "PRR", "B&O")
 }
 
+// TestORQueueSeniority pins the user ruling (2026-11-29): corporations on the
+// same printed price operate in the order they OCCUPIED that price — not
+// alphabetically. A corporation that leaves and returns to the price counts
+// as the most recent occupant.
+func TestORQueueSeniority(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("player Alice 600")
+	seedCorp(tc, "PRR", 100, 5) // alphabetically LAST
+	seedCorp(tc, "B&O", 100, 5) // alphabetically first
+	seedCorp(tc, "C&O", 100, 5)
+
+	// Occupation order: PRR first, then B&O, then C&O.
+	tc.State().StampMarketPosition(tc.State().Companies["PRR"])
+	tc.State().StampMarketPosition(tc.State().Companies["B&O"])
+	tc.State().StampMarketPosition(tc.State().Companies["C&O"])
+
+	tc.Execute("next OR")
+	assertQueue(t, tc, "PRR", "B&O", "C&O")
+
+	// PRR leaves and re-occupies → it becomes the newest occupant.
+	tc.State().StampMarketPosition(tc.State().Companies["PRR"])
+	tc.Execute("next OR")
+	assertQueue(t, tc, "B&O", "C&O", "PRR")
+}
+
 // TestORQueueExclusions covers unfloated, RED and liquidated corporations.
 func TestORQueueExclusions(t *testing.T) {
 	tc := testutil.NewContext(t)

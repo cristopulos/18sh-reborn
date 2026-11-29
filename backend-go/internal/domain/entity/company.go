@@ -33,6 +33,11 @@ type Company struct {
 	// operating round. Cleared on every `next OR`; purely user-driven
 	// bookkeeping the frontend renders as a completed-operations marker.
 	Done bool `json:"done,omitempty"`
+	// MarketSince is the value of State.MarketClock when this corporation
+	// last occupied its CURRENT market position. Seniority for the operating
+	// order: two corporations on the same printed price operate in the order
+	// they reached it (oldest first). 0 = never stamped (legacy saves).
+	MarketSince uint64 `json:"marketSince,omitempty"`
 }
 
 // MarketCoords is a row/column pair on a two-dimensional stock market.
@@ -110,5 +115,6 @@ func (c *Company) Clone() *Company {
 		Escrow:      c.Escrow,
 		MarketCell:  cloneCoords(c.MarketCell),
 		Done:        c.Done,
+		MarketSince: c.MarketSince,
 	}
 }

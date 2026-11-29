@@ -88,7 +88,12 @@ type State struct {
 	// the player the frontend should highlight next during the stock round.
 	ORQueue       []string `json:"orQueue,omitempty"`
 	ActiveCompany string   `json:"activeCompany,omitempty"`
-	NextSRPlayer  string   `json:"nextSRPlayer,omitempty"`
+	// MarketClock counts market-position occupations; Company.MarketSince
+	// stores the clock value at the moment a corporation took its current
+	// position. Ties in the operating order resolve by seniority: whichever
+	// corporation occupied the printed price first operates first.
+	MarketClock  uint64 `json:"marketClock,omitempty"`
+	NextSRPlayer string `json:"nextSRPlayer,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -218,6 +223,39 @@ func (s *State) Migrate() {
 			}
 		}
 		s.Shares = kept
+	}
+
+	// Market-seniority migration: saves from before MarketClock have no
+	// occupation stamps. Bootstrap the on-market corporations in the CURRENT
+	// operating order (value desc, position desc, name asc) so the visible
+	// order is unchanged; future movements re-stamp and seniority applies.
+	needsStamp := false
+	for _, comp := range s.Companies {
+		if comp.MarketPos != NotOnMarket && comp.MarketSince == 0 {
+			needsStamp = true
+			break
+		}
+	}
+	if needsStamp {
+		names := make([]string, 0, len(s.Companies))
+		for name, comp := range s.Companies {
+			if comp.MarketPos != NotOnMarket {
+				names = append(names, name)
+			}
+		}
+		sort.Slice(names, func(i, j int) bool {
+			a, b := s.Companies[names[i]], s.Companies[names[j]]
+			if a.Value != b.Value {
+				return a.Value > b.Value
+			}
+			if a.MarketPos != b.MarketPos {
+				return a.MarketPos > b.MarketPos
+			}
+			return a.Name < b.Name
+		})
+		for _, name := range names {
+			s.StampMarketPosition(s.Companies[name])
+		}
 	}
 
 	// Ownership model migration: earlier builds parked issued stock under the
@@ -508,6 +546,17 @@ func (s *State) SetupOperatingRound() {
 	}
 }
 
+// StampMarketPosition records when a corporation took its current market
+// position. The operating order resolves same-price ties by seniority:
+// whichever corporation occupied the printed price first operates first.
+func (s *State) StampMarketPosition(comp *entity.Company) {
+	if comp == nil {
+		return
+	}
+	s.MarketClock++
+	comp.MarketSince = s.MarketClock
+}
+
 // buildOperatingQueue returns the eligible corporations in operating order:
 // floated and not RED/LIQUIDATED (done flags are cleared by the caller).
 func (s *State) buildOperatingQueue() []string {
@@ -526,8 +575,16 @@ func (s *State) buildOperatingQueue() []string {
 		if a.Value != b.Value {
 			return a.Value > b.Value
 		}
+		// On a grid market the same printed value can sit on different cells;
+		// the better cell (larger flattened position) operates first.
 		if a.MarketPos != b.MarketPos {
 			return a.MarketPos > b.MarketPos
+		}
+		// Seniority: the corporation that occupied this price FIRST operates
+		// first (user ruling 2026-11-29). Un-stamped legacy entries (0) sort
+		// after stamped ones, then alphabetically — deterministic.
+		if a.MarketSince != b.MarketSince {
+			return a.MarketSince < b.MarketSince
 		}
 		return a.Name < b.Name
 	})
@@ -718,6 +775,7 @@ func (s *State) Clone() *State {
 	clone.GameOver = s.GameOver
 	clone.ActiveCompany = s.ActiveCompany
 	clone.NextSRPlayer = s.NextSRPlayer
+	clone.MarketClock = s.MarketClock
 	if s.ORQueue != nil {
 		clone.ORQueue = append([]string(nil), s.ORQueue...)
 	}

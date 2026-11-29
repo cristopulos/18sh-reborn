@@ -40,7 +40,9 @@
       if (!queuePosition.has(name)) queuePosition.set(name, index + 1);
     });
 
-    const cards: CompanyDisplay[] = Object.entries(state.companies).map(([name, company]) => {
+    const cards: CompanyDisplay[] = Object.entries(state.companies)
+      .filter(([, company]) => company.status !== 'LIQUIDATED')
+      .map(([name, company]) => {
       // Calculate treasury shares: sum of all shares owned by this company
       const treasuryShares = state.shares
         .filter(share => share.owner === name && share.company === name)
@@ -100,7 +102,8 @@
     if (queuePosition.size === 0) return cards;
 
     // Operating order first, in queue order; everything else (unfloated,
-    // RED, LIQUIDATED) keeps the payload's alphabetical order after it.
+    // RED) keeps the payload's alphabetical order after it. Closed
+    // (LIQUIDATED) shells are filtered out above.
     const queued = cards.filter((card) => card.queuePosition !== null);
     const others = cards.filter((card) => card.queuePosition === null);
     queued.sort((a, b) => (a.queuePosition as number) - (b.queuePosition as number));

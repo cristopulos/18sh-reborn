@@ -59,6 +59,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.ActiveCompany = "PRR"
 	s.NextSRPlayer = "BOB"
 	s.ORQueue = []string{"PRR", "B&O"}
+	s.MarketClock = 77
 
 	s.Players = map[string]*entity.Player{
 		"ALICE": {Name: "ALICE", Cash: 1234, Income: 90, Color: "#C45C5C", Bankrupt: true},
@@ -76,6 +77,7 @@ func newCloneFixture(t *testing.T) *game.State {
 			Operated:    true,
 			Floated:     true,
 			MarketPos:   42,
+			MarketSince: 77,
 			Par:         90,
 			President:   "ALICE",
 			Secure:      true,
