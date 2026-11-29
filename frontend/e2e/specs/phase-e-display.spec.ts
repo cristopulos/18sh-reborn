@@ -82,7 +82,7 @@ test.describe('Company loans & status', () => {
     ).toHaveCount(0);
   });
 
-  test('RED companies get the red border/label, LIQUIDATED are muted', async ({ page }) => {
+  test('RED companies get the red border/label, LIQUIDATED are hidden', async ({ page }) => {
     await mockWebSocketState(page, phaseEMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
@@ -92,13 +92,10 @@ test.describe('Company loans & status', () => {
     // 2px solid #c0392b → rgb(192, 57, 43)
     await expect(nyc).toHaveCSS('border-top-color', 'rgb(192, 57, 43)');
 
-    const bo = page.locator('.company-card', { hasText: 'B&O' });
-    await expect(bo).toHaveClass(/is-liquidated/);
-    await expect(bo.locator('.status-tag.status-liquidated')).toHaveText('LIQUIDATED');
-    // Muted: grayscaled and translucent.
-    await expect(bo).toHaveCSS('filter', /grayscale/);
-    const opacity = await bo.evaluate((el) => parseFloat(getComputedStyle(el).opacity));
-    expect(opacity).toBeLessThan(1);
+    // LIQUIDATED shells are hidden from the grid entirely (display contract
+    // since the engine hides closed companies): no card, no status tag.
+    const boCard = page.locator('.company-card', { hasText: 'B&O' });
+    await expect(boCard).toHaveCount(0);
   });
 
   test('legacy payload without loans/status renders no loans row or tags', async ({ page }) => {
