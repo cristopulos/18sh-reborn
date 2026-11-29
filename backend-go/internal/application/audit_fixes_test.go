@@ -215,6 +215,10 @@ func TestCoverFromMintedPoolShares(t *testing.T) {
 	tc.State().Companies["PRR"].Operated = true
 	tc.Execute("Carol short 2 PRR @100")
 
+	// F17 (§11.2): a short counts as a sale, so the cover must wait for the
+	// next stock round.
+	tc.Execute("next SR")
+
 	// Everything player-held, pool = 2 minted shares: Carol must be able to
 	// cover from the pool.
 	tc.Assert().AvailableShares("PRR", 2)

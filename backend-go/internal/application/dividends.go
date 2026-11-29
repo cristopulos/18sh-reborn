@@ -26,9 +26,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	var details []string
 	var perShare int
 
-	// Half dividends are split per the variant (1846 has its own retained
-	// formula) or the stored rounding method for the other variants.
-	companyShare, shareAmount := gs.splitHalfDividend(totalAmount)
+	// Half dividends are split per the variant (1846 and 18USA have their own
+	// retained formulas) or the stored rounding method for the other variants.
+	companyShare, shareAmount := gs.splitHalfDividend(totalAmount, comp.ShareSize)
 
 	// T6: dividends are capped by the treasury. The dominant 18xx convention
 	// for an unaffordable payout is a rules violation, not a silent clamp —
@@ -72,7 +72,8 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	return res
 }
 
-// splitHalf splits a half-dividend per the stored rounding method.
+// splitHalf splits a half-dividend per the stored rounding method for the
+// variants without an explicit dividend rule (1846 and 18USA bypass this).
 // 1817-style ("1837"/"up"): rounded UP to shareholders, DOWN to treasury.
 // default: rounded DOWN to shareholders.
 func splitHalf(amount int, method game.RoundingMethod) (shareholders, company int) {
@@ -131,9 +132,10 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 
 	case "half", "halfdividend", "halfdiv":
 		// Half dividend - split per the variant, rest distributed. The
-		// retained formula (1846: floor(revenue/2/size)×size) IS the total
-		// company retention, so the treasury cut is not paid separately.
-		companyShare, shareAmount := gs.splitHalfDividend(amount)
+		// retained formula (1846/18USA: floor(revenue/2/size)×size, exact half
+		// for 2-share corporations) IS the total company retention, so the
+		// treasury cut is not paid separately.
+		companyShare, shareAmount := gs.splitHalfDividend(amount, comp.ShareSize)
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(companyShare)
@@ -153,11 +155,17 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 	}
 }
 
-// splitHalfDividend splits a half dividend per the variant: 1846 retains
-// floor(revenue/2 / 10) × 10; all other variants use the stored rounding method.
-func (gs *GameService) splitHalfDividend(amount int) (companyShare, shareAmount int) {
-	if gs.rules().Market.DividendRule == game.DividendRule1846Tiers {
+// splitHalfDividend splits a half dividend per the variant:
+//   - 1846 retains floor(revenue/2 / 10) × 10;
+//   - 18USA retains floor(revenue/2 / shareSize) × shareSize (the engine's
+//     HalfPay rule), with the exact-half override for 2-share corporations;
+//   - every other variant uses the stored rounding method.
+func (gs *GameService) splitHalfDividend(amount, shareSize int) (companyShare, shareAmount int) {
+	switch gs.rules().Market.DividendRule {
+	case game.DividendRule1846Tiers:
 		return game.HalfDividend1846(amount)
+	case game.DividendRuleUSATiers:
+		return game.HalfDividendUSA(amount, shareSize)
 	}
 	return splitHalf(amount, gs.state.RoundingMethod)
 }

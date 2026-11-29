@@ -639,6 +639,13 @@ func (gs *GameService) forceSellHoldings(player *entity.Player) []string {
 			if other == nil || other.Value <= 0 {
 				continue
 			}
+			// F20 (engine bankruptcy sells only "normally allowed" bundles):
+			// holdings on a liquidation/acquisition cell are unsellable, so
+			// they cannot cover the deficit — no credit, no pool dump here;
+			// the cascade then moves on to bankruptcy.
+			if gs.onLiquidationOrAcquisition(other) {
+				continue
+			}
 			if other.Value > bestValue {
 				bestCompany, bestValue = share.Company, other.Value
 			}

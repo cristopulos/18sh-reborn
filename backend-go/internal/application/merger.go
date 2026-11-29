@@ -116,8 +116,11 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 // 2+2→5 (sum price; all shares convert 1-for-1 into the survivor; the 5th
 // share goes to the survivor's treasury) or
 // 5+5→10 (average price, 1-for-1 exchange; 5 new shares to the treasury).
-// The presidency goes to the largest holder of the survivor, not the acting
-// player (engine g_1817#migrate_shares).
+// With different presidents the 2+2 merger also has the survivor's president
+// buy the merged president certificate (engine g_1817/conversion.rb:121-129);
+// the absorbed president receives one share free. Otherwise the presidency
+// goes to the largest holder of the survivor, not the acting player (engine
+// g_1817#migrate_shares).
 func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Result {
 	if gate := gs.requireMARound(); gate != nil {
 		return gate
@@ -147,6 +150,25 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	}
 	if a.ShareSize != 2 && a.ShareSize != 5 {
 		return game.NewResult(false, "Only 2- and 5-share corporations can merge", false)
+	}
+
+	// Cross-owner 2+2 merger (engine g_1817/conversion.rb:121-129): when the two
+	// 2-share corporations have different presidents, the SURVIVOR's president
+	// forms the merged president certificate and pays the new share price into
+	// the survivor's treasury. Validate the payment here, before any mutation,
+	// so a president who cannot afford it leaves the whole merge untouched.
+	crossOwner := a.ShareSize == 2 &&
+		a.President != "" && b.President != "" && a.President != b.President
+	presidentPrice := 0
+	if crossOwner {
+		presidentPrice = a.Value + b.Value
+		if ops := gs.rules().Ops(); ops.Valid() {
+			_, presidentPrice = ops.SnapDown(a.Value + b.Value)
+		}
+		if payer, ok := gs.state.Players[b.President]; !ok || payer.Cash < presidentPrice {
+			return game.NewResult(false, fmt.Sprintf("%s cannot afford the $%d presidency payment for %s",
+				b.President, presidentPrice, survivor), false)
+		}
 	}
 
 	var effects []string
@@ -198,7 +220,8 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	if a.ShareSize == 2 {
 		// 2+2→5: price = sum snapped DOWN; every share of both corporations
 		// converts 1-for-1 into the survivor (50% → 20%), and the 5th share
-		// is placed in the survivor's treasury. No cash compensation.
+		// is placed in the survivor's treasury. Different presidents also pay
+		// for the merged president certificate (see the crossOwner block).
 		price := priceA + priceB
 		if ops.Valid() {
 			idx, snapped := ops.SnapDown(priceA + priceB)
@@ -210,6 +233,15 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 
 		for _, h := range holders {
 			if h.owner == absorbed {
+				if crossOwner {
+					// The absorbed charter retires with its unissued stock: the
+					// merged 5-share company has exactly one 20% treasury share
+					// (the two presidents now hold the other four), issued by the
+					// fill below if the survivor was fully sold.
+					effects = append(effects, fmt.Sprintf("%d %s treasury %s cancelled in the merger",
+						h.count, absorbed, plural(h.count, "share", "shares")))
+					continue
+				}
 				// The absorbed company's own unsold stock passes to the
 				// survivor's treasury (the survivor is the accounting entity).
 				gs.state.AddShares(survivor, survivor, h.count)
@@ -222,6 +254,22 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 			} else {
 				effects = append(effects, fmt.Sprintf("%d %s pool %s → %s POOL", h.count, absorbed, plural(h.count, "share", "shares"), survivor))
 			}
+		}
+
+		if crossOwner {
+			// g_1817/conversion.rb:121-129: the survivor's president pays the new
+			// share price to the survivor's treasury and receives the converted
+			// president certificate (his converted share + this bought one = the
+			// 2-share, 40% cert). The absorbed president receives one share free.
+			if payer, ok := gs.state.Players[b.President]; ok {
+				payer.AdjustCash(-price)
+			}
+			b.AdjustCash(price)
+			gs.state.AddShares(b.President, survivor, 1)
+			gs.state.AddShares(a.President, survivor, 1)
+			effects = append(effects,
+				fmt.Sprintf("%s pays $%d for the %s presidency", b.President, price, survivor),
+				fmt.Sprintf("%s receives 1 %s share free", a.President, survivor))
 		}
 	} else {
 		// 5+5→10: price = average snapped DOWN; 1-for-1 exchange.
@@ -284,27 +332,34 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	// president, and a candidate must hold at least the president certificate
 	// (2 shares of a 5/10-share corporation, engine `presidents_percent`).
 	incumbent := b.President
-	bestName, bestHolding := incumbent, gs.state.GetSharesHeld(incumbent, survivor)
-	names := make([]string, 0, len(gs.state.Players))
-	for name := range gs.state.Players {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if name == incumbent {
-			continue
+	if crossOwner {
+		// The survivor's president bought the president certificate in the
+		// cross-owner 2+2 branch; the absorbed president's free share leaves
+		// both at 2 shares, so the largest-holder pick must not take the seat.
+		b.President = incumbent
+	} else {
+		bestName, bestHolding := incumbent, gs.state.GetSharesHeld(incumbent, survivor)
+		names := make([]string, 0, len(gs.state.Players))
+		for name := range gs.state.Players {
+			names = append(names, name)
 		}
-		if held := gs.state.GetSharesHeld(name, survivor); held > bestHolding {
-			bestName, bestHolding = name, held
+		sort.Strings(names)
+		for _, name := range names {
+			if name == incumbent {
+				continue
+			}
+			if held := gs.state.GetSharesHeld(name, survivor); held > bestHolding {
+				bestName, bestHolding = name, held
+			}
 		}
-	}
-	if bestName == "" || bestHolding < game.PresidentCertShares(newSize) {
-		// Nobody holds the president certificate: keep a vacant/incumbent seat.
-		bestName = incumbent
-	}
-	b.President = bestName
-	if incumbent != b.President && b.President != "" {
-		effects = append(effects, fmt.Sprintf("%s president: %s → %s", survivor, incumbent, b.President))
+		if bestName == "" || bestHolding < game.PresidentCertShares(newSize) {
+			// Nobody holds the president certificate: keep a vacant/incumbent seat.
+			bestName = incumbent
+		}
+		b.President = bestName
+		if incumbent != b.President && b.President != "" {
+			effects = append(effects, fmt.Sprintf("%s president: %s → %s", survivor, incumbent, b.President))
+		}
 	}
 
 	// Retire the absorbed corporation (kept for display, E5 representation).

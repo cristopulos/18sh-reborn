@@ -473,6 +473,22 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 // shares and otherwise explains that floating is automatic.
 func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *game.Result {
 	comp := gs.state.Companies[name]
+
+	// F18: every rejection must be decided BEFORE any shell mutation. A
+	// rejected command is not snapshotted, so resetting the shell first would
+	// leave a corrupt liquidated corporation that `undo` cannot restore.
+	if cash != 0 {
+		return game.NewResult(false, fmt.Sprintf("%s float: market variants are capitalized from share sales — use: %s float 0 <size>", name, name), false)
+	}
+	if comp.MarketPos == game.NotOnMarket || comp.Par == 0 {
+		return game.NewResult(false, fmt.Sprintf("%s must set a par first (use: %s par <amount>)", name, name), false)
+	}
+	resize := shareSize > 0 && shareSize != comp.ShareSize
+	if resize && gs.sharesSold(name) {
+		return game.NewResult(false, fmt.Sprintf(
+			"%s shares have already been sold — the share size cannot change (use M&A conversion to grow)", name), false)
+	}
+
 	if comp.Status == game.CompanyStatusLiquidated {
 		// A liquidated corporation can start over (E5): reset its state and
 		// re-issue shares at the existing par. T13: the stale pre-float escrow
@@ -487,19 +503,9 @@ func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *gam
 		comp.President = ""
 		comp.Secure = false
 	}
-	if cash != 0 {
-		return game.NewResult(false, fmt.Sprintf("%s float: market variants are capitalized from share sales — use: %s float 0 <size>", name, name), false)
-	}
-	if comp.MarketPos == game.NotOnMarket || comp.Par == 0 {
-		return game.NewResult(false, fmt.Sprintf("%s must set a par first (use: %s par <amount>)", name, name), false)
-	}
 
 	rules := gs.rules()
-	if shareSize > 0 && shareSize != comp.ShareSize {
-		if gs.sharesSold(name) {
-			return game.NewResult(false, fmt.Sprintf(
-				"%s shares have already been sold — the share size cannot change (use M&A conversion to grow)", name), false)
-		}
+	if resize {
 		effects := gs.resizeUnsoldIPO(comp, shareSize)
 		effects = append(effects, gs.lockRoster()...)
 		if comp.Floated {
@@ -690,29 +696,14 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	// the cash before creating anything so a failed par leaves no partial
 	// corporation behind. (Plain re-par of an existing company keeps its old
 	// no-purchase behavior; only new/re-opened shells buy the certificate.)
+	//
+	// F18: every rejection is decided BEFORE the liquidated shell is reset.
+	// Rejected commands are not snapshotted, so resetting first (and then
+	// failing the president-certificate cash check) left a partially wiped
+	// shell that `undo` could not restore.
 
 	comp, exists := gs.state.Companies[company]
-	var lockEffects []string
-	reopened := false
-	if exists && comp.Status == game.CompanyStatusLiquidated {
-		// A liquidated corporation can start over at a fresh par. Re-open the
-		// shell as a new corporation: wipe the terminal state and any legacy
-		// records so the par (which now issues the IPO shares) starts clean.
-		comp.Status = ""
-		comp.Floated = false
-		comp.Cash = 0
-		comp.Escrow = 0
-		comp.Loans = 0
-		comp.InterestDue = 0
-		comp.President = ""
-		comp.Secure = false
-		comp.Operated = false
-		comp.Income = 0
-		comp.LastRevenue = 0
-		gs.state.ClearCompanyShares(company)
-		gs.state.ClearCompanyShorts(company)
-		reopened = true
-	}
+	reopened := exists && comp.Status == game.CompanyStatusLiquidated
 	newCorporation := !exists || reopened
 	// A repeated par that would change nothing is a no-op: the command must not
 	// re-log an entry (double-submitted par commands used to append a second
@@ -732,6 +723,30 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 				"%s needs $%d to open %s at par $%d (%d-share president certificate)",
 				president, certShares*par, company, par, certShares), false)
 		}
+	}
+	if !newCorporation && size > 0 && size != comp.ShareSize {
+		return game.NewResult(false, fmt.Sprintf(
+			"%s is already a %d-share corporation — re-par cannot change the size (use: %s float 0 %d before shares are sold, or M&A conversion)",
+			company, comp.ShareSize, company, size), false)
+	}
+	var lockEffects []string
+	if reopened {
+		// A liquidated corporation can start over at a fresh par. Re-open the
+		// shell as a new corporation: wipe the terminal state and any legacy
+		// records so the par (which now issues the IPO shares) starts clean.
+		comp.Status = ""
+		comp.Floated = false
+		comp.Cash = 0
+		comp.Escrow = 0
+		comp.Loans = 0
+		comp.InterestDue = 0
+		comp.President = ""
+		comp.Secure = false
+		comp.Operated = false
+		comp.Income = 0
+		comp.LastRevenue = 0
+		gs.state.ClearCompanyShares(company)
+		gs.state.ClearCompanyShorts(company)
 	}
 	if newCorporation {
 		// Paring a not-yet-floated company creates its record and issues its
@@ -758,10 +773,6 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		gs.state.AddCompany(comp)
 		gs.state.IssueInitialShares(comp)
 		lockEffects = gs.lockRoster()
-	} else if size > 0 && size != comp.ShareSize {
-		return game.NewResult(false, fmt.Sprintf(
-			"%s is already a %d-share corporation — re-par cannot change the size (use: %s float 0 %d before shares are sold, or M&A conversion)",
-			company, comp.ShareSize, company, size), false)
 	}
 	gs.setMarketPos(comp, idx)
 	comp.Par = par

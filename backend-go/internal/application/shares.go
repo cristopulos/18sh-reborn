@@ -74,6 +74,16 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
 	}
 
+	// F17 (18USA §11.2): a player who shorted this corporation in the current
+	// stock round may not purchase it — covering included — until the next
+	// stock round. This runs BEFORE the cover split below because a cover is
+	// also a purchase, and checkPurchaseLimits is skipped for a pure cover.
+	if buyerIsPlayer {
+		if msg := gs.shortPurchaseBan(buyer, company); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+	}
+
 	// H8a (engine g_1817#process_buy_shares): buying shares of a corporation
 	// the player is short in COVERS the short first. The covered shares cancel
 	// against the short position (the engine's `unshort` destroys the bought
@@ -320,6 +330,13 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s is a 2-share corporation — its shares are unsellable (convert or merge instead)", company), false)
 	}
 
+	// F20 (18USA §11.2, engine can_sell?): shares of a corporation sitting on
+	// a liquidation (0l/0c) or acquisition (0a) cell cannot be sold — the
+	// market has taken the stock out of trade.
+	if gs.onLiquidationOrAcquisition(comp) {
+		return game.NewResult(false, fmt.Sprintf("%s is on a liquidation/acquisition cell — its shares cannot be sold", company), false)
+	}
+
 	owned := gs.state.GetSharesHeld(seller, company)
 	if owned < count {
 		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", seller, owned, company, plural(owned, "share", "shares")), false)
@@ -390,6 +407,12 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
 
+	// F17 (18USA §11.2): a corporation in liquidation or acquisition can no
+	// longer be shorted — the borrowed share has no market to sell into.
+	if gs.onLiquidationOrAcquisition(comp) {
+		return game.NewResult(false, fmt.Sprintf("%s is in liquidation or acquisition — it cannot be shorted", company), false)
+	}
+
 	// 18USA rules: only 5- or 10-share corporations can be shorted.
 	if comp.ShareSize != 5 && comp.ShareSize != 10 {
 		return game.NewResult(false, fmt.Sprintf("Only 5- or 10-share companies can be shorted (%s has %d)", company, comp.ShareSize), false)
@@ -400,11 +423,12 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s has not operated yet — shorts require an operated company", company), false)
 	}
 
-	// 18USA rules (engine can_short?: `shorts < total_shares`): at most
-	// total_shares−1 open shorts company-wide — 4 for a 5-share corporation,
-	// 9 for a 10-share corporation.
+	// 18USA §11.2 (manual, the authority): "For 5- and 10-share companies, no
+	// more than five and ten shares may be sold short, respectively" — the cap
+	// is the share size itself (the engine's `shorts < total_shares` one-less
+	// bound is overridden by the printed rule).
 	openShorts := gs.state.GetShortCount(company)
-	maxShorts := comp.ShareSize - 1
+	maxShorts := comp.ShareSize
 	if openShorts+count > maxShorts {
 		return game.NewResult(false, fmt.Sprintf("%s already has %d open shorts (max %d for a %d-share company)", company, openShorts, maxShorts, comp.ShareSize), false)
 	}
@@ -433,6 +457,19 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	// shorter sold, and a later cover buys it back from the pool instead of
 	// consuming corporation stock.
 	gs.state.AddShares(game.PoolOwner, company, count)
+
+	// F17 (18USA §11.2): "A short sale is considered a sale, and thus a player
+	// who has shorted a company may not purchase a share of it for the
+	// remainder of the stock round." The marker is namespaced so the plain
+	// saleKey lookups (1830 no-rebuy, 1846 one bundle) can never read it.
+	// Written only for market variants — like sellShares — so tracker-mode
+	// short/cover bookkeeping is untouched.
+	if gs.rules().Market.Active() {
+		gs.state.SaleBundles[shortSaleKey(player, company)] = gs.roundToken()
+	}
+
+	// The manual rules that a short sale causes NO price movement — no market
+	// update here (18USA SaleModeNone would be a no-op anyway).
 
 	res := game.NewResult(true, fmt.Sprintf("%s shorts %d %s @ $%d", player, count, company, price), true)
 	res.Actor = player

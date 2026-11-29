@@ -59,6 +59,54 @@ func (gs *GameService) roundToken() string {
 
 func saleKey(player, company string) string { return player + "|" + company }
 
+// shortSaleKey namespaces the F17 short-sale marker inside SaleBundles. Only
+// shorts write it and only the short-purchase guard reads it, so the plain
+// saleKey consumers (1830 no-rebuy, 1846 one bundle) can never collide.
+func shortSaleKey(player, company string) string { return "short|" + saleKey(player, company) }
+
+// shortPurchaseBan returns the 18USA §11.2 prohibition message when the buyer
+// shorted the corporation in the current stock round, or "" when the purchase
+// is allowed. Covering is a purchase, so it is banned by the same message.
+func (gs *GameService) shortPurchaseBan(buyer, company string) string {
+	if !gs.rules().ShortsEnabled {
+		return ""
+	}
+	if gs.state.SaleBundles[shortSaleKey(buyer, company)] != gs.roundToken() {
+		return ""
+	}
+	return fmt.Sprintf("%s shorted %s this stock round — no purchase of it until the next stock round", buyer, company)
+}
+
+// onLiquidationOrAcquisition reports whether a corporation's token sits on a
+// liquidation or acquisition cell (F17/F20, 18USA §11.2 / engine can_sell?).
+//
+// MarketOps exposes the liquidation flag as CellZones.Close — the linear 0l
+// cell and a grid `c` cell — and the acquisition flag as CellZones.Acquisition
+// (0a). The tracker's documented liquidation markers are also honoured: RED
+// status (derived from 0l, or set manually before settlement) and, on a
+// single-row market, position 0 (the 0l cell; a grid's index 0 is an ordinary
+// corner cell, so it is never treated as liquidation).
+func (gs *GameService) onLiquidationOrAcquisition(comp *entity.Company) bool {
+	if comp == nil {
+		return false
+	}
+	if comp.Status == game.CompanyStatusRed {
+		return true
+	}
+	if comp.MarketPos == game.NotOnMarket {
+		return false
+	}
+	if comp.MarketPos == 0 && !gs.rules().Market.IsGrid() {
+		return true
+	}
+	ops := gs.rules().Ops()
+	if !ops.Valid() {
+		return false
+	}
+	zones := ops.Zones(comp.MarketPos)
+	return zones.Close || zones.Acquisition
+}
+
 // setMarketPos is the single place that moves a company on the market: it
 // keeps the derived broadcast row/col in sync for grid markets.
 func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
@@ -175,6 +223,16 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) str
 	if rules.Market.NoRebuySameSR {
 		if gs.state.SaleBundles[saleKey(buyer, company)] == gs.roundToken() {
 			return fmt.Sprintf("%s sold %s this stock round and cannot buy it back until the next stock round", buyer, company)
+		}
+	}
+
+	// F17 (18USA §11.2): a player who shorted this corporation in the current
+	// stock round may not purchase it — covering included — until the next SR.
+	// buyShares also calls this before the cover split, because the purchase
+	// limits below are skipped for a pure cover.
+	if rules.ShortsEnabled {
+		if msg := gs.shortPurchaseBan(buyer, company); msg != "" {
+			return msg
 		}
 	}
 

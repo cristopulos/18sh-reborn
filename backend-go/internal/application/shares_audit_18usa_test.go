@@ -150,6 +150,9 @@ func TestShortCoverOnBuy(t *testing.T) {
 	tc.Execute("Alice short 2 PRR @100")
 	tc.Assert().PlayerShorts("ALICE", "PRR", 2)
 
+	// F17 (§11.2): covering is a purchase, so it waits for the next stock round.
+	tc.Execute("next SR")
+
 	res := buyResult(t, "Alice buys 1 PRR @100 from PRR", tc)
 	tc.Assert().
 		PlayerShorts("ALICE", "PRR", 1).
@@ -197,7 +200,9 @@ func TestShortMintsBorrowedPoolShare(t *testing.T) {
 	}
 
 	// Cover: consumes the borrowed pool share; treasury and company cash are
-	// untouched — the cover money goes to the bank.
+	// untouched — the cover money goes to the bank. F17 (§11.2) moves the cover
+	// to the next stock round, because a short counts as a sale.
+	tc.Execute("next SR")
 	cashBefore := tc.State().Companies["PRR"].Cash
 	res = buyResult(t, "Alice buys 1 PRR @100 from PRR", tc)
 	if !strings.Contains(res.Message, "covers 1 PRR") {
