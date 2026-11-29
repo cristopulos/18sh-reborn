@@ -174,13 +174,47 @@ func TestParOutsideMarketVariant(t *testing.T) {
 	}
 }
 
-// TestValueBlockedOnMarket verifies `value` cannot override a market price.
-func TestValueBlockedOnMarket(t *testing.T) {
+// TestValueManualOverrideOnMarket verifies `value` is a manual override (user
+// ruling 2026-11-29): the requested price snaps DOWN to the nearest printed
+// market cell and the token moves there, so the position's consequences
+// (zones, sale prohibitions) follow the corrected price.
+func TestValueManualOverrideOnMarket(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
+	tc.Execute("banksize 12000")
+	tc.Execute("player Alice 2000")
 	tc.Execute("PRR par 100")
-	if tc.ExecuteSilent("PRR value 500") {
-		t.Error("value must be derived from the market in 18USA")
+	tc.Execute("PRR float 0 10")
+	tc.Execute("Alice buys 4 PRR @100 from PRR")
+
+	// Move up via dividend: $100 → $120.
+	tc.Execute("PRR revenue 200 dividend")
+	tc.Assert().CompanyValue("PRR", 120)
+
+	// Override snaps DOWN to the printed cell ($125 requested → $120).
+	if res := tc.Service().Execute(mustParse(t, "PRR value 125")); !res.Success {
+		t.Fatalf("manual value override rejected: %s", res.Message)
+	}
+	tc.Assert().CompanyValue("PRR", 120)
+
+	// Override down to $100, then the NEXT movement reads the corrected
+	// position: the same $200 payout lifts $100 → $120 (identical to a
+	// natural $100 position).
+	if res := tc.Service().Execute(mustParse(t, "PRR value 100")); !res.Success {
+		t.Fatalf("manual value override rejected: %s", res.Message)
+	}
+	tc.Assert().CompanyValue("PRR", 100)
+	tc.Execute("PRR revenue 200 dividend")
+	tc.Assert().CompanyValue("PRR", 120)
+
+	// Override onto the bottom of the row: $0 lands on the 0l cell and the
+	// position's rules (no selling on 0l) apply immediately.
+	if res := tc.Service().Execute(mustParse(t, "PRR value 0")); !res.Success {
+		t.Fatalf("manual value override rejected: %s", res.Message)
+	}
+	tc.Assert().CompanyValue("PRR", 0)
+	if tc.ExecuteSilent("Alice sells 1 PRR @0") {
+		t.Error("a company parked on the 0l cell must not allow sales")
 	}
 }
 

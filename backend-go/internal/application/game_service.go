@@ -602,9 +602,24 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
 
-	// When the market is active the price is derived from the market position.
+	// Manual override (user ruling 2026-11-29): the table is the authority
+	// when the tracker's logic and the game disagree, so the price is always
+	// manually adjustable. On a market variant with the company on the market
+	// the requested price snaps DOWN to the nearest printed cell and the
+	// token moves there — later movements and SR-end logic read the corrected
+	// position, not the stale one.
 	if gs.rules().Market.Active() && comp.MarketPos != game.NotOnMarket {
-		return game.NewResult(false, fmt.Sprintf("%s is on the stock market — its value is derived from the market position (use dividends, par, or pool sales to move it)", company), false)
+		ops := gs.rules().Ops()
+		if !ops.Valid() {
+			comp.SetValue(value)
+			return game.NewResult(true, fmt.Sprintf("%s value set to $%d", company, value), true)
+		}
+		pos, snapped := ops.SnapDown(value)
+		old := comp.Value
+		gs.setMarketPos(comp, pos)
+		comp.SetValue(snapped)
+		return game.NewResult(true, fmt.Sprintf("%s value manually set $%d → $%d (market position %d)",
+			company, old, snapped, pos), true)
 	}
 
 	comp.SetValue(value)
