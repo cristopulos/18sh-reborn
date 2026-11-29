@@ -570,3 +570,29 @@ func TestDoneUnpayableInterestForcesLiquidation(t *testing.T) {
 		t.Error("a force-liquidated corporation must not get a done flag")
 	}
 }
+
+// TestConsecutiveUndosReportEachRevertedCommand pins the undo REPORT (TUI
+// bug report 2026-11-29): several undos in a row must each name the command
+// THEY revert — not repeatedly the newest command (which is all the
+// preserved log's last non-undo entry could ever show).
+func TestConsecutiveUndosReportEachRevertedCommand(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("player Alice 600")
+	tc.Execute("player Bob 600")
+
+	first := tc.Service().Execute(mustParse(t, "undo"))
+	if !first.Success || first.Message != "Undone: BOB add player" {
+		t.Fatalf("first undo message = %q, want %q", first.Message, "Undone: BOB add player")
+	}
+	if tc.Service().GetState().Players["BOB"] != nil {
+		t.Error("first undo must revert Bob's addition")
+	}
+
+	second := tc.Service().Execute(mustParse(t, "undo"))
+	if !second.Success || second.Message != "Undone: ALICE add player" {
+		t.Fatalf("second undo message = %q, want %q", second.Message, "Undone: ALICE add player")
+	}
+	if tc.Service().GetState().Players["ALICE"] != nil {
+		t.Error("second undo must revert Alice's addition")
+	}
+}

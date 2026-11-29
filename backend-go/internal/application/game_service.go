@@ -44,7 +44,7 @@ func NewGameService(gameName string, gameVariant string, repo StateRepository) *
 	// Undo snapshots are full State clones; cap the stack so long sessions
 	// cannot grow memory without bound (oldest undo steps are dropped).
 	history := game.NewHistory(game.MaxUndoHistory)
-	history.Push(state)
+	history.Push(state, "")
 
 	return &GameService{
 		state:   state,
@@ -63,7 +63,7 @@ func LoadGame(gameName string, repo StateRepository) (*GameService, error) {
 	// Undo snapshots are full State clones; cap the stack so long sessions
 	// cannot grow memory without bound (oldest undo steps are dropped).
 	history := game.NewHistory(game.MaxUndoHistory)
-	history.Push(state)
+	history.Push(state, "")
 
 	return &GameService{
 		state:   state,
@@ -99,29 +99,28 @@ func (gs *GameService) Undo() *game.Result {
 	// Discard the current (post-command) state; the snapshot beneath it
 	// becomes both the restored state and the new top of the stack, so
 	// repeated undos keep walking back to the initial state.
-	gs.history.Pop()
+	_, reverted, ok := gs.history.Pop()
 	prevSnapshot, ok := gs.history.Peek()
 	if !ok {
 		return game.NewResult(false, "Undo failed", false)
 	}
 
-	// The log is a history of what was commanded, not a state snapshot:
-	// undo carries the current log forward instead of rewinding it. Label the
-	// undo entry with what it reverted so the frontend history shows it.
-	preservedLog := gs.state.Log
-	undone := "previous command"
-	for i := len(preservedLog) - 1; i >= 0; i-- {
-		if !strings.EqualFold(preservedLog[i].Command, string(game.CmdUndo)) {
-			undone = undoneAction(preservedLog[i])
-			break
-		}
+	// The popped snapshot's label names the command this undo reverts: the
+	// stack records the command at push time. The log cannot answer this —
+	// it is preserved forward across undos, so its newest non-undo entry
+	// stays the same no matter how many undos follow.
+	undone := reverted
+	if undone == "" {
+		undone = "previous command"
 	}
 
 	// Clone before handing the snapshot out: it stays on the stack as the
 	// target of the next undo, so the working state must not alias it
 	// (the next command would otherwise mutate the historical snapshot).
+	// The log is a history of what was commanded, not a state snapshot —
+	// it is carried forward, not rewound.
 	restored := prevSnapshot.Clone()
-	restored.Log = preservedLog
+	restored.Log = gs.state.Log
 
 	gs.state = restored
 	// Direct Undo() calls (TUI) bypass the Execute choke point; re-derive the
@@ -157,7 +156,7 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 		// on top); re-pushing here would insert a duplicate of the restored
 		// state and make the next undo a no-op.
 		if cmd.Type != game.CmdUndo {
-			gs.history.Push(gs.state)
+			gs.history.Push(gs.state, undoLabel(cmd, result))
 		}
 		if saveErr := gs.Save(); saveErr != nil {
 			result.Message += fmt.Sprintf(" | save FAILED: %v", saveErr)
@@ -192,6 +191,16 @@ func undoneAction(entry game.LogEntry) string {
 		return entry.Actor + " " + label
 	}
 	return label
+}
+
+// undoLabel names a command for the undo stack: the same "actor action"
+// form the undo report uses, captured at push time so each later undo can
+// name the command it actually reverts.
+func undoLabel(cmd *game.Command, result *game.Result) string {
+	return undoneAction(game.LogEntry{
+		Command: string(cmd.Type),
+		Actor:   commandActor(cmd, result),
+	})
 }
 
 // commandActor derives the acting player/company from the command params.
