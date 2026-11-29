@@ -127,7 +127,9 @@ func (gs *GameService) Undo() *game.Result {
 	// loan block from the restored snapshot.
 	gs.state.RefreshLoanState()
 	if saveErr := gs.Save(); saveErr != nil {
-		result := game.NewResult(true, fmt.Sprintf("Undone: %s | save FAILED: %v", undone, saveErr), true)
+		// The in-memory revert succeeded but nothing persisted — surface the
+		// failure instead of silently reporting a safe undo.
+		result := game.NewResult(false, fmt.Sprintf("Undone: %s | save FAILED: %v", undone, saveErr), true)
 		return result
 	}
 
@@ -159,6 +161,10 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 			gs.history.Push(gs.state, undoLabel(cmd, result))
 		}
 		if saveErr := gs.Save(); saveErr != nil {
+			// The command applied in memory (and is undoable), but the state
+			// did not persist — report the command as failed so the user
+			// never walks away believing the save is safe.
+			result.Success = false
 			result.Message += fmt.Sprintf(" | save FAILED: %v", saveErr)
 		}
 	}

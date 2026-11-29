@@ -664,14 +664,13 @@ func (a *App) suggestColoredCompany(name string) {
 
 // resetToGameSelector returns to the game selector screen
 func (a *App) resetToGameSelector() {
-	// Clear game state
+	// Clear game state. Keep the injected repository and hub: the /ws handler
+	// is bound to the original hub's ServeWs (re-registering would panic and
+	// the replacement would never be started), and a fresh repository would
+	// ignore the configured data directory. Both read/write the data dir on
+	// every call, so nothing goes stale by reusing them.
 	a.service = nil
 	a.gameLoaded = false
-
-	// Create new repository and hub for fresh state
-	repo := persistence.NewRepository("data")
-	a.repo = repo
-	a.hub = websocket.NewHub(repo)
 
 	// Rebuild pages with game selector
 	pages := tview.NewPages()

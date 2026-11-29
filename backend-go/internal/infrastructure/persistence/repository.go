@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 )
 
 // gameNamePattern constrains saved-game names: alphanumerics, space,
@@ -40,6 +41,10 @@ func (r *Repository) fileNameFor(gameName string) (string, error) {
 // Repository handles game persistence
 type Repository struct {
 	dataDir string
+	// mu guards against concurrent use: the WebSocket hub loads and caches
+	// game states from its own goroutine while the TUI saves after every
+	// command. Save/Delete take the write lock, Load/ListGames the read lock.
+	mu sync.RWMutex
 }
 
 // NewRepository creates a new repository
@@ -47,10 +52,15 @@ func NewRepository(dataDir string) *Repository {
 	return &Repository{dataDir: dataDir}
 }
 
-// Save persists a game state atomically: the JSON is written to a temp
-// file, fsynced, then renamed onto the final name so a crash can never
-// leave a truncated save behind.
+// Save persists a game state atomically: the JSON is written to a unique
+// temp file, fsynced, then renamed onto the final name so a crash can never
+// leave a truncated save behind. The temp name is unique per call so
+// concurrent saves (or a second process on the same data dir) never race on
+// a shared .tmp path.
 func (r *Repository) Save(state *game.State) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	if err := os.MkdirAll(r.dataDir, 0755); err != nil {
 		return err
 	}
@@ -65,12 +75,17 @@ func (r *Repository) Save(state *game.State) error {
 		return err
 	}
 
-	tmp := filename + ".tmp"
-	tmpFile, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	tmpFile, err := os.CreateTemp(r.dataDir, filepath.Base(filename)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := tmpFile.Name()
 
+	if err := tmpFile.Chmod(0644); err != nil {
+		tmpFile.Close()
+		os.Remove(tmp)
+		return err
+	}
 	if _, err := tmpFile.Write(data); err != nil {
 		tmpFile.Close()
 		os.Remove(tmp)
@@ -95,6 +110,9 @@ func (r *Repository) Save(state *game.State) error {
 
 // Load retrieves a game state
 func (r *Repository) Load(gameName string) (*game.State, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	filename, err := r.fileNameFor(gameName)
 	if err != nil {
 		return nil, err
@@ -120,6 +138,9 @@ func (r *Repository) Load(gameName string) (*game.State, error) {
 // sanitized game name are listed, so stray temp or junk files never leak
 // into the game list.
 func (r *Repository) ListGames() ([]string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	// Ensure data directory exists
 	if err := os.MkdirAll(r.dataDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create data directory: %w", err)
@@ -146,6 +167,9 @@ func (r *Repository) ListGames() ([]string, error) {
 
 // Delete removes a saved game
 func (r *Repository) Delete(gameName string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	filename, err := r.fileNameFor(gameName)
 	if err != nil {
 		return err

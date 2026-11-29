@@ -1,6 +1,6 @@
 // websocket.ts - WebSocket client for connecting to backend
 
-import { gameState, connectionStatus, errorMessage, gamesList } from './stores';
+import { gameState, connectionStatus, errorMessage } from './stores';
 import type { WebSocketMessage, GameState } from './types';
 
 export class GameWebSocketClient {
@@ -88,9 +88,6 @@ export class GameWebSocketClient {
       case 'state':
         gameState.set(message.payload as GameState);
         break;
-      case 'games_list':
-        gamesList.set(message.payload as string[]);
-        break;
       case 'connected':
         console.log('Server:', message.payload);
         break;
@@ -157,9 +154,5 @@ export class GameWebSocketClient {
     } else {
       this.messageQueue.push(message);
     }
-  }
-
-  requestGamesList(): void {
-    this.send(JSON.stringify({ type: 'list_games', payload: null }));
   }
 }

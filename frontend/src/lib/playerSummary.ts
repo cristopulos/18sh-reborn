@@ -70,7 +70,7 @@ export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
 
       // Legacy short positions arrive as negative counts. A legacy negative
       // count that also appears in `shorts` is skipped here — its liability is
-      // subtracted below exactly once (same dedupe as collectShortPositions).
+      // subtracted below exactly once (this is the only short-dedupe path).
       if (count < 0 && legacyCovered.has(`${share.owner}|${share.company}`)) continue;
 
       shareValue += company.value * count;

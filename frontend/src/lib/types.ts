@@ -107,49 +107,6 @@ export interface RulesProfile {
   shareSizes?: number[];
 }
 
-/** 1846 private draft: remaining privates plus who took the others. */
-export interface DraftPrivate {
-  id: string;
-  name: string;
-  face: number;
-  income: number;
-}
-
-export interface DraftState {
-  available: DraftPrivate[];
-  /** private id → player name */
-  takenBy: Record<string, string>;
-}
-
-/**
- * Raw private-company card as broadcast inside the engine's `draft` state
- * (Phase F3). Shape mirrors backend PrivateCompany; every field is optional
- * because the frontend only displays what is present.
- */
-export interface DraftPrivateCard {
-  name?: string;
-  fullName?: string;
-  faceValue?: number;
-  revenue?: number;
-  owner?: string;
-  soldFor?: number;
-  treasury?: number;
-  closed?: boolean;
-}
-
-/** Live draft state from the engine (`State.draft`). */
-export interface DraftProgressState {
-  active?: boolean;
-  order?: string[];
-  turnIndex?: number;
-  deck?: DraftPrivateCard[];
-  visible?: DraftPrivateCard[];
-  passes?: number;
-  lastCard?: string;
-  lastCardPrice?: number;
-  cycle?: number;
-}
-
 export interface Player {
   name: string;
   cash: number;
@@ -192,6 +149,10 @@ export interface Company {
   textColor?: string;
   /** True once the corporation finished its actions for the current OR (cleared by `next OR`). Optional — old payloads omit it. */
   done?: boolean;
+  /** True once the IPO float has been completed. Optional — old payloads omit it. */
+  floated?: boolean;
+  /** State.MarketClock value when the corporation took its current market position (operating-order seniority). Optional — 0/absent on legacy saves. */
+  marketSince?: number;
 }
 
 export interface Share {
@@ -253,20 +214,24 @@ export interface GameState {
   loansTaken?: number;
   /** Current interest rate per loan, in currency units. Optional. */
   interestRate?: number;
+  /** Per-loan interest rate frozen at the start of the current OR (0/absent = not frozen). Optional. */
+  orInterestRate?: number;
   /** True once the game has ended (backend freezes commands). Optional. */
   gameOver?: boolean;
   /** Final net worth per player name; only present when gameOver. Optional. */
   finalScores?: Record<string, number>;
+  /** True once the variant froze at the first game action. Optional — old payloads omit it. */
+  variantLocked?: boolean;
+  /** True once a corporation's price landed on an endgame cell. Optional. */
+  endgame?: boolean;
+  /** Round token ("SR3") in which a player sold a company (1830 no-rebuy / 1846 must-sell-in-blocks). Optional. */
+  saleBundles?: Record<string, string>;
   /** Resolved per-variant ruleset summary. Optional — old payloads omit it (tracker mode). */
   rulesProfile?: RulesProfile;
   /** Loan pool + rate track from the engine. Optional — old payloads render no loan UI. */
   loanState?: LoanState;
   /** Resolved stock-market layout (single row for linear markets). Optional — omitted without a market. */
   marketLayout?: MarketLayout;
-  /** Private-draft state (1846). Optional — present only while a draft is on. */
-  draftState?: DraftState;
-  /** Engine draft state (1846, Phase F3): visible/deck cards while the draft runs. Optional. */
-  draft?: DraftProgressState;
   roundingMethod: RoundingMethod;
   companyCredits: boolean;
   sharesToBank: boolean;
@@ -278,6 +243,8 @@ export interface GameState {
   activeCompany?: string;
   /** Operating order frozen at `next OR` (price desc → market position desc → name); not re-sorted mid-round. Optional — may still carry the previous OR's queue during a stock round. */
   orQueue?: string[];
+  /** Monotonic counter of market-position occupations; pairs with Company.marketSince for seniority. Optional. */
+  marketClock?: number;
   /** Player to highlight next in the stock round. Set on `next SR`, advanced by player actions. */
   nextSRPlayer?: string;
 }
@@ -285,11 +252,4 @@ export interface GameState {
 export interface WebSocketMessage {
   type: 'state' | 'error' | 'connected' | 'games_list';
   payload: GameState | string | string[];
-}
-
-export interface PlayerValue {
-  name: string;
-  cash: number;
-  shares: number;
-  total: number;
 }

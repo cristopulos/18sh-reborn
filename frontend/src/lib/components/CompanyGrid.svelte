@@ -126,11 +126,6 @@
 
   let loanState = $derived($gameState?.loanState ?? null);
 
-  // The engine broadcasts `floated` on every company, but the shared frontend
-  // Company type predates it; read it defensively instead of widening types.ts
-  // in this change.
-  type CompanyWithFloat = Company & { floated?: boolean };
-
   /**
    * Floated = the engine finished the IPO float. The authoritative `floated`
    * flag matters here: `par` already places the token on the market cell while
@@ -139,7 +134,7 @@
    * position are only fallbacks for payloads that omit the flag.
    */
   function isFloated(company: Company): boolean {
-    const floated = (company as CompanyWithFloat).floated;
+    const floated = company.floated;
     if (typeof floated === 'boolean') return floated;
     if (company.operated === true) return true;
     const cell = company.marketCell;
