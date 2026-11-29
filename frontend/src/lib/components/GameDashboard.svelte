@@ -276,8 +276,10 @@
               <span class="loan-meter-rate">
                 {currency}{loanState.rate}<span class="loan-meter-per">/loan</span>
               </span>
-              {#if loanState.loansToNextRate <= 0}
+              {#if loanState.loansToNextRate <= 0 && loanState.nextRate <= loanState.rate}
                 <span class="loan-meter-next is-cap">AT CAP</span>
+              {:else if loanState.loansToNextRate <= 0}
+                <span class="loan-meter-next" class:is-warn={true}>next {currency}{loanState.nextRate}</span>
               {:else}
                 <span
                   class="loan-meter-next"
@@ -353,8 +355,10 @@
                   <span class="loan-rate-value">{currency}{loanState.rate}</span>
                   <span class="loan-rate-caption">per loan</span>
                 </span>
-                {#if loanState.loansToNextRate <= 0}
+                {#if loanState.loansToNextRate <= 0 && loanState.nextRate <= loanState.rate}
                   <span class="loan-next is-cap">AT CAP</span>
+                {:else if loanState.loansToNextRate <= 0}
+                  <span class="loan-next" class:is-warn={true}>next {currency}{loanState.nextRate}</span>
                 {:else}
                   <span
                     class="loan-next"

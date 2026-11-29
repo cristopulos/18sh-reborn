@@ -88,6 +88,15 @@ export const phaseEMockState: GameState = {
   certCounts: { Alice: 7, Bob: 17 },
   loansTaken: 5,
   interestRate: 5,
+  // The engine's derived loan snapshot (state.RefreshLoanState): 5 loans taken
+  // at 4 players → first bracket exactly exhausted, next rate $10.
+  loanState: {
+    poolSize: 70,
+    rate: 5,
+    nextRate: 10,
+    loansToNextRate: 0,
+    brackets: [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70],
+  },
   companies: {
     PRR: {
       name: 'PRR', cash: 200, value: 100, shareSize: 10, income: 0, lastRevenue: 0,
@@ -120,6 +129,15 @@ export const gameOverMockState: GameState = {
     Carol: { name: 'Carol', cash: 0, income: 0, color: '#16a085', bankrupt: true },
   },
   finalScores: { Alice: 4200, Bob: 5100, Carol: 0 },
+};
+
+/** A bankrupt player during a live game: the players table grays the row out. */
+export const bankruptMockState: GameState = {
+  ...phaseEMockState,
+  players: {
+    ...phaseEMockState.players,
+    Carol: { name: 'Carol', cash: 0, income: 0, color: '#16a085', bankrupt: true },
+  },
 };
 
 /** 18USA M&A round: dashboard badge and log separators must spell it "M&A". */

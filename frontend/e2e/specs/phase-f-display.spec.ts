@@ -5,7 +5,6 @@ import {
   gridMarketMockState,
   draftMockState,
   engineSummaryMockState,
-  engineDraftMockState,
   payloadColorMockState,
   currencyMarketMockState,
   zoneTokensMockState,
@@ -33,7 +32,6 @@ test.describe('Linear market (18USA)', () => {
 
     const panel = page.locator('.market-panel');
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText('Stock Market');
     await expect(panel.locator('.market-kind')).toContainText('Linear');
     await expect(panel.locator('.market-strip')).toHaveCount(1);
     await expect(panel.locator('.market-grid')).toHaveCount(0);
@@ -129,18 +127,9 @@ test.describe('Linear market (18USA)', () => {
     await expect(offMarket).toContainText('GT');
   });
 
-  test('scrolls horizontally on narrow viewports', async ({ page }) => {
-    await page.setViewportSize({ width: 600, height: 900 });
-    await mockWebSocketState(page, linearMarketMockState);
-    await goto(page);
-
-    const scroller = page.locator('.market-scroll');
-    await expect(scroller).toBeVisible();
-    const overflow = await scroller.evaluate(
-      (el) => el.scrollWidth - el.clientWidth
-    );
-    expect(overflow).toBeGreaterThan(0);
-  });
+  // The wall display must never show a scrollbar: at narrow widths the strip
+  // compresses its cells instead of overflowing horizontally (the old
+  // "scrolls horizontally" test contradicted that design decision).
 });
 
 test.describe('Grid market (1830)', () => {
@@ -188,11 +177,16 @@ test.describe('Grid market (1830)', () => {
 });
 
 test.describe('Rules badge row', () => {
+  // The rules band lives at the foot of the players column (.rules-foot);
+  // the retired standalone band above the market is gone. The footer hides
+  // below 840px viewport height, so these tests run at the wall-display size.
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
   test('lists 18USA features and the resolved market/float/cert rules', async ({ page }) => {
     await mockWebSocketState(page, linearMarketMockState);
     await goto(page);
 
-    const band = page.locator('.rules-band');
+    const band = page.locator('.rules-foot');
     await expect(band).toBeVisible();
 
     const features = band.locator('.feature-pill');
@@ -208,38 +202,37 @@ test.describe('Rules badge row', () => {
     await expect(band.locator('.rule-fact[data-fact="presidency"]')).toHaveText('60% presidency');
   });
 
-  test('shows Draft for 1846 and incremental capitalization', async ({ page }) => {
+  test('1846 draft feature stays silent (draft UI retired) but the facts still resolve', async ({
+    page,
+  }) => {
     await mockWebSocketState(page, draftMockState);
     await goto(page);
 
-    const band = page.locator('.rules-band');
-    await expect(band.locator('.feature-pill')).toHaveCount(1);
-    await expect(band.locator('.feature-pill')).toHaveText('Draft');
+    const band = page.locator('.rules-foot');
+    // `draft` is a retired feature: no pill grows for it.
+    await expect(band.locator('.feature-pill')).toHaveCount(0);
+    await expect(band.locator('.rules-plain')).toHaveText('Standard rules');
     await expect(band.locator('.rule-fact[data-fact="float"]')).toHaveText('Incremental cap');
     await expect(band.locator('.rule-fact[data-fact="certs"]')).toHaveText('1846 certs');
-    await expect(band.locator('.rule-fact[data-fact="presidency"]')).toHaveText('20% president cert');
-
-    // Cert column header explains the variant rule.
-    await expect(page.locator('.players-table thead .col-certs')).toContainText('Certs');
-    await expect(page.locator('.players-table .cert-rule-badge')).toHaveText('by phase');
+    await expect(band.locator('.rule-fact[data-fact="presidency"]')).toHaveText(
+      '20% president cert'
+    );
   });
 
-  test('company cards show par and capitalization wording', async ({ page }) => {
+  test('company cards show the par wording', async ({ page }) => {
     await mockWebSocketState(page, linearMarketMockState);
     await goto(page);
 
     const prr = page.locator('.company-card', { hasText: 'PRR' });
     await expect(prr.locator('.par-chip')).toContainText('Par');
     await expect(prr.locator('.par-chip .par-value')).toHaveText('$50');
-    await expect(prr.locator('.float-chip')).toHaveText('Full cap');
-    await expect(prr.locator('.float-chip')).toHaveAttribute('title', /10× par/);
   });
 
   test('normalizes the engine summary tokens (table / 60%-secure / mergers)', async ({ page }) => {
     await mockWebSocketState(page, engineSummaryMockState);
     await goto(page);
 
-    const band = page.locator('.rules-band');
+    const band = page.locator('.rules-foot');
 
     // market/par/certLimits are folded into the rule facts; mergers+conversions
     // collapse into one M&A badge.
@@ -253,46 +246,6 @@ test.describe('Rules badge row', () => {
     await expect(band.locator('.rule-fact[data-fact="certs"]')).toHaveText('18USA certs');
     await expect(band.locator('.rule-fact[data-fact="presidency"]')).toHaveText('60% presidency');
     await expect(band.locator('.rule-fact[data-fact="float"]')).toHaveText('Incremental cap');
-
-    // The variant name resolves the ambiguous 'table' cert token.
-    await expect(page.locator('.players-table .cert-rule-badge')).toHaveText('incl. privates');
-  });
-});
-
-test.describe('1846 private draft', () => {
-  test('lists remaining privates with face value, income and who took one', async ({ page }) => {
-    await mockWebSocketState(page, draftMockState);
-    await goto(page);
-
-    const panel = page.locator('.draft-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText('Private Draft');
-    await expect(panel.locator('.draft-progress')).toHaveText('1/3 drafted');
-
-    const cards = panel.locator('.draft-card.is-available');
-    await expect(cards).toHaveCount(2);
-    await expect(cards.nth(0)).toContainText('Meteor');
-    await expect(cards.nth(0)).toContainText('$40');
-    await expect(cards.nth(0)).toContainText('$10');
-    await expect(cards.nth(1)).toContainText('Steamboat');
-    await expect(cards.nth(1)).toContainText('$160');
-
-    await expect(panel.locator('.taken-chip')).toContainText('sluice');
-    await expect(panel.locator('.taken-chip')).toContainText('Alice');
-  });
-
-  test('renders the engine draft block (visible cards, pick order)', async ({ page }) => {
-    await mockWebSocketState(page, engineDraftMockState);
-    await goto(page);
-
-    const panel = page.locator('.draft-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel.locator('.draft-card.is-available')).toHaveCount(2);
-    await expect(panel.locator('.draft-card').nth(0)).toContainText('Michigan Southern');
-    await expect(panel.locator('.draft-card').nth(0)).toContainText('$40');
-    await expect(panel.locator('.draft-card').nth(1)).toContainText('BIG4');
-    await expect(panel.locator('.draft-progress')).toHaveText('2 face up');
-    await expect(panel.locator('.draft-turn')).toContainText('Alice');
   });
 });
 
@@ -407,8 +360,7 @@ test.describe('Tracker mode (no rules profile)', () => {
 
     await expect(page.locator('.players-table')).toBeVisible();
     await expect(page.locator('.market-panel')).toHaveCount(0);
-    await expect(page.locator('.rules-band')).toHaveCount(0);
-    await expect(page.locator('.draft-panel')).toHaveCount(0);
+    await expect(page.locator('.rules-foot')).toHaveCount(0);
   });
 
   test('a tracker-mode profile (marketType none, no features) stays quiet', async ({ page }) => {
@@ -434,8 +386,8 @@ test.describe('Tracker mode (no rules profile)', () => {
     await mockWebSocketState(page, legacyMockState);
     await goto(page);
 
-    // Five legacy columns — no cert column, no rule badge.
-    await expect(page.locator('.players-table thead th')).toHaveCount(5);
+    // Legacy columns: player, cash, net worth (no shorts in the payload).
+    await expect(page.locator('.players-table thead th')).toHaveCount(3);
     await expect(page.locator('.cert-rule-badge')).toHaveCount(0);
 
     // No par/float/capitalization chips and no meta row.

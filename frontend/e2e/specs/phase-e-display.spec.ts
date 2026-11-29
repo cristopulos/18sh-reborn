@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   phaseEMockState,
   gameOverMockState,
+  bankruptMockState,
   maMockState,
   legacyMockState,
   mockWebSocketState,
@@ -64,16 +65,16 @@ test.describe('Company loans & status', () => {
     await mockWebSocketState(page, phaseEMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    // PRR: loans + explicit interestDue from the backend.
+    // PRR: loans + explicit interestDue from the backend (debt-row format).
     const prrLoans = page.locator('.company-card', { hasText: 'PRR' }).locator('.company-loans');
     await expect(prrLoans).toBeVisible();
-    await expect(prrLoans).toContainText('Loans:');
     await expect(prrLoans.locator('.loan-count')).toHaveText('3');
-    await expect(prrLoans).toContainText('Interest due $15');
+    await expect(prrLoans.locator('.loans-amount')).toContainText('$15');
+    await expect(prrLoans.locator('.loans-amount')).toContainText('due');
 
     // SP: no interestDue → derived from state.interestRate (2 × $5).
     const spLoans = page.locator('.company-card', { hasText: 'SP' }).locator('.company-loans');
-    await expect(spLoans).toContainText('Interest due $10');
+    await expect(spLoans.locator('.loans-amount')).toContainText('$10');
 
     // NYC has no loans → no loans row.
     await expect(
@@ -113,68 +114,96 @@ test.describe('Company loans & status', () => {
 });
 
 test.describe('Certificate limits', () => {
-  test('shows cert counts as held/limit and flags over-limit players', async ({ page }) => {
+  test('shows cert counts as a held/limit badge and flags over-limit players', async ({
+    page,
+  }) => {
     await mockWebSocketState(page, phaseEMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.players-table thead .col-certs')).toHaveText('Certs');
-
+    // Certificates are a compact badge beside the name, not a table column.
     const alice = page.locator('.players-table .player-row', { hasText: 'Alice' });
-    await expect(alice.locator('.certs-value')).toHaveText('7/16');
-    await expect(alice.locator('.certs-value')).not.toHaveClass(/is-over-limit/);
+    await expect(alice.locator('.cert-badge')).toHaveText('7/16');
+    await expect(alice.locator('.cert-badge')).not.toHaveClass(/is-over/);
 
     const bob = page.locator('.players-table .player-row', { hasText: 'Bob' });
-    await expect(bob.locator('.certs-value')).toHaveText('17/16');
-    await expect(bob.locator('.certs-value')).toHaveClass(/is-over-limit/);
-    // Warning color, not the default grey.
-    await expect(bob.locator('.certs-value')).toHaveCSS('color', 'rgb(231, 76, 60)');
+    await expect(bob.locator('.cert-badge')).toHaveText('17/16');
+    await expect(bob.locator('.cert-badge')).toHaveClass(/is-over/);
   });
 
-  test('hides the cert column entirely when certLimit is absent (legacy payload)', async ({
+  test('hides the cert badge entirely when certLimit is absent (legacy payload)', async ({
     page,
   }) => {
     await mockWebSocketState(page, legacyMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
     await expect(page.locator('.players-table')).toBeVisible();
-    await expect(page.locator('.col-certs')).toHaveCount(0);
-    // Five legacy columns only.
-    await expect(page.locator('.players-table thead th')).toHaveCount(5);
+    await expect(page.locator('.cert-badge')).toHaveCount(0);
+    // Legacy table keeps its three columns: player, cash, net worth.
+    await expect(page.locator('.players-table thead th')).toHaveCount(3);
   });
 
-  test('hides the cert column when certLimit is 0', async ({ page }) => {
+  test('hides the cert badge when certLimit is 0', async ({ page }) => {
     await mockWebSocketState(page, { ...phaseEMockState, certLimit: 0 });
     await page.goto('/?game=LogTestGame&port=9998');
 
     await expect(page.locator('.players-table')).toBeVisible();
-    await expect(page.locator('.col-certs')).toHaveCount(0);
+    await expect(page.locator('.cert-badge')).toHaveCount(0);
   });
 });
 
-test.describe('Bank row: loans & interest rate', () => {
-  test('shows loans taken against the 70-loan pool and the interest rate', async ({ page }) => {
+test.describe('Bank total & loan meter', () => {
+  test('shows the bank total in the header and the live interest rate', async ({ page }) => {
     await mockWebSocketState(page, phaseEMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    const bankStats = page.locator('.bank-stats');
-    await expect(bankStats).toContainText('Bank: $12,000');
-    await expect(bankStats.locator('.loans-stat')).toHaveText('Loans taken: 5/70');
-    await expect(bankStats.locator('.interest-stat')).toHaveText('Interest rate: $5');
+    // The header carries the bank total (bankSize minus money held by players
+    // and companies: 12000 − 600 − 450 − 200 − 80) and the per-loan rate; the
+    // loan pool ladder lives in the players column (pool totals are
+    // deliberately not rendered — the bracket tiles show remaining counts).
+    await expect(page.locator('.hstat-bank')).toContainText('Bank $10,670');
+    await expect(page.locator('.loan-meter-rate')).toHaveText('$5/loan');
+
+    const panel = page.locator('.loan-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.loan-rate-value')).toHaveText('$5');
+    // 4 players: 14 brackets (5..70, step 5).
+    await expect(panel.locator('.loan-bracket')).toHaveCount(14);
+    // 5 loans taken: bracket 1 exhausted, bracket 2 is the active one.
+    await expect(panel.locator('.loan-bracket.is-exhausted')).toHaveCount(1);
+    await expect(panel.locator('.loan-bracket.is-active')).toHaveCount(1);
   });
 
-  test('uses a 76-loan pool at 5+ players', async ({ page }) => {
-    await mockWebSocketState(page, { ...phaseEMockState, playerCount: 5 });
+  test('uses the 4-then-6 bracket ladder at 5+ players (pool stays 70)', async ({ page }) => {
+    await mockWebSocketState(page, {
+      ...phaseEMockState,
+      playerCount: 5,
+      loanState: {
+        poolSize: 70,
+        rate: 10,
+        nextRate: 15,
+        loansToNextRate: 5,
+        brackets: [4, 10, 16, 22, 28, 34, 40, 46, 52, 58, 64, 70],
+      },
+    });
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.bank-stats .loans-stat')).toHaveText('Loans taken: 5/76');
+    // Engine audit: the pool is 70 loans at every player count — the
+    // EXTENDED_* constants suggesting 76 are defined but unused in the engine.
+    await expect(page.locator('.loan-meter-rate')).toHaveText('$10/loan');
+    await expect(page.locator('.loan-bracket')).toHaveCount(12);
+    // 5 loans taken: the 4-loan first bracket is drained, bracket 2 is active.
+    await expect(page.locator('.loan-bracket.is-exhausted')).toHaveCount(1);
+    await expect(page.locator('.loan-bracket.is-active')).toHaveCount(1);
   });
 
-  test('legacy payload shows the bank row unchanged', async ({ page }) => {
+  test('legacy payload shows the bank total but no loan meter', async ({ page }) => {
     await mockWebSocketState(page, legacyMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.bank-info')).toHaveText('Bank: $12,000');
-    await expect(page.locator('.bank-stat')).toHaveCount(0);
+    // Legacy: bankSize minus player/company cash (12000 − 600 − 450 − 200).
+    await expect(page.locator('.hstat-bank')).toContainText('Bank $10,750');
+    await expect(page.locator('.loan-meter')).toHaveCount(0);
+    await expect(page.locator('.loan-panel')).toHaveCount(0);
   });
 });
 
@@ -195,59 +224,61 @@ test.describe('M&A round', () => {
 });
 
 test.describe('Game over', () => {
-  test('renders the final-scores table sorted desc with a winner crown', async ({ page }) => {
+  test('renders the final-scores list sorted desc with a winner crown', async ({ page }) => {
     await mockWebSocketState(page, gameOverMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    const band = page.locator('.game-over-band');
-    await expect(band).toBeVisible();
-    await expect(band).toContainText('Final scores');
+    // The players zone switches to a final-scores list.
+    const list = page.locator('.final-list');
+    await expect(list).toBeVisible();
 
-    const rows = band.locator('.final-row');
+    const rows = list.locator('.final-row');
     await expect(rows).toHaveCount(3);
 
     // Sorted highest net worth first.
-    await expect(rows.nth(0).locator('.final-name')).toHaveText('Bob');
-    await expect(rows.nth(1).locator('.final-name')).toHaveText('Alice');
-    await expect(rows.nth(2).locator('.final-name')).toHaveText('Carol');
+    await expect(rows.nth(0).locator('.final-name')).toContainText('Bob');
+    await expect(rows.nth(1).locator('.final-name')).toContainText('Alice');
+    await expect(rows.nth(2).locator('.final-name')).toContainText('Carol');
 
-    // Winner row: crown + gold highlight, and only one of them.
+    // Winner row: crown + winner class, and only one of them.
     await expect(rows.nth(0)).toHaveClass(/is-winner/);
-    await expect(rows.nth(0).locator('.winner-crown')).toBeVisible();
-    await expect(band.locator('.final-row.is-winner')).toHaveCount(1);
-    await expect(rows.nth(0).locator('.net-worth')).toHaveText('$5,100');
-
-    // Cash + shares net worth columns from the payload.
-    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('$450');
-    await expect(rows.nth(1)).toContainText('$4,200');
+    await expect(rows.nth(0).locator('.final-rank')).toHaveText('👑');
+    await expect(list.locator('.final-row.is-winner')).toHaveCount(1);
+    await expect(rows.nth(0).locator('.final-net')).toHaveText('$5,100');
+    await expect(rows.nth(1).locator('.final-net')).toHaveText('$4,200');
   });
 
-  test('hides the round badge and marks the game final', async ({ page }) => {
+  test('hides the round badge, marks the game final and renames the players zone', async ({
+    page,
+  }) => {
     await mockWebSocketState(page, gameOverMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
-    await expect(page.locator('.game-over-band')).toBeVisible();
+    await expect(page.locator('.final-list')).toBeVisible();
     await expect(page.locator('.round-badge')).toHaveCount(0);
     await expect(page.locator('.final-badge')).toHaveText('Final');
+    await expect(page.locator('.players-card .zone-head h2')).toHaveText('Final scores');
   });
 
-  test('does not render the band or hide the round badge during a live game', async ({ page }) => {
+  test('does not render the final list or hide the round badge during a live game', async ({
+    page,
+  }) => {
     await mockWebSocketState(page, phaseEMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
     await expect(page.locator('.round-badge')).toBeVisible();
-    await expect(page.locator('.game-over-band')).toHaveCount(0);
+    await expect(page.locator('.final-list')).toHaveCount(0);
   });
 });
 
 test.describe('Bankrupt players', () => {
-  test('gray out and strike through the row, with a Bankrupt tag', async ({ page }) => {
-    await mockWebSocketState(page, gameOverMockState);
+  test('gray out and strike through the row, with an out tag', async ({ page }) => {
+    await mockWebSocketState(page, bankruptMockState);
     await page.goto('/?game=LogTestGame&port=9998');
 
     const carol = page.locator('.players-table .player-row', { hasText: 'Carol' });
     await expect(carol).toHaveClass(/is-bankrupt/);
-    await expect(carol.locator('.bankrupt-tag')).toHaveText('Bankrupt');
+    await expect(carol.locator('.bankrupt-tag')).toHaveText('out');
     await expect(carol.locator('.player-name-text')).toHaveCSS(
       'text-decoration-line',
       'line-through'
@@ -258,6 +289,14 @@ test.describe('Bankrupt players', () => {
     // Healthy players are untouched.
     const alice = page.locator('.players-table .player-row', { hasText: 'Alice' });
     await expect(alice).not.toHaveClass(/is-bankrupt/);
+  });
+
+  test('the final-scores list keeps bankrupt players marked', async ({ page }) => {
+    await mockWebSocketState(page, gameOverMockState);
+    await page.goto('/?game=LogTestGame&port=9998');
+
+    const carol = page.locator('.final-row', { hasText: 'Carol' });
+    await expect(carol.locator('.bankrupt-tag')).toHaveText('bankrupt');
   });
 
   test('legacy payload without bankrupt field renders normal rows', async ({ page }) => {
