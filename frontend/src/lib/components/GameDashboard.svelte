@@ -1,12 +1,11 @@
 <script lang="ts">
-  import type { GameState } from '../types';
   import PlayerList from './PlayerList.svelte';
   import CompanyGrid from './CompanyGrid.svelte';
   import HoldingsTable from './HoldingsTable.svelte';
   import BankPool from './BankPool.svelte';
   import LogPanel from './LogPanel.svelte';
   import MarketPanel from './MarketPanel.svelte';
-  import { bankRemaining } from '../stores';
+  import { bankRemaining, connectionStatus, gameState } from '../stores';
   import { roundTypeLabel } from '../roundLabel';
   import { buildFeatureBadges, buildRuleFacts } from '../rulesProfile';
 
@@ -34,14 +33,12 @@
    */
 
   interface Props {
-    gameState: GameState | null;
     gameName: string;
-    connectionStatus: string;
     onRefresh: () => void;
     onShowSettings: () => void;
   }
 
-  let { gameState, gameName, connectionStatus, onRefresh, onShowSettings }: Props = $props();
+  let { gameName, onRefresh, onShowSettings }: Props = $props();
 
   function getStatusColor(status: string): string {
     switch (status) {
@@ -63,12 +60,12 @@
     }
   }
 
-  let displayGameName = $derived(gameState?.gameName ?? gameName);
+  let displayGameName = $derived($gameState?.gameName ?? gameName);
 
-  let gameOver = $derived(gameState?.gameOver === true);
+  let gameOver = $derived($gameState?.gameOver === true);
 
   let round = $derived.by(() => {
-    const state = gameState;
+    const state = $gameState;
     if (!state) return '';
     // Named 18USA rounds are spelled out and always spaced: "M&A 3", "Acquisition 2".
     if (state.round === 'MA' || state.round === 'AR') {
@@ -83,12 +80,12 @@
     return `${roundTypeLabel(state.round)}${state.roundNumber}`;
   });
 
-  let currency = $derived(gameState?.currency ?? '$');
+  let currency = $derived($gameState?.currency ?? '$');
 
   // --- Phase F: rules profile band -----------------------------------------
   // Absent profile (tracker-mode / old payloads) renders nothing at all.
 
-  let rulesProfile = $derived(gameState?.rulesProfile ?? null);
+  let rulesProfile = $derived($gameState?.rulesProfile ?? null);
 
   let rulesFeatures = $derived(buildFeatureBadges(rulesProfile?.features));
   let ruleFacts = $derived(buildRuleFacts(rulesProfile));
@@ -103,29 +100,30 @@
   });
 
   let marketRowCount = $derived.by(() => {
-    const rows = gameState?.marketLayout?.rows;
+    const rows = $gameState?.marketLayout?.rows;
     return Array.isArray(rows) ? rows.length : 0;
   });
 
-  let playerCount = $derived(Object.keys(gameState?.players ?? {}).length);
-  let companyCount = $derived(Object.keys(gameState?.companies ?? {}).length);
-  let logCount = $derived(gameState?.log?.length ?? 0);
+  let playerCount = $derived(Object.keys($gameState?.players ?? {}).length);
+  let companyCount = $derived(Object.keys($gameState?.companies ?? {}).length);
+  let logCount = $derived($gameState?.log?.length ?? 0);
 
   // Stock-round pointer: shown in EVERY round. During the SR it marks who acts
   // next; afterwards it stays meaningful — the next SR starts with the player
   // after the last one who acted, which is exactly where the pointer rests
   // (the engine never clears it between rounds). Empty until the first
   // `next sr`.
-  let nextSRPlayer = $derived(gameState?.nextSRPlayer ?? '');
+  let nextSRPlayer = $derived($gameState?.nextSRPlayer ?? '');
 
   // --- loan track (broadcast loanState; nothing is re-derived without it) ---
-  let loanState = $derived(gameState?.loanState ?? null);
+  let loanState = $derived($gameState?.loanState ?? null);
 
   // Loans in the pool. The state counter is authoritative when present; the
   // rate track is only used if an older payload omits it.
   let loansTaken = $derived.by(() => {
     if (!loanState) return 0;
-    if (typeof gameState?.loansTaken === 'number') return gameState.loansTaken;
+    const state = $gameState;
+    if (typeof state?.loansTaken === 'number') return state.loansTaken;
 
     const brackets = (loanState.brackets ?? []).filter((n) => typeof n === 'number' && n > 0);
     const step = loanState.nextRate > loanState.rate ? loanState.nextRate - loanState.rate : 0;
@@ -182,7 +180,7 @@
   let loansDueTotal = $derived.by(() => {
     if (!loanState) return 0;
     let total = 0;
-    for (const company of Object.values(gameState?.companies ?? {})) {
+    for (const company of Object.values($gameState?.companies ?? {})) {
       if (typeof company.interestDue === 'number' && company.interestDue > 0) {
         total += company.interestDue;
       }
@@ -206,7 +204,7 @@
     const ls = loanState;
     if (!ls) return [];
     const out: LoanDebtor[] = [];
-    for (const [name, company] of Object.entries(gameState?.companies ?? {})) {
+    for (const [name, company] of Object.entries($gameState?.companies ?? {})) {
       const loans = typeof company.loans === 'number' && company.loans > 0 ? company.loans : 0;
       if (loans === 0) continue;
       const dueNow = typeof company.interestDue === 'number' ? company.interestDue : 0;
@@ -233,7 +231,7 @@
 
   // Final scores sorted best-first; only rendered when the backend reports gameOver.
   let finalScores = $derived.by((): FinalScoreRow[] => {
-    const state = gameState;
+    const state = $gameState;
     if (!state?.gameOver || !state.finalScores) return [];
 
     return Object.entries(state.finalScores)
@@ -265,7 +263,7 @@
         <span class="final-badge">Final</span>
       {/if}
 
-      {#if gameState}
+      {#if $gameState}
         <div class="header-stats">
           <span class="hstat hstat-bank" title="Cash still in the bank">
             Bank {currency}{$bankRemaining.toLocaleString(undefined, { maximumFractionDigits: 0 })}
@@ -299,14 +297,14 @@
       <button class="icon-btn" onclick={onShowSettings} title="Settings" aria-label="Settings">
         <span class="settings-icon">⚙</span>
       </button>
-      <div class="connection-status" style="color: {getStatusColor(connectionStatus)}">
+      <div class="connection-status" style="color: {getStatusColor($connectionStatus)}">
         <span class="status-dot"></span>
-        <span class="status-text">{getStatusText(connectionStatus)}</span>
+        <span class="status-text">{getStatusText($connectionStatus)}</span>
       </div>
     </div>
   </header>
 
-  {#if !gameState}
+  {#if !$gameState}
     <div class="loading-overlay">
       <div class="loading-content">
         <p class="loading-title">Waiting for game data...</p>
@@ -402,13 +400,13 @@
             </section>
           {/if}
 
-          {#if gameState.turnOrder?.length}
+          {#if $gameState?.turnOrder?.length}
             <div class="turn-foot">
               <span class="turn-label">Turn</span>
-              <span class="turn-list">{gameState.turnOrder.join(' → ')}</span>
-              {#if gameState.priorityDeal}
+              <span class="turn-list">{($gameState?.turnOrder ?? []).join(' → ')}</span>
+              {#if $gameState?.priorityDeal}
                 <span class="turn-priority" title="Priority deal — first pick in the next share round">
-                  ★ {gameState.priorityDeal}
+                  ★ {$gameState?.priorityDeal}
                 </span>
               {/if}
             </div>

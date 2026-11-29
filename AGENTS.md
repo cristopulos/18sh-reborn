@@ -52,7 +52,7 @@ npm run test:e2e        # Playwright tests
 - `testutil/` - Test helpers (fluent assertions)
 
 **Frontend (`frontend/src/lib/`):**
-- `stores.ts` - Svelte 5 runes-based state management
+- `stores.ts` - Svelte stores (legacy `writable`/`derived` API) consumed from Svelte 5 runes components via `$store` auto-subscription — all components read `$gameState` directly; no gameState props
 - `websocket.ts` - WebSocket client with auto-reconnect
 - `companyColors.ts` - Color maps (must sync with backend!)
 - `components/` - Svelte components

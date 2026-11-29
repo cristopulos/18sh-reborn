@@ -3,7 +3,6 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { GameWebSocketClient } from '../lib/websocket';
-  import { gameState, connectionStatus } from '../lib/stores';
   import { settings } from '../lib/stores/settings';
   import GameSelector from '../lib/components/GameSelector.svelte';
   import GameDashboard from '../lib/components/GameDashboard.svelte';
@@ -71,16 +70,13 @@
   <GameSelector onSelect={connectToGame} host={wsHost} port={wsPort} />
 {:else}
   <GameDashboard
-    gameState={$gameState}
     {gameName}
-    connectionStatus={$connectionStatus}
     onRefresh={refreshConnection}
     onShowSettings={() => showSettings = true}
   />
 
   {#if showSettings}
     <SettingsPanel 
-      gameState={$gameState} 
       onClose={() => showSettings = false} 
     />
   {/if}

@@ -1,25 +1,23 @@
 <script lang="ts">
-  import type { GameState } from '../types';
   import { settings } from '../stores/settings';
+  import { gameState } from '../stores';
   
   interface Props {
-    gameState: GameState | null;
     onClose: () => void;
   }
 
-  let { gameState, onClose }: Props = $props();
+  let { onClose }: Props = $props();
 
-  let lastUpdated = $state(new Date().toLocaleTimeString());
+  // Re-stamped on every state broadcast: the panel only renders while a game
+  // state exists, so a plain derived replaces the old side-effecting $effect.
+  let lastUpdated = $derived.by(() => {
+    void $gameState;
+    return new Date().toLocaleTimeString();
+  });
 
   function toggleFontSize() {
     settings.toggleFontSize();
   }
-
-  $effect(() => {
-    if (gameState) {
-      lastUpdated = new Date().toLocaleTimeString();
-    }
-  });
 
   function getRoundingLabel(method: string): string {
     switch (method) {
@@ -50,21 +48,21 @@
       <button class="close-btn" onclick={onClose}>×</button>
     </div>
 
-    {#if gameState}
+    {#if $gameState}
       <div class="settings-content">
         <section>
           <h4>Game Info</h4>
           <div class="setting-row">
             <span class="label">Game Name:</span>
-            <span class="value">{gameState.gameName}</span>
+            <span class="value">{$gameState?.gameName}</span>
           </div>
           <div class="setting-row">
             <span class="label">Current Round:</span>
-            <span class="value">{gameState.round} {gameState.roundNumber}</span>
+            <span class="value">{$gameState?.round} {$gameState?.roundNumber}</span>
           </div>
           <div class="setting-row">
             <span class="label">Currency:</span>
-            <span class="value">{gameState.currency}</span>
+            <span class="value">{$gameState?.currency}</span>
           </div>
         </section>
 
@@ -72,14 +70,14 @@
           <h4>Bank Settings</h4>
           <div class="setting-row">
             <span class="label">Bank Size:</span>
-            <span class="value">{gameState.bankSize.toLocaleString()}</span>
+            <span class="value">{$gameState?.bankSize.toLocaleString()}</span>
           </div>
           <div class="setting-row">
             <span class="label">Company Credits:</span>
-            <span class="value">{gameState.companyCredits ? 'On' : 'Off'}</span>
+            <span class="value">{$gameState?.companyCredits ? 'On' : 'Off'}</span>
           </div>
           <p class="hint">
-            Company Credits {gameState.companyCredits ? 'excludes' : 'includes'} company treasury in bank calculation.
+            Company Credits {$gameState?.companyCredits ? 'excludes' : 'includes'} company treasury in bank calculation.
           </p>
         </section>
 
@@ -87,7 +85,7 @@
           <h4>Dividend Settings</h4>
           <div class="setting-row">
             <span class="label">Rounding Method:</span>
-            <span class="value">{getRoundingLabel(gameState.roundingMethod)}</span>
+            <span class="value">{getRoundingLabel($gameState?.roundingMethod ?? '')}</span>
           </div>
           <p class="hint">
             How half dividends are rounded when distributed.
@@ -98,10 +96,10 @@
           <h4>Share Settings</h4>
           <div class="setting-row">
             <span class="label">Shares to Bank:</span>
-            <span class="value">{gameState.sharesToBank ? 'On' : 'Off'}</span>
+            <span class="value">{$gameState?.sharesToBank ? 'On' : 'Off'}</span>
           </div>
           <p class="hint">
-            New shares from splits go to {gameState.sharesToBank ? 'bank' : 'company treasury'}.
+            New shares from splits go to {$gameState?.sharesToBank ? 'bank' : 'company treasury'}.
           </p>
         </section>
 
@@ -126,11 +124,11 @@
           </div>
           <div class="setting-row">
             <span class="label">Players:</span>
-            <span class="value">{Object.keys(gameState.players).length}</span>
+            <span class="value">{Object.keys($gameState?.players ?? {}).length}</span>
           </div>
           <div class="setting-row">
             <span class="label">Companies:</span>
-            <span class="value">{Object.keys(gameState.companies).length}</span>
+            <span class="value">{Object.keys($gameState?.companies ?? {}).length}</span>
           </div>
         </section>
       </div>
