@@ -104,9 +104,11 @@ func TestShortValidationBranches(t *testing.T) {
 	})
 }
 
-// TestShortsDoNotInflateAvailability verifies shorting no longer increases
-// buyable shares beyond ShareSize (the negative-count bug).
-func TestShortsDoNotInflateAvailability(t *testing.T) {
+// TestShortMintDoesNotInflateTrackerAvailability verifies that the borrowed
+// pool share a short mints (engine g_1817#short) does not inflate tracker-mode
+// availability: GetAvailableShares is ShareSize minus real player holdings,
+// so the mint stays inside the synthetic budget and availability is conserved.
+func TestShortMintDoesNotInflateTrackerAvailability(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("banksize 12000")
 	tc.Execute("sharestobank on")
@@ -115,16 +117,26 @@ func TestShortsDoNotInflateAvailability(t *testing.T) {
 	tc.Execute("PRR value 100")
 	tc.Execute("PRR revenue 10 keep")
 
-	// PRR: 10 treasury shares, all available.
+	// PRR: 10 shares in the synthetic budget, all available.
 	tc.Assert().AvailableShares("PRR", 10)
 
 	tc.Execute("Alice short 3 PRR @100")
 
-	// Short must NOT have created phantom shares.
+	// Each short mints one borrowed pool record, but availability is
+	// ShareSize-based: still exactly 10.
 	tc.Assert().
 		AvailableShares("PRR", 10).
-		TotalShares("PRR", 0).
+		TotalShares("PRR", 3).
 		TotalShorts("PRR", 3)
+
+	// Covering consumes the borrowed records; the budget returns to ShareSize.
+	// (Tracker mode has no materialized treasury — the no-source bank form is
+	// the legal channel.)
+	buyResult(t, "Alice buys 3 PRR @100", tc)
+	tc.Assert().
+		TotalShares("PRR", 0).
+		AvailableShares("PRR", 10).
+		TotalShorts("PRR", 0)
 }
 
 // TestShortSweepAfterUndo verifies undo restores shorts along with everything else.

@@ -118,6 +118,21 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// created.
 	unsoldStock := gs.state.GetSharesHeld(company, company)
 
+	// H8b (engine g_1817#unshort): the covered shares consume the borrowed
+	// pool shares the short minted, and the cover money goes to the bank (the
+	// pool's owner) — never to the corporation. Shorts opened before borrowed
+	// shares were minted (legacy states) have no pool counterpart: their
+	// deficit joins the long draw below, keeping the pre-H8b source flow.
+	coveredFromPool := 0
+	if covered > 0 {
+		coveredFromPool = min(covered, gs.state.GetPoolShares(company))
+		if coveredFromPool > 0 {
+			gs.state.AddShares(game.PoolOwner, company, -coveredFromPool)
+		}
+	}
+	drawCount := longCount + (covered - coveredFromPool)
+	drawCost := price * drawCount
+
 	// Net the purchase against the buyer's open short (see above): the short
 	// is reduced first, only the remainder is recorded as a long holding.
 	if covered > 0 {
@@ -145,51 +160,51 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		// shares. Before the float the price actually paid accumulates in
 		// escrow; the float releases it to the treasury, topped up by the bank
 		// to shareSize × par only when the escrow is short.
-		gs.state.AddShares(company, company, -count)
+		gs.state.AddShares(company, company, -drawCount)
 		if floatedAtPurchase {
 			// The company passed its remaining stock to the bank at the float;
 			// this branch only exists for a synthetic escrow profile.
-			comp.AdjustCash(totalCost)
-			capEffect = fmt.Sprintf("%s treasury +$%d", company, totalCost)
+			comp.AdjustCash(drawCost)
+			capEffect = fmt.Sprintf("%s treasury +$%d", company, drawCost)
 		} else {
-			comp.Escrow += totalCost
+			comp.Escrow += drawCost
 		}
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the IPO @ $%d", buyer, count, company, price), true)
 
 	case source == company && rules.Market.IPOSource == game.IPOSourceTreasury:
 		// 1846/18USA: shares come from the company's own stock; the company
 		// receives the price actually paid (incremental capitalization).
-		gs.state.AddShares(company, company, -count)
-		comp.AdjustCash(totalCost)
+		gs.state.AddShares(company, company, -drawCount)
+		comp.AdjustCash(drawCost)
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the %s treasury @ $%d", buyer, count, company, company, price), true)
-		capEffect = fmt.Sprintf("%s capitalized $%d", company, totalCost)
+		capEffect = fmt.Sprintf("%s capitalized $%d", company, drawCost)
 
 	case source == company && rules.Market.IPOSource == game.IPOSourcePool:
 		// Synthetic pool source: the unissued shares live in the bank pool and
 		// a purchase capitalizes the company at the price paid.
-		gs.state.AddShares(game.PoolOwner, company, -count)
-		comp.AdjustCash(totalCost)
+		gs.state.AddShares(game.PoolOwner, company, -drawCount)
+		comp.AdjustCash(drawCost)
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the bank pool @ $%d", buyer, count, company, price), true)
-		capEffect = fmt.Sprintf("%s capitalized $%d", company, totalCost)
+		capEffect = fmt.Sprintf("%s capitalized $%d", company, drawCost)
 
 	case source == company:
 		// Tracker mode: shares come from the company treasury and the company
 		// receives the payment.
-		gs.state.AddShares(company, company, -count)
-		comp.AdjustCash(totalCost)
+		gs.state.AddShares(company, company, -drawCount)
+		comp.AdjustCash(drawCost)
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the %s treasury @ $%d", buyer, count, company, company, price), true)
-		capEffect = fmt.Sprintf("%s capitalized $%d", company, totalCost)
+		capEffect = fmt.Sprintf("%s capitalized $%d", company, drawCost)
 
 	default:
 		// Buying from the bank: the company's unsold stock is drawn first
 		// (buying it capitalizes the company at the market price), then
 		// player-sold pool shares (already paid for when sold).
-		fromCompany := min(unsoldStock, count)
+		fromCompany := min(unsoldStock, drawCount)
 		if fromCompany > 0 {
 			gs.state.AddShares(company, company, -fromCompany)
 			comp.AdjustCash(price * fromCompany)
 		}
-		if rest := count - fromCompany; rest > 0 {
+		if rest := drawCount - fromCompany; rest > 0 {
 			gs.state.AddShares(game.PoolOwner, company, -rest)
 		}
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s @ $%d", buyer, count, company, price), true)
@@ -402,11 +417,21 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	revenue := price * count
 	p.AdjustCash(revenue)
 
-	// Track the short position (positive count in the Shorts list)
+	// Track the short position (positive count in the Shorts list).
 	gs.state.AddShort(player, company, count)
+
+	// H8b (engine g_1817#short, game.rb L653-668): shorting mints the
+	// borrowed share into the bank pool next to the negative short record —
+	// the engine creates a positive Share owned by @share_pool alongside the
+	// entity's negative one. The pool therefore holds exactly the share the
+	// shorter sold, and a later cover buys it back from the pool instead of
+	// consuming corporation stock.
+	gs.state.AddShares(game.PoolOwner, company, count)
 
 	res := game.NewResult(true, fmt.Sprintf("%s shorts %d %s @ $%d", player, count, company, price), true)
 	res.Actor = player
+	res.Effects = append(res.Effects, fmt.Sprintf("%s: %d borrowed %s → bank pool",
+		company, count, plural(count, "share", "shares")))
 	return res
 }
 

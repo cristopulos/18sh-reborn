@@ -60,18 +60,20 @@ func TestRemovePlayerMovesSharesToPool(t *testing.T) {
 		PlayerShares("BOB", "PRR", 0).
 		PlayerShorts("BOB", "PRR", 0)
 
-	// POOL now holds Bob's 1 share; Alice keeps her 3.
+	// POOL now holds Bob's 1 share plus the 2 borrowed shares Charlie's short
+	// minted (engine g_1817#short); Alice keeps her 3.
 	tc.Assert().
 		PlayerShares("ALICE", "PRR", 3)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
-		t.Errorf("expected POOL to hold 1 PRR share, got %d", pool)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 3 {
+		t.Errorf("expected POOL to hold 3 PRR shares (1 sold + 2 borrowed), got %d", pool)
 	}
 	if shorts := tc.State().GetShortCountFor("POOL", "PRR"); shorts != 2 {
 		t.Errorf("expected POOL to hold 2 PRR shorts, got %d", shorts)
 	}
 
-	// POOL holdings stay available from the bank, so availability shrinks
-	// only by real player holdings.
+	// POOL holdings stay buyable from the bank; availability is ShareSize
+	// minus real player holdings (Alice's 3) — the pool's records (1 sold +
+	// 2 borrowed) live inside that synthetic budget.
 	tc.Assert().AvailableShares("PRR", 7)
 
 	// POOL receives no dividends (no player/company behind it). The treasury
@@ -80,8 +82,8 @@ func TestRemovePlayerMovesSharesToPool(t *testing.T) {
 	// negative.
 	tc.Execute("PRR cash 90") // $10 kept revenue + $90 = $100 available
 	tc.Execute("PRR dividends 100")
-	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
-		t.Errorf("POOL share should not be distributed, got %d", pool)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 3 {
+		t.Errorf("POOL shares should not be distributed, got %d", pool)
 	}
 }
 

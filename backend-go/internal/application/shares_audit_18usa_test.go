@@ -56,11 +56,15 @@ func TestSoldOutCountsPositivePlayerHoldingsOnly(t *testing.T) {
 	tc.State().Companies["PRR"].Operated = true
 
 	// A net-short player is excluded from the sold-out sum (select positive).
+	// Carol's short also mints 2 borrowed pool shares (engine g_1817#short),
+	// which count for the end-of-SR pool drop exactly like the engine's
+	// num_market_shares — sold-out bump first (+1 to $105), then 2 shares
+	// × −2 columns → $86.
 	tc.Execute("Carol short 2 PRR @100")
 	tc.Assert().TotalShorts("PRR", 2)
 
 	res := tc.Service().Execute(mustParse(t, "next OR"))
-	tc.Assert().CompanyValue("PRR", 105) // still sold out → +1 right
+	tc.Assert().CompanyValue("PRR", 86)
 	found := false
 	for _, effect := range res.Effects {
 		if strings.Contains(effect, "PRR sold out → $105") {
@@ -160,6 +164,69 @@ func TestShortCoverOnBuy(t *testing.T) {
 		PlayerShares("ALICE", "PRR", 1) // cover 1, long 1
 	if !hasEffect(res, "covers 1 PRR short") {
 		t.Errorf("a partial cover must be footnoted, got %v", res.Effects)
+	}
+}
+
+// TestShortMintsBorrowedPoolShare (H8b) verifies engine g_1817#short: shorting
+// mints the borrowed share into the bank pool, covering consumes it back (the
+// cover money goes to the bank, never to the corporation), and the
+// corporation's share count survives the cycle intact.
+func TestShortMintsBorrowedPoolShare(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 20000")
+	tc.Execute("player Alice 5000")
+
+	tc.Execute("PRR par 100")
+	tc.State().Companies["PRR"].Operated = true
+
+	// Short: the borrowed share lands in the bank pool; the company is not
+	// involved (no treasury sale, no capitalization).
+	res := buyResult(t, "Alice short 1 PRR @100", tc)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
+		t.Errorf("short must mint 1 borrowed pool share, got %d", pool)
+	}
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 10 {
+		t.Errorf("treasury must stay intact at 10, got %d", held)
+	}
+	if cash := tc.State().Companies["PRR"].Cash; cash != 0 {
+		t.Errorf("shorting must not capitalize the company, got cash %d", cash)
+	}
+	if !hasEffect(res, "borrowed share → bank pool") {
+		t.Errorf("mint must be footnoted, got %v", res.Effects)
+	}
+
+	// Cover: consumes the borrowed pool share; treasury and company cash are
+	// untouched — the cover money goes to the bank.
+	cashBefore := tc.State().Companies["PRR"].Cash
+	res = buyResult(t, "Alice buys 1 PRR @100 from PRR", tc)
+	if !strings.Contains(res.Message, "covers 1 PRR") {
+		t.Errorf("full cover must be the message, got %q", res.Message)
+	}
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Errorf("cover must consume the borrowed pool share, got %d left", pool)
+	}
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 10 {
+		t.Errorf("cover must not consume treasury stock, got %d", held)
+	}
+	if cash := tc.State().Companies["PRR"].Cash; cash != cashBefore {
+		t.Errorf("cover must not capitalize the company, cash %d → %d", cashBefore, cash)
+	}
+	tc.Assert().PlayerShorts("ALICE", "PRR", 0).PlayerShares("ALICE", "PRR", 0)
+
+	// Legacy deficit: a short without a minted pool counterpart draws its
+	// cover from the treasury (the pre-H8b source flow).
+	tc.Execute("player Bob 5000")
+	tc.State().AddShort("BOB", "PRR", 1)
+	res = buyResult(t, "Bob buys 1 PRR @100 from PRR", tc)
+	if !res.Success {
+		t.Fatalf("legacy cover failed: %s", res.Message)
+	}
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 9 {
+		t.Errorf("legacy deficit cover draws from the treasury, got %d", held)
+	}
+	if cash := tc.State().Companies["PRR"].Cash; cash != 100 {
+		t.Errorf("legacy deficit cover capitalizes the company, got %d", cash)
 	}
 }
 
