@@ -60,6 +60,9 @@ const colors18USA: Record<string, CompanyColorEntry> = {
   B_O: { background: '#025aaa', text: '#FFFFFF' },    // → B&O
   PR: { background: '#9ACD32', text: '#3D3D3D' },     // → PRR
   GNR: { background: '#87CEFA', text: '#3D3D3D' },
+  GR: { background: '#87CEFA', text: '#3D3D3D' },     // → GN (engine logo spelling)
+  NW: { background: '#8B0000', text: '#FFFFFF' },     // → N&W (engine logo spelling)
+  'AT&SF': { background: '#7090c9', text: '#FFFFFF' }, // → ATSF (printed spelling)
   MKTR: { background: '#018471', text: '#FFFFFF' },
   SPR: { background: '#f48221', text: '#FFFFFF' },
   MPR: { background: '#4B0082', text: '#FFFFFF' },
