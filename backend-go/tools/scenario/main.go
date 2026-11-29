@@ -153,8 +153,8 @@ func main() {
 		{"company PRR loans", companyLoans(state, "PRR"), 4},
 		{"company B&O loans", companyLoans(state, "B&O"), 2},
 		{"company C&O loans", companyLoans(state, "C&O"), 0},
-		{"company PRR value", companyValue(state, "PRR"), 66},  // sold-out etc., then SR-end drop: 2 borrowed short shares × −2
-		{"company B&O value", companyValue(state, "B&O"), 70},  // same: 2 borrowed short shares × −2
+		{"company PRR value", companyValue(state, "PRR"), 66}, // sold-out etc., then SR-end drop: 2 borrowed short shares × −2
+		{"company B&O value", companyValue(state, "B&O"), 70}, // same: 2 borrowed short shares × −2
 		{"company C&O value", companyValue(state, "C&O"), 59},
 		// Share holdings (IPO)
 		{"Alice holds PRR shares", int(state.GetSharesHeld("ALICE", "PRR")), 4},
