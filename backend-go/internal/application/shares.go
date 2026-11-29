@@ -52,14 +52,21 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float; %s buys use: %s buys <n> %s @<price> from %s",
 				company, gs.shareSourceAdjective(company), buyer, company, company), false)
 		}
-		// Bank purchase. The generic bank channel (BANK / no source) draws the
-		// company's own unsold stock first and pool shares second; an explicit
-		// "from POOL" names the pool record itself, so only pool shares count.
+		// Bank purchase. The bank IS the default channel (user ruling
+		// 2026-11-29: with no "from" the shares come from the bank — buying a
+		// company's treasury stock requires an explicit "from <company>").
+		// The generic channel draws the company's own unsold stock first and
+		// pool shares second; an explicit "from POOL" names the pool record
+		// itself, so only pool shares count.
 		available := gs.state.GetAvailableShares(company)
-		if source == "POOL" {
+		if gs.rules().Market.Active() || source == "POOL" {
 			available = gs.state.GetPoolShares(company)
 		}
 		if count > available {
+			if gs.rules().Market.Active() {
+				return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool — for treasury stock use: %s buys %d %s @<price> from %s",
+					available, company, plural(available, "share", "shares"), buyer, count, company, company), false)
+			}
 			return game.NewResult(false, fmt.Sprintf("Only %d %s %s available", available, company, plural(available, "share", "shares")), false)
 		}
 	}
@@ -208,9 +215,10 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		res = game.NewResult(true, fmt.Sprintf("%s buys %d %s from the %s treasury @ $%d", buyer, count, company, company, price), true)
 		capEffect = fmt.Sprintf("%s capitalized $%d", company, drawCost)
 
-	case source == "POOL":
-		// Explicit bank-pool purchase: the buyer names the pool record itself
-		// (player-sold shares). Company treasury stock is not drawn and the
+	case source == "POOL" || rules.Market.Active():
+		// Explicit bank-pool purchase (or an unspecified buy in a market
+		// variant — the bank is the default target): the shares come from the
+		// pool record itself. Company treasury stock is not drawn and the
 		// company is not capitalized — pool shares were already paid for when
 		// they were sold.
 		gs.state.AddShares(game.PoolOwner, company, -drawCount)

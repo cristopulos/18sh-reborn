@@ -119,21 +119,29 @@ func TestEndOfSRSoldCountOnly(t *testing.T) {
 		t.Fatalf("PRR company-held shares: want 6, got %d", held)
 	}
 
-	// A bank buy draws the company's unsold stock first, so the sold bucket
-	// and the buyable total stay consistent.
-	tc.Execute("Bob buys 2 PRR @100")
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 4 {
-		t.Errorf("company-held PRR shares after the bank buy: want 4, got %d", held)
+	// A default buy targets THE BANK (user ruling 2026-11-29): the pool
+	// record is consumed; treasury stock needs an explicit "from PRR".
+	tc.Execute("Bob buys 1 PRR @100")
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 6 {
+		t.Errorf("company-held PRR shares must be untouched by a bank buy: want 6, got %d", held)
 	}
-	if pool := tc.State().GetPoolShares("PRR"); pool != 2 {
-		t.Errorf("pool PRR shares must be untouched by a company-stock buy: got %d", pool)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
+		t.Errorf("pool PRR shares after the bank buy: want 1, got %d", pool)
+	}
+	tc.Execute("Bob buys 1 PRR @100 from PRR") // explicit treasury buy: 6 → 5
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 5 {
+		t.Errorf("company-held PRR shares after the treasury buy: want 5, got %d", held)
+	}
+	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
+		t.Errorf("pool PRR shares must be untouched by a treasury buy: got %d", pool)
 	}
 
 	tc.Execute("next OR")
 
-	// PRR drops for its 2 pool shares ($100 → $82); B&O keeps $100 with all
-	// 10 shares sitting in its own treasury.
-	tc.Assert().CompanyValue("PRR", 82).CompanyValue("B&O", 100)
+	// PRR drops for its 1 remaining pool share ($100 → $90, 2 columns per
+	// pool share); B&O keeps $100 with all 10 shares sitting in its own
+	// treasury.
+	tc.Assert().CompanyValue("PRR", 90).CompanyValue("B&O", 100)
 }
 
 // TestEndOfSRBankPoolOnlyPlayerSold pins the bucket model: selling is the only

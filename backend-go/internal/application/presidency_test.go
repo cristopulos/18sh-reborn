@@ -108,8 +108,9 @@ func TestNoPresidencyTransferWhenSecure(t *testing.T) {
 	tc.Execute("Bob buys 3 PRR @100 from PRR")
 	tc.Assert().President("PRR", "ALICE").Secure("PRR", true)
 
-	// Bob buys the last pool share: 4 < 6, and Alice is secure anyway.
-	tc.Execute("Bob buys 1 PRR @100")
+	// Bob buys the last treasury share (the explicit company channel):
+	// 4 < 6, and Alice is secure anyway.
+	tc.Execute("Bob buys 1 PRR @100 from PRR")
 	tc.Assert().President("PRR", "ALICE").Secure("PRR", true)
 }
 
