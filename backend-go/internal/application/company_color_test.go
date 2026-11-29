@@ -23,15 +23,15 @@ func TestCanonicalCompanyColorOnFloat18USA(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
 	prr := tc.State().Companies["PRR"]
-	if prr.Color != "#A8B88A" || prr.TextColor != "#3D3D3D" {
-		t.Errorf("PRR colors: want #A8B88A/#3D3D3D, got %q/%q", prr.Color, prr.TextColor)
+	if prr.Color != "#9ACD32" || prr.TextColor != "#3D3D3D" {
+		t.Errorf("PRR colors: want #9ACD32/#3D3D3D, got %q/%q", prr.Color, prr.TextColor)
 	}
 
 	tc.Execute("ATSF par 100")
 	tc.Execute("ATSF float 0 10")
 	atsf := tc.State().Companies["ATSF"]
-	if atsf.Color != "#4A5A75" || atsf.TextColor != "#FFFFFF" {
-		t.Errorf("ATSF colors: want #4A5A75/#FFFFFF, got %q/%q", atsf.Color, atsf.TextColor)
+	if atsf.Color != "#7090c9" || atsf.TextColor != "#FFFFFF" {
+		t.Errorf("ATSF colors: want #7090c9/#FFFFFF, got %q/%q", atsf.Color, atsf.TextColor)
 	}
 
 	// Legacy aliases resolve to their official company's colors.
@@ -89,7 +89,7 @@ func TestCompanyColorSurvivesUndoAndSaveLoad(t *testing.T) {
 	exec("PRR float 0 10")
 	exec("Alice buys 2 PRR @100 from PRR")
 
-	if got := svc.GetState().Companies["PRR"].Color; got != "#A8B88A" {
+	if got := svc.GetState().Companies["PRR"].Color; got != "#9ACD32" {
 		t.Fatalf("PRR color after float: got %q", got)
 	}
 
@@ -97,7 +97,7 @@ func TestCompanyColorSurvivesUndoAndSaveLoad(t *testing.T) {
 	if r := svc.Execute(mustParse(t, "undo")); !r.Success {
 		t.Fatalf("undo failed: %s", r.Message)
 	}
-	if got := svc.GetState().Companies["PRR"].Color; got != "#A8B88A" {
+	if got := svc.GetState().Companies["PRR"].Color; got != "#9ACD32" {
 		t.Errorf("color lost on undo: got %q", got)
 	}
 
@@ -106,7 +106,7 @@ func TestCompanyColorSurvivesUndoAndSaveLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read save: %v", err)
 	}
-	if !strings.Contains(string(saved), `"color": "#A8B88A"`) {
+	if !strings.Contains(string(saved), `"color": "#9ACD32"`) {
 		t.Errorf("save file does not persist the company color:\n%s", string(saved))
 	}
 
@@ -116,7 +116,7 @@ func TestCompanyColorSurvivesUndoAndSaveLoad(t *testing.T) {
 		t.Fatalf("load save: %v", err)
 	}
 	comp := loaded.GetState().Companies["PRR"]
-	if comp.Color != "#A8B88A" || comp.TextColor != "#3D3D3D" {
+	if comp.Color != "#9ACD32" || comp.TextColor != "#3D3D3D" {
 		t.Errorf("color lost on load: %q/%q", comp.Color, comp.TextColor)
 	}
 }
@@ -144,7 +144,7 @@ func TestLegacySaveGetsCanonicalColors(t *testing.T) {
 		t.Fatalf("load legacy save: %v", err)
 	}
 	comp := svc.GetState().Companies["PRR"]
-	if comp.Color != "#A8B88A" || comp.TextColor != "#3D3D3D" {
+	if comp.Color != "#9ACD32" || comp.TextColor != "#3D3D3D" {
 		t.Errorf("legacy company was not colorized: %q/%q", comp.Color, comp.TextColor)
 	}
 }
@@ -170,7 +170,7 @@ func TestVariantColorReassignment(t *testing.T) {
 	if !state.AssignVariantColor(state.Companies["PRR"]) {
 		t.Fatal("PRR should match the 18USA palette")
 	}
-	if got := state.Companies["PRR"].Color; got != "#A8B88A" {
+	if got := state.Companies["PRR"].Color; got != "#9ACD32" {
 		t.Errorf("PRR was not recolored for 18USA: got %q", got)
 	}
 	if got := state.Companies["GT"].Color; got != "#D9A066" {
