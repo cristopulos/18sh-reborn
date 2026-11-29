@@ -508,3 +508,90 @@ func TestMergeTwoPlusTwoCrossOwnerPaymentUnaffordable(t *testing.T) {
 		t.Errorf("B&O shares must be untouched, got %d", total)
 	}
 }
+
+// TestConvertStationTokenPurchaseIsMandatory pins §14.1.1 (user ruling
+// 2026-11-29): a conversion MUST buy station tokens — $50 for 2→5, $100 for
+// 5→10 — and a company that cannot afford the purchase is forced into
+// liquidation (the conversion itself still stands).
+func TestConvertStationTokenPurchaseIsMandatory(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 2")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Execute("PRR cash 200") // $400: comfortably covers the $50 token
+
+	tc.Execute("next MA")
+	res := tc.Service().Execute(mustParse(t, "PRR convert"))
+	if !res.Success {
+		t.Fatalf("convert rejected: %s", res.Message)
+	}
+	paid := false
+	for _, e := range res.Effects {
+		if strings.Contains(e, "pays $50 for 1 additional station token") {
+			paid = true
+		}
+	}
+	if !paid {
+		t.Errorf("expected the mandatory token-payment effect, got %v", res.Effects)
+	}
+	tc.Assert().
+		CompanyShareSize("PRR", 5).
+		CompanyCash("PRR", 250) // 100 (float buy) + 200 (+cash) − 50 (token)
+
+	// 5→10 buys TWO tokens for $100.
+	tc.Execute("next MA")
+	tc.Execute("PRR cash 200") // $450 — affordable
+	res = tc.Service().Execute(mustParse(t, "PRR convert"))
+	if !res.Success {
+		t.Fatalf("5→10 convert rejected: %s", res.Message)
+	}
+	paid = false
+	for _, e := range res.Effects {
+		if strings.Contains(e, "pays $100 for 2 additional station tokens") {
+			paid = true
+		}
+	}
+	if !paid {
+		t.Errorf("expected the 2-token payment effect, got %v", res.Effects)
+	}
+	tc.Assert().
+		CompanyShareSize("PRR", 10).
+		CompanyCash("PRR", 350)
+}
+
+// TestConvertUnaffordableTokensForceLiquidation pins the §14.1.1 consequence:
+// a company short of the mandatory token price is liquidated — the share-size
+// change stands, the price token goes to the red liquidation area.
+func TestConvertUnaffordableTokensForceLiquidation(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 2")
+	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Execute("PRR cash 30")   // $130 total
+	tc.Execute("PRR cash -220") // $−90 — short of the mandatory $50
+
+	tc.Execute("next MA")
+	res := tc.Service().Execute(mustParse(t, "PRR convert"))
+	if !res.Success {
+		t.Fatalf("convert rejected: %s", res.Message)
+	}
+	tc.Assert().
+		CompanyShareSize("PRR", 5). // the conversion stands
+		CompanyCash("PRR", -90).    // no partial payment
+		CompanyStatus("PRR", "RED") // token forced to the liquidation area
+	liq := false
+	for _, e := range res.Effects {
+		if strings.Contains(e, "cannot afford the mandatory $50") {
+			liq = true
+		}
+	}
+	if !liq {
+		t.Errorf("expected the forced-liquidation effect, got %v", res.Effects)
+	}
+}

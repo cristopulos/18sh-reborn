@@ -53,7 +53,7 @@ func Test18USAConversionSharesOwnedByCompany(t *testing.T) {
 	}
 	tc.Assert().
 		PlayerShares("CAROL", "PRR", 1).
-		CompanyCash("PRR", 2*100+100) // the two 2-share par purchases + this one
+		CompanyCash("PRR", 2*100+100-50) // the two 2-share par purchases + this one, − $50 mandatory station token (§14.1.1)
 	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 1 {
 		t.Errorf("company-held shares after the buy: want 1, got %d", held)
 	}

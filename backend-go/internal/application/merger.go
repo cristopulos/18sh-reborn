@@ -45,8 +45,15 @@ func (gs *GameService) requireMARound() *game.Result {
 //     (`g_1817/game.rb:481-484`, `migrate_shares` at `:561-563`). This is an
 //     issuance, never a stock split: the price is unchanged and no certificate
 //     count doubles.
-//   - Station-marker obligations (1–2 tokens at $50) are manual, per user
-//     decision 2026-11-28; the tracker records the resulting cash/loans itself.
+//   - Station-marker purchase (§14.1.1, user decision 2026-11-29 — now
+//     enforced): a conversion MUST buy tokens — $50 (1 token) for 2→5,
+//     $100 (2 tokens) for 5→10 — and a company that cannot afford the
+//     purchase is placed in liquidation (share price token to the red
+//     area). Loans may be taken first per the normal rules (a separate,
+//     table-driven step — the tracker does not auto-loan here). The
+//     8-token skip / 7-token half-price exceptions are not modeled: the
+//     tracker does not track station tokens on the map, so the table
+//     corrects those rare cases manually.
 //
 // Players buy the new treasury shares from the corporation after the
 // conversion (the engine's PostConversion step); the tracker models those
@@ -66,6 +73,7 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 	}
 
 	var effects []string
+	originalSize := comp.ShareSize
 
 	switch comp.ShareSize {
 	case 2:
@@ -105,6 +113,29 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 	}
 
 	effects = append(effects, gs.refreshCompanyHoldings(company)...)
+
+	// §14.1.1: the mandatory station-token purchase. The conversion stands
+	// either way; a company short of cash is liquidated (price token to the
+	// red liquidation area) instead of paying.
+	tokenCost, tokens := 0, 0
+	switch originalSize {
+	case 2:
+		tokenCost, tokens = 50, 1
+	case 5:
+		tokenCost, tokens = 100, 2
+	}
+	if tokenCost > 0 {
+		if comp.Cash >= tokenCost {
+			comp.AdjustCash(-tokenCost)
+			effects = append(effects,
+				fmt.Sprintf("%s pays $%d for %d additional station token%s (mandatory on conversion, §14.1.1)",
+					company, tokenCost, tokens, plural(tokens, "", "s")))
+		} else {
+			effects = append(effects, gs.forceLiquidation(comp)...)
+			effects = append(effects,
+				fmt.Sprintf("%s cannot afford the mandatory $%d station-token purchase — forced into liquidation", company, tokenCost))
+		}
+	}
 
 	res := game.NewResult(true, fmt.Sprintf("%s converted", company), true)
 	res.Actor = company
