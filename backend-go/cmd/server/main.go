@@ -3,7 +3,9 @@ package main
 import (
 	"18sh-backend/internal/infrastructure/logger"
 	"18sh-backend/internal/infrastructure/persistence"
+	"18sh-backend/internal/infrastructure/serverboot"
 	"18sh-backend/internal/infrastructure/websocket"
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -42,11 +45,13 @@ func main() {
 	hub := websocket.NewHub(repo)
 	go hub.Run()
 
-	// Setup HTTP routes
-	http.HandleFunc("/ws", hub.ServeWs)
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, "18SH WebSocket Server running on port %d\n", port)
+	// Start the shared WebSocket endpoint; the root route is this binary's
+	// only extra one.
+	srv := serverboot.Serve(hub, port, func(mux *http.ServeMux) {
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprintf(w, "18SH WebSocket Server running on port %d\n", port)
+		})
 	})
 
 	// Setup graceful shutdown
@@ -55,15 +60,16 @@ func main() {
 
 	// Start HTTP server in a goroutine
 	serverAddr := fmt.Sprintf(":%d", port)
-	go func() {
-		log.Printf("[SERVER] Starting WebSocket server on %s", serverAddr)
-		log.Printf("[SERVER] Data directory: %s", dataDir)
-		if err := http.ListenAndServe(serverAddr, nil); err != nil {
-			log.Fatalf("Server error: %v", err)
-		}
-	}()
+	log.Printf("[SERVER] Starting WebSocket server on %s", serverAddr)
+	log.Printf("[SERVER] Data directory: %s", dataDir)
 
-	// Wait for shutdown signal
+	// Graceful shutdown: drain in-flight requests and WS writes, then stop.
+	// 5s is generous for a local dev tool.
 	<-sigChan
 	log.Println("[SERVER] Shutting down...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("[SERVER] Shutdown: %v", err)
+	}
 }

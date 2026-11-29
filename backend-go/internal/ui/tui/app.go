@@ -4,11 +4,10 @@ import (
 	"18sh-backend/internal/application"
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
-	"18sh-backend/internal/infrastructure/logger"
 	"18sh-backend/internal/infrastructure/persistence"
+	"18sh-backend/internal/infrastructure/serverboot"
 	"18sh-backend/internal/infrastructure/websocket"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -69,17 +68,7 @@ func NewApp(repo *persistence.Repository, hub *websocket.Hub, wsPort int) *App {
 
 // Run starts the TUI application (assumes game is already loaded)
 func (a *App) Run() error {
-	// Start HTTP server for WebSocket connections
-	if a.hub != nil && a.wsPort > 0 {
-		http.HandleFunc("/ws", a.hub.ServeWs)
-		go func() {
-			addr := fmt.Sprintf(":%d", a.wsPort)
-			logger.Printf("[HTTP] Starting WebSocket server on port %d", a.wsPort)
-			if err := http.ListenAndServe(addr, nil); err != nil {
-				logger.Printf("[HTTP] WebSocket server error: %v", err)
-			}
-		}()
-	}
+	a.startWebSocketServer()
 
 	// Setup UI if not already done
 	if a.pages == nil {
@@ -93,17 +82,7 @@ func (a *App) Run() error {
 
 // RunWithGameSelector starts the TUI with game selection
 func (a *App) RunWithGameSelector() error {
-	// Start HTTP server for WebSocket connections
-	if a.hub != nil && a.wsPort > 0 {
-		http.HandleFunc("/ws", a.hub.ServeWs)
-		go func() {
-			addr := fmt.Sprintf(":%d", a.wsPort)
-			logger.Printf("[HTTP] Starting WebSocket server on port %d", a.wsPort)
-			if err := http.ListenAndServe(addr, nil); err != nil {
-				logger.Printf("[HTTP] WebSocket server error: %v", err)
-			}
-		}()
-	}
+	a.startWebSocketServer()
 
 	// Use pages to switch between selector and main UI
 	pages := tview.NewPages()
@@ -117,6 +96,15 @@ func (a *App) RunWithGameSelector() error {
 	a.app.SetRoot(pages, true)
 
 	return a.app.Run()
+}
+
+// startWebSocketServer boots the shared WebSocket endpoint once per process
+// via the serverboot package (fresh mux per call, so a restart can never
+// panic on a duplicate /ws registration). No-op without a hub or port.
+func (a *App) startWebSocketServer() {
+	if a.hub != nil && a.wsPort > 0 {
+		serverboot.Serve(a.hub, a.wsPort, nil)
+	}
 }
 
 // createGameSelectorUI creates the game selector interface
@@ -664,6 +652,15 @@ func (a *App) suggestColoredCompany(name string) {
 
 // resetToGameSelector returns to the game selector screen
 func (a *App) resetToGameSelector() {
+	// Drop the hub's cached snapshot for the game being left: it may be
+	// deleted, rewound or renamed afterwards, and late joiners must never
+	// see a phantom state.
+	if a.hub != nil && a.service != nil {
+		if st := a.service.GetState(); st != nil {
+			a.hub.Purge(st.GameName)
+		}
+	}
+
 	// Clear game state. Keep the injected repository and hub: the /ws handler
 	// is bound to the original hub's ServeWs (re-registering would panic and
 	// the replacement would never be started), and a fresh repository would

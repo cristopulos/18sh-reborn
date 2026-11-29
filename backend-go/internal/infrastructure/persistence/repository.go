@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"time"
 )
 
 // gameNamePattern constrains saved-game names: alphanumerics, space,
@@ -163,6 +164,23 @@ func (r *Repository) ListGames() ([]string, error) {
 		games = append(games, name)
 	}
 	return games, nil
+}
+
+// ModTime returns the modification time of the save file for gameName.
+// ok is false when the file does not exist (or the name is invalid).
+func (r *Repository) ModTime(gameName string) (time.Time, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	filename, err := r.fileNameFor(gameName)
+	if err != nil {
+		return time.Time{}, false
+	}
+	info, err := os.Stat(filename)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return info.ModTime(), true
 }
 
 // Delete removes a saved game
