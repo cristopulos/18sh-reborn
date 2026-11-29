@@ -146,10 +146,11 @@ func TestIPOFlow(t *testing.T) {
 	tc.Assert().CompanyValue("PRR", 105)
 
 	tc.Execute("Alice buys 1 PRR @105 from PRR")
-	// Alice also received $80 of dividends (4 shares × $20) from the payout
+	// Alice also received $80 of dividends (4 shares × $20); the 6 treasury
+	// shares' cut ($120) is collected by the company (incremental cap).
 	tc.Assert().
 		PlayerCash("ALICE", 1000-4*86+80-105).
-		CompanyCash("PRR", 4*86+105) // paid price honored post-float
+		CompanyCash("PRR", 4*86+120+105) // paid price honored post-float
 	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 5 {
 		t.Errorf("expected 5 company-held shares left, got %d", held)
 	}

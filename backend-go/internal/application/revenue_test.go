@@ -35,22 +35,21 @@ func TestRevenueCommandDividend(t *testing.T) {
 	// Bob buys 3 shares from treasury @ $100 each = $300 to company
 	tc.Execute("Bob buys 3 PRR @100 from PRR")
 
-	// PRR has $800 in treasury from share sales
 	// PRR generates $100 revenue with dividend decision:
-	// - Company earns $100: $800 -> $900
-	// - Company pays $100 dividend: $900 -> $800
-	// - Treasury shares (2) receive no payout; the company keeps their cut.
+	// - Company earns $100 and passes it on to the holders
+	// - The 2 treasury shares' cut ($20) is collected by the company itself
+	//   (incremental capitalization, engine step/dividend.rb)
 	// $100 total = $10 per share (10 total shares)
 	// Alice (5): $50, Bob (3): $30
 	tc.Execute("PRR revenue 100 dividend")
 
 	// Alice: 600 - 500 + 50 = 150
 	// Bob: 600 - 300 + 30 = 330
-	// Company: 800 + 100 - 100 = 800
+	// Company: 800 + 100 - 100 + 20 = 820
 	tc.Assert().
 		PlayerCash("ALICE", 150).
 		PlayerCash("BOB", 330).
-		CompanyCash("PRR", 800).
+		CompanyCash("PRR", 820).
 		CompanyLastRevenue("PRR", 100)
 }
 

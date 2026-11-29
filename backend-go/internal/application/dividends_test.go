@@ -26,11 +26,12 @@ func TestDividendsCappedByTreasury(t *testing.T) {
 		CompanyCash("PRR", 50).
 		PlayerCash("ALICE", 100)
 
-	// An affordable dividend still pays out: $50 → $5/share, Alice (5) +$25.
-	// The treasury share cut is not redistributed (existing semantics).
+	// An affordable dividend still pays out: $50 → $5/share. Alice (5) +$25;
+	// the 5 treasury shares' cut ($25) is paid back to the company itself
+	// (incremental capitalization), so the company nets $0.
 	tc.Execute("PRR dividends 50")
 	tc.Assert().
-		CompanyCash("PRR", 0).
+		CompanyCash("PRR", 50).
 		PlayerCash("ALICE", 125)
 }
 
@@ -48,18 +49,18 @@ func TestFullDividends(t *testing.T) {
 
 	// PRR has $800 in treasury from share sales
 	// PRR pays $100 total dividends = $10 per share (10 total shares)
-	// Alice (5): $50, Bob (3): $30. Treasury shares (2) receive no payout —
-	// the company keeps their cut (no treasury double-dip).
-	// Net company change: -$100
+	// Alice (5): $50, Bob (3): $30. The 2 treasury shares' cut ($20) is paid
+	// back to the company itself (incremental capitalization, engine
+	// step/dividend.rb): the company funds exactly what leaves it.
 	tc.Execute("PRR dividends 100")
 
 	// Alice: 600 - 500 + 50 = 150
 	// Bob: 600 - 300 + 30 = 330
-	// Company: 800 - 100 = 700
+	// Company: 800 - 80 + 20 = 740
 	tc.Assert().
 		PlayerCash("ALICE", 150).
 		PlayerCash("BOB", 330).
-		CompanyCash("PRR", 700)
+		CompanyCash("PRR", 740)
 }
 
 func TestHalfDividends(t *testing.T) {
@@ -74,16 +75,15 @@ func TestHalfDividends(t *testing.T) {
 	// PRR has $500 in treasury
 	// PRR pays $100 half dividends:
 	// - $50 kept by company
-	// - $50 distributed to shareholders ($5 per share for 10 shares)
-	// Alice (5 shares): $25. Treasury shares (5) receive no payout —
-	// the company keeps their cut.
+	// - $50 distributed ($5 per share for 10 shares): Alice (5) $25, and the
+	//   5 treasury shares' cut ($25) is paid back to the company itself.
 	tc.Execute("PRR halfdividends 100")
 
 	// Alice: 600 - 500 + 25 = 125
-	// Company: 500 - 100 + 50 = 450
+	// Company: 500 - 25 + 25 = 500 (kept half + treasury cut = $50 retention)
 	tc.Assert().
 		PlayerCash("ALICE", 125).
-		CompanyCash("PRR", 450)
+		CompanyCash("PRR", 500)
 }
 
 func TestDividendsWithShorts(t *testing.T) {
@@ -129,12 +129,13 @@ func TestBankruptPlayerReceivesNoDividends(t *testing.T) {
 	tc.State().Players["BOB"].Bankrupt = true
 	bobCash := tc.State().Players["BOB"].Cash
 
-	// $100 dividends → $10/share. Alice (5) +$50; Bob (3) gets nothing.
+	// $100 dividends → $10/share. Alice (5) +$50; Bob (3) withheld — his cut
+	// stays in the treasury (never debited away).
 	tc.Execute("PRR dividends 100")
 
 	tc.Assert().
 		PlayerCash("ALICE", 150).
 		PlayerCash("BOB", bobCash).
 		PlayerShares("BOB", "PRR", 3).
-		CompanyCash("PRR", 700)
+		CompanyCash("PRR", 770) // 800 - 50 (Alice) + 20 (treasury cut)
 }

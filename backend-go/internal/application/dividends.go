@@ -38,14 +38,18 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 		return game.NewResult(false, fmt.Sprintf("%s has $%d but dividends would cost $%d", company, comp.Cash, totalAmount), false)
 	}
 
-	// Deduct total dividend amount from company
-	comp.AdjustCash(-totalAmount)
-
 	if isHalf {
-		comp.AdjustCash(companyShare)
+		half := gs.distributeDividends(company, shareAmount, true)
+		// F2: the company funds only what leaves it — the kept half and any
+		// unissued/treasury cut stay in the treasury; short collections land
+		// in the company cash (they are the offsetting side of the payout).
+		comp.AdjustCash(-half.playerCost)
+		if half.collected != 0 {
+			comp.AdjustCash(half.collected)
+		}
 		perShare = shareAmount / comp.ShareSize
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
-		details = append(details, gs.distributeDividends(company, shareAmount)...)
+		details = append(details, half.details...)
 		res := game.NewResult(true, fmt.Sprintf("%s pays half dividends ($%d)", company, totalAmount), true)
 		res.Effects = details
 		// Every dividend decision moves the price; the distributed half is the
@@ -55,7 +59,12 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	}
 
 	perShare = totalAmount / comp.ShareSize
-	details = gs.distributeDividends(company, totalAmount)
+	full := gs.distributeDividends(company, totalAmount, true)
+	comp.AdjustCash(-full.playerCost)
+	if full.collected != 0 {
+		comp.AdjustCash(full.collected)
+	}
+	details = full.details
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
 	// Every dividend decision moves the price (same as `revenue … dividend`).
@@ -84,39 +93,56 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
 
-	// Store last revenue for frontend display
-	comp.LastRevenue = amount
-
-	// 18USA: the company counts as operated once it has run an operating turn.
-	comp.Operated = true
+	// F7 (audit 2026-11-29): validate the decision before touching any
+	// company field — a rejected `revenue` used to leave LastRevenue/Operated
+	// set (which also opened the shorting gate on an unoperated company).
 
 	var details []string
 
 	switch decision {
 	case "keep":
 		// Company keeps all revenue, no distribution (withheld → 1 left)
+		comp.LastRevenue = amount
+		comp.Operated = true
 		comp.AdjustCash(amount)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (kept)", company, amount), true)
 		gs.applyDividendMovement(comp, 0, res)
 		return res
 
 	case "dividend", "div", "d":
-		// Full dividend - company receives revenue, then all is distributed to shareholders
-		comp.AdjustCash(amount) // Company earns revenue
+		// Full dividend: the revenue enters the company cash and the holders
+		// are paid out of it (bank-funded — the company nets zero plus its
+		// own treasury cut and any short collections, engine step/dividend.rb
+		// with :incremental capitalization).
+		comp.LastRevenue = amount
+		comp.Operated = true
+		comp.AdjustCash(amount)  // Company earns revenue
+		comp.AdjustCash(-amount) // …and passes it on to the holders
 		perShare := amount / comp.ShareSize
-		comp.AdjustCash(-amount) // Company pays out as dividend
-		details = gs.distributeDividends(company, amount)
+		split := gs.distributeDividends(company, amount, true)
+		if split.collected != 0 {
+			comp.AdjustCash(split.collected)
+		}
+		details = split.details
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share)", company, amount, perShare), true)
 		res.Effects = details
 		gs.applyDividendMovement(comp, amount, res)
 		return res
 
 	case "half", "halfdividend", "halfdiv":
-		// Half dividend - split per the variant, rest distributed
+		// Half dividend - split per the variant, rest distributed. The
+		// retained formula (1846: floor(revenue/2/size)×size) IS the total
+		// company retention, so the treasury cut is not paid separately.
 		companyShare, shareAmount := gs.splitHalfDividend(amount)
+		comp.LastRevenue = amount
+		comp.Operated = true
 		comp.AdjustCash(companyShare)
+		split := gs.distributeDividends(company, shareAmount, false)
+		if split.collected != 0 {
+			comp.AdjustCash(split.collected)
+		}
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
-		details = append(details, gs.distributeDividends(company, shareAmount)...)
+		details = append(details, split.details...)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (half dividend)", company, amount), true)
 		res.Effects = details
 		gs.applyDividendMovement(comp, shareAmount, res)
@@ -160,36 +186,58 @@ func (gs *GameService) applyDividendMovement(comp *entity.Company, payout int, r
 	res.Effects = append(res.Effects, line)
 }
 
-func (gs *GameService) distributeDividends(company string, totalAmount int) []string {
+// dividendSplit reports what a distribution actually moved, so each caller
+// debits only money that really left the declaring company.
+type dividendSplit struct {
+	details     []string // human-readable payout lines
+	playerCost  int      // paid out to players/companies other than the declarer
+	treasuryCut int      // paid back to the declarer itself (its own shares)
+	collected   int      // short-position payments received from shorters
+}
+
+func (gs *GameService) distributeDividends(company string, totalAmount int, payTreasury bool) dividendSplit {
 	comp := gs.state.Companies[company]
 	perShare := totalAmount / comp.ShareSize
-	var details []string
+	split := dividendSplit{}
 
 	for _, share := range gs.state.Shares {
-		if share.Company == company && share.Count > 0 {
-			// Treasury shares do not receive a payout (the company keeps
-			// their cut) — removes the treasury double-dip.
+		if share.Company != company || share.Count <= 0 {
+			continue
+		}
+		// F2 (audit 2026-11-29): treasury shares are paid to the company
+		// itself (incremental capitalization: the corporation is a payee,
+		// engine step/dividend.rb#dividends_for_entity) — not a double-dip,
+		// because the caller debits only what actually leaves the company.
+		// The 1846 half-pay retained formula replaces this cut (`payTreasury`
+		// false): retention there is floor(revenue/2/size)×size, not the
+		// treasury share count.
+		if share.Owner == company && !payTreasury {
+			continue
+		}
+		payment := perShare * share.Count
+		if line, ok := gs.payoutOwner(share.Owner, payment); ok {
+			split.details = append(split.details, line)
 			if share.Owner == company {
-				continue
-			}
-			payment := perShare * share.Count
-			if line, ok := gs.payoutOwner(share.Owner, payment); ok {
-				details = append(details, line)
+				split.treasuryCut += payment
+			} else {
+				split.playerCost += payment
 			}
 		}
 	}
 
 	// Short positions pay the per-share amount out of the shorter's pocket
-	// (the direction is the reverse of holding).
+	// (the direction is the reverse of holding); the declaring company
+	// receives the collections instead of the money vanishing.
 	for _, sh := range gs.state.Shorts {
 		if sh.Company == company && sh.Count > 0 {
 			payment := -perShare * sh.Count
 			if line, ok := gs.payoutOwner(sh.Owner, payment); ok {
-				details = append(details, line)
+				split.details = append(split.details, line)
+				split.collected += -payment
 			}
 		}
 	}
-	return details
+	return split
 }
 
 // payoutOwner applies a dividend payment to a player or company and returns

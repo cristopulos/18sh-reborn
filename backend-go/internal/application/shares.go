@@ -142,10 +142,6 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		gs.state.AddShares(buyer, company, longCount)
 	}
 
-	// Presidency: the first qualifying buyer takes a vacant seat.
-	presEffects := gs.assignPresident(company, buyer)
-	presEffects = append(presEffects, gs.refreshCompanyHoldings(company)...)
-
 	rules := gs.rules()
 
 	// Source side of the trade. The share/money mutation runs before the float
@@ -213,8 +209,16 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
+	// Presidency: the first qualifying buyer takes a vacant seat — needed
+	// BEFORE the float check (FloatByCert profiles float on the president's
+	// certificate), while the transfer/security re-evaluation must see the
+	// FINAL share layout and therefore runs after the float below.
+	presEffects := gs.assignPresident(company, buyer)
+
 	// F2/F3: auto-float on the purchase that reaches the float condition.
 	floatEffects := gs.maybeAutoFloat(company)
+
+	presEffects = append(presEffects, gs.refreshCompanyHoldings(company)...)
 
 	// Report the short cover: a fully-covering purchase is a cover, a partial
 	// one footnotes the covered part before the long remainder.
@@ -338,10 +342,12 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 
 	gs.state.AddShares(seller, company, -count)
 
-	// Market variants: sold shares land in the bank pool (they remain
-	// buyable from the bank and drive the end-of-SR price drop).
+	// Sold shares land in the bank pool in every variant (F12, audit
+	// 2026-11-29): they remain buyable from the bank and drive the end-of-SR
+	// price drop. Tracker-mode variants used to drop the record entirely,
+	// which silently destroyed the share.
+	gs.state.AddShares(game.PoolOwner, company, count)
 	if gs.rules().Market.Active() {
-		gs.state.AddShares(game.PoolOwner, company, count)
 		// Remember the sale for the per-SR restrictions.
 		gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
 	}

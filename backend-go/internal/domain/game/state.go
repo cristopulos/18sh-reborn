@@ -596,26 +596,43 @@ func (s *State) GetTotalSharesHeld(company string) int {
 	return total
 }
 
-// GetAvailableShares returns the number of shares of a company that no player
-// or other corporation holds: the bank pool plus the company's own unsold
-// stock. Both are buyable — pool shares from the bank, the company's issued
-// shares from the company itself — so only real holdings count as outstanding.
+// GetAvailableShares returns the number of shares of a company that are
+// buyable right now: the bank pool plus the company's own unsold stock.
+//
+// F5 (audit 2026-11-29): for variants that materialize their shares
+// (18USA/1846 treasury, 1830 escrow, pool source) the minted short shares sit
+// in the pool and are exactly as buyable as sold ones — sum(long) can exceed
+// ShareSize by the open-short count, so the old `ShareSize − outstanding`
+// formula rejected legal covers and pool buys once the float was fully held.
+// Tracker mode keeps the synthetic budget: ShareSize minus real player
+// holdings (unissued stock has no records there).
 func (s *State) GetAvailableShares(company string) int {
 	comp, exists := s.Companies[company]
 	if !exists {
 		return 0
 	}
 	outstanding := 0
+	pool := 0
 	for _, share := range s.Shares {
 		if share.Company != company || share.Count <= 0 {
 			continue
 		}
-		if share.Owner == PoolOwner || share.Owner == company {
-			continue
+		switch share.Owner {
+		case PoolOwner:
+			pool += share.Count
+		case company:
+			// Company-owned stock below.
+		default:
+			outstanding += share.Count
 		}
-		outstanding += share.Count
 	}
-	return comp.ShareSize - outstanding
+
+	switch s.Rules().Market.IPOSource {
+	case IPOSourceEscrow, IPOSourceTreasury, IPOSourcePool:
+		return s.GetSharesHeld(company, company) + pool
+	default:
+		return comp.ShareSize - outstanding
+	}
 }
 
 // AddShort records/adjusts an open short position (count stored positive).

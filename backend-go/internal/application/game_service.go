@@ -1488,31 +1488,40 @@ func (gs *GameService) transferCash(params map[string]interface{}) *game.Result 
 		return game.NewResult(false, "Transfer amount must be positive", false)
 	}
 
-	// Check sender exists and has funds
-	var fromCash int
-	if player, exists := gs.state.Players[from]; exists {
-		fromCash = player.Cash
-		if fromCash < amount {
-			return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", from), false)
-		}
-		player.AdjustCash(-amount)
-	} else if company, exists := gs.state.Companies[from]; exists {
-		fromCash = company.Cash
-		if fromCash < amount {
-			return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", from), false)
-		}
-		company.AdjustCash(-amount)
-	} else {
+	// F1 (audit 2026-11-29): resolve and validate BOTH endpoints before any
+	// cash moves — the sender used to be debited before the recipient lookup,
+	// so a rejected transfer silently destroyed the money (and the debit
+	// survived, since only successful commands are snapshotted).
+	fromPlayer, fromPlayerOK := gs.state.Players[from]
+	fromCompany, fromCompanyOK := gs.state.Companies[from]
+	if !fromPlayerOK && !fromCompanyOK {
 		return game.NewResult(false, fmt.Sprintf("Sender %s not found", from), false)
 	}
-
-	// Transfer to recipient
-	if player, exists := gs.state.Players[to]; exists {
-		player.AdjustCash(amount)
-	} else if company, exists := gs.state.Companies[to]; exists {
-		company.AdjustCash(amount)
+	var fromCash int
+	if fromPlayerOK {
+		fromCash = fromPlayer.Cash
 	} else {
+		fromCash = fromCompany.Cash
+	}
+	if fromCash < amount {
+		return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", from), false)
+	}
+
+	toPlayer, toPlayerOK := gs.state.Players[to]
+	toCompany, toCompanyOK := gs.state.Companies[to]
+	if !toPlayerOK && !toCompanyOK {
 		return game.NewResult(false, fmt.Sprintf("Recipient %s not found", to), false)
+	}
+
+	if fromPlayerOK {
+		fromPlayer.AdjustCash(-amount)
+	} else {
+		fromCompany.AdjustCash(-amount)
+	}
+	if toPlayerOK {
+		toPlayer.AdjustCash(amount)
+	} else {
+		toCompany.AdjustCash(amount)
 	}
 
 	return game.NewResult(true, fmt.Sprintf("%s gives $%d to %s", from, amount, to), true)

@@ -386,7 +386,10 @@ func (gs *GameService) endOfStockRound() []string {
 	var effects []string
 	for _, name := range names {
 		comp := gs.state.Companies[name]
-		if comp.MarketPos == game.NotOnMarket {
+		// Engine g_18_usa/round/stock.rb:5 — the SR-end movement iterates
+		// `select(&:floated?)`; an unfloated corporation (F10) has no market
+		// standing yet and must not take the sold-out bump or pool drop.
+		if comp.MarketPos == game.NotOnMarket || !comp.Floated {
 			continue
 		}
 		startPos := comp.MarketPos

@@ -152,6 +152,35 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	var effects []string
 	priceA, priceB := a.Value, b.Value
 
+	// F4 (audit 2026-11-29): migrate the absorbed corporation's open shorts
+	// to the survivor (engine g_1817#migrate_shares converts negative target
+	// shares into survivor shorts). Each short's minted pool counterpart is
+	// removed from the absorbed pool and re-minted on the survivor, so both
+	// ledgers stay paired; remaining absorbed pool records are genuine sold
+	// shares and transfer 1-for-1 below. Legacy shorts without a minted
+	// counterpart simply re-mint on the survivor (same fallback as covering).
+	absorbedShorts := 0
+	for _, sh := range gs.state.Shorts {
+		if sh.Company == absorbed && sh.Count > 0 {
+			absorbedShorts += sh.Count
+		}
+	}
+	if absorbedShorts > 0 {
+		mintedAbsorbed := min(gs.state.GetPoolShares(absorbed), absorbedShorts)
+		if mintedAbsorbed > 0 {
+			gs.state.AddShares(game.PoolOwner, absorbed, -mintedAbsorbed)
+		}
+		for _, sh := range gs.state.Shorts {
+			if sh.Company != absorbed || sh.Count <= 0 {
+				continue
+			}
+			gs.state.AddShort(sh.Owner, survivor, sh.Count)
+			gs.state.AddShares(game.PoolOwner, survivor, sh.Count)
+			effects = append(effects, fmt.Sprintf("%s: %d %s short → %s short (borrowed share re-minted)",
+				sh.Owner, sh.Count, absorbed, survivor))
+		}
+	}
+
 	type holder struct {
 		owner string
 		count int
@@ -280,12 +309,19 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 
 	// Retire the absorbed corporation (kept for display, E5 representation).
 	gs.state.ClearCompanyShares(absorbed)
+	gs.state.ClearCompanyShorts(absorbed)
 	a.Status = game.CompanyStatusLiquidated
 	a.Floated = false
 	a.President = ""
 	a.Secure = false
 	a.InterestDue = 0
 	a.Loans = 0
+	// F11 (audit 2026-11-29): the absorbed shell leaves the market — a stale
+	// position kept it on the price row and let the SR-end logic touch it.
+	a.MarketPos = game.NotOnMarket
+	a.MarketCell = nil
+	a.Par = 0
+	a.Value = 0
 	effects = append(effects, fmt.Sprintf("%s absorbed into %s and liquidated", absorbed, survivor))
 
 	gs.state.UpdateSecurity(survivor)

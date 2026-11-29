@@ -123,6 +123,12 @@ func (gs *GameService) clearCompanyRed(params map[string]interface{}) *game.Resu
 	if comp.Status == game.CompanyStatusLiquidated {
 		return game.NewResult(false, fmt.Sprintf("%s is already liquidated — RED cannot be cleared", company), false)
 	}
+	// F9 (audit 2026-11-29): a RED marker derived from the token sitting on
+	// the 0l close cell is not a manual mark — clearing it would revive the
+	// corporation on the liquidation cell without ever being settled.
+	if comp.MarketPos == 0 {
+		return game.NewResult(false, fmt.Sprintf("%s token is on 0l — settle the liquidation instead of clearing RED", company), false)
+	}
 	if comp.Status != game.CompanyStatusRed {
 		res := game.NewResult(true, fmt.Sprintf("%s is not marked RED", company), false)
 		res.Actor = company
@@ -213,6 +219,13 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 		effects = append(effects, gs.payBidWithLoans(acquirer, bid)...)
 		effects = append(effects, gs.transferPrivates(company, acquirer.Name)...)
 	} else {
+		// F6 (audit 2026-11-29): a bid-only liquidation has no buyer-side
+		// bookkeeping — the bid was never debited from anyone, so the pot
+		// money is external. The spec requires the warning to be logged so
+		// the operator knows nothing was paid in.
+		if bid > 0 {
+			effects = append(effects, fmt.Sprintf("WARNING: $%d bid recorded without an acquirer — no buyer-side payment was debited", bid))
+		}
 		effects = append(effects, gs.closePrivates(company)...)
 	}
 
@@ -552,6 +565,11 @@ func (gs *GameService) forceLiquidation(comp *entity.Company) []string {
 		return nil
 	}
 	gs.setMarketPos(comp, 0)
+	// F8 (audit 2026-11-29): the liquidation cell prints $0 — leave the stale
+	// value behind and net worth/display read the old price.
+	if ops := gs.rules().Ops(); ops.Valid() {
+		comp.Value = ops.Price(0)
+	}
 	// The caller's main message already states the liquidation; the effect adds
 	// only where the token went.
 	return []string{fmt.Sprintf("%s token forced to 0l", comp.Name)}
@@ -680,13 +698,15 @@ func (gs *GameService) bankruptPlayer(player *entity.Player) []string {
 		gs.state.AddShares(game.PoolOwner, company, count)
 	}
 
-	keptShorts := make([]entity.Share, 0, len(gs.state.Shorts))
-	for _, short := range gs.state.Shorts {
-		if short.Owner != player.Name {
-			keptShorts = append(keptShorts, short)
+	// F3 (audit 2026-11-29): the bankrupt player's open shorts move to POOL
+	// (same as RemovePlayer) instead of being deleted — each short is paired
+	// with the minted pool share, so deleting only the obligation would leave
+	// permanent phantom shares in the pool.
+	for i := range gs.state.Shorts {
+		if gs.state.Shorts[i].Owner == player.Name {
+			gs.state.Shorts[i].Owner = game.PoolOwner
 		}
 	}
-	gs.state.Shorts = keptShorts
 
 	newOrder := make([]string, 0, len(gs.state.TurnOrder))
 	for _, name := range gs.state.TurnOrder {
