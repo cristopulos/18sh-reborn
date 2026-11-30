@@ -254,6 +254,11 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 // loans drop the buyer's price 2 columns each, and the bid is paid to the
 // target's players as the final dividend.
 //
+// The `friendly` modifier (§14.2.3 friendly sale, user request 2026-11-29)
+// changes two things: the minimum bid becomes the MARKET VALUE (share price ×
+// share size), and the target's treasury shares are compensated by the bank
+// before the treasury (cash + compensation) transfers to the buyer.
+//
 // The acquisition target is the operator's choice — the old 0a-cell gate is
 // gone (acquisition rounds are played physically at the table), so a
 // corporation on any cell can be recorded as acquired. Floated and
@@ -282,20 +287,46 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	}
 
 	bid := getInt(params, "bid")
+	friendly := getBool(params, "friendly")
+
+	// §14.2.3 friendly sale: the minimum bid is the MARKET VALUE — current
+	// share price × share size. Plain acquisitions keep the $10 floor.
+	if friendly {
+		minimum := comp.Value * comp.ShareSize
+		if bid < minimum {
+			return game.NewResult(false, fmt.Sprintf("Friendly sale: the minimum bid is the market value $%d × %d shares = $%d (got $%d)",
+				comp.Value, comp.ShareSize, minimum, bid), false)
+		}
+	}
 	if !validAcquisitionBid(bid, false) {
 		return game.NewResult(false, fmt.Sprintf("Bid must be at least $10 and a multiple of $10 (got $%d)", bid), false)
+	}
+
+	var effects []string
+
+	// §14.2.3 friendly sale: the target's treasury shares move to the open
+	// market and the BANK compensates the company for each — the compensation
+	// lands in the treasury and flows to the buyer with it. A plain
+	// acquisition moves treasury shares uncompensated (§14.2.2).
+	if friendly {
+		if treasury := gs.state.GetSharesHeld(company, company); treasury > 0 {
+			compensation := treasury * comp.Value
+			comp.AdjustCash(compensation)
+			effects = append(effects, fmt.Sprintf("%s receives $%d from the bank for %d treasury share%s moved to the open market (friendly sale)",
+				company, compensation, treasury, plural(treasury, "", "s")))
+		}
 	}
 
 	// Buying power: cash + available loans + target cash − target loan payoff.
 	// 18USA also adds one loan's worth when the target owns P15 (Western Land
 	// Grant): the private transfers to the buyer and raises its loan cap.
+	// (The friendly-sale treasury-share compensation is already inside
+	// comp.Cash here, so the buyer can use it for the bid — §14.2.3.)
 	maxBid := acquirer.Cash + gs.availableLoanCash(acquirer) + comp.Cash - comp.Loans*game.LoanValue +
 		gs.privateLoanBonus(company)
 	if bid > maxBid {
 		return game.NewResult(false, fmt.Sprintf("%s cannot afford a $%d bid (buying power $%d)", acquirer.Name, bid, maxBid), false)
 	}
-
-	var effects []string
 
 	// 1. Assets to the buyer.
 	if comp.Cash != 0 {

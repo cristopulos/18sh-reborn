@@ -444,11 +444,13 @@ func ParseCommandParts(parts []string) *Command {
 				return cmd
 			}
 		case "acquire":
-			// <company> acquire <acquirer> <bid> — record an acquisition
-			// directly (no 0a-cell requirement; acquisition rounds are played
-			// at the table)
+			// <company> acquire <acquirer> <bid> [friendly] — record an
+			// acquisition directly (no 0a-cell requirement; acquisition rounds
+			// are played at the table). The `friendly` tail applies the
+			// §14.2.3 friendly-sale rules: market-value minimum bid and
+			// bank-paid treasury-share compensation.
 			if len(parts) >= 4 {
-				return &Command{
+				cmd := &Command{
 					Type: CmdAcquire,
 					Params: map[string]interface{}{
 						"company":  entity,
@@ -456,6 +458,10 @@ func ParseCommandParts(parts []string) *Command {
 						"bid":      atoi(parts[3]),
 					},
 				}
+				if len(parts) >= 5 && strings.EqualFold(parts[4], "friendly") {
+					cmd.Params["friendly"] = true
+				}
+				return cmd
 			}
 		case "convert":
 			// <company> convert — 2→5 or 5→10 share conversion (M&A round)

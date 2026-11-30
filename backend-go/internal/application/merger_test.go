@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/testutil"
 )
 
@@ -593,5 +594,92 @@ func TestConvertUnaffordableTokensForceLiquidation(t *testing.T) {
 	}
 	if !liq {
 		t.Errorf("expected the forced-liquidation effect, got %v", res.Effects)
+	}
+}
+
+// TestFriendlySaleRules pins §14.2.3 (user request 2026-11-29): `acquire …
+// friendly` enforces the market-value minimum bid (share price × share size)
+// and the bank compensates the target for its treasury shares before the
+// treasury transfers to the buyer. The plain acquisition path is unchanged.
+func TestFriendlySaleRules(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 50000")
+	tc.Execute("player Alice 5000")
+	tc.Execute("player Bob 5000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 5")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // floats; 3 treasury shares remain
+	tc.Execute("Bob buys 2 PRR @100 from PRR")
+	tc.Execute("BO par 100")
+	tc.Execute("BO float 0 5")
+	tc.Execute("Alice buys 2 BO @100 from BO") // floats BO, the acquirer
+	tc.Execute("BO cash 500")
+
+	// Minimum bid = market value: $100 × 5 shares = $500.
+	if res := tc.Service().Execute(mustParse(t, "PRR acquire BO 490 friendly")); res.Success {
+		t.Fatalf("below-market friendly bid accepted: %s", res.Message)
+	} else if !strings.Contains(res.Message, "the minimum bid is the market value $100 × 5 shares = $500") {
+		t.Fatalf("friendly floor message wrong: %s", res.Message)
+	}
+
+	res := tc.Service().Execute(mustParse(t, "PRR acquire BO 500 friendly"))
+	if !res.Success {
+		t.Fatalf("friendly sale rejected: %s", res.Message)
+	}
+
+	// Treasury compensation: 1 remaining treasury share × $100 from the bank,
+	// flowing to the buyer with the treasury cash.
+	compensated := false
+	for _, e := range res.Effects {
+		if strings.Contains(e, "receives $100 from the bank for 1 treasury share") {
+			compensated = true
+		}
+	}
+	if !compensated {
+		t.Errorf("expected the treasury-share compensation effect, got %v", res.Effects)
+	}
+	st := tc.Service().GetState()
+	if got := st.Companies["PRR"].Cash; got != 0 {
+		t.Errorf("PRR shell cash: want 0, got %d", got)
+	}
+	if got := st.Companies["PRR"].Status; got != game.CompanyStatusLiquidated {
+		t.Errorf("PRR shell status: want LIQUIDATED, got %q", got)
+	}
+	// Buyer: 200 (Alice's float buy) + 500 (+cash) + 500 (PRR treasury: the
+	// two float buys' 400 + 100 bank compensation) − 500 (bid).
+	if got := st.Companies["BO"].Cash; got != 700 {
+		t.Errorf("BO cash: want 700, got %d", got)
+	}
+	// Shareholders: bid ÷ size = $100 per share; Alice held 2, Bob held 2.
+	if got := st.Players["ALICE"].Cash; got != 5000-200-200+200 {
+		t.Errorf("ALICE cash: want 4800, got %d", got)
+	}
+	if got := st.Players["BOB"].Cash; got != 5000-200+200 {
+		t.Errorf("BOB cash: want 5000, got %d", got)
+	}
+
+	// The plain acquisition path is unchanged: treasury shares are cleared
+	// WITHOUT compensation (§14.2.2), and the $10 floor still applies.
+	tc.Execute("N&W par 100")
+	tc.Execute("N&W float 0 5")
+	tc.Execute("Alice buys 2 N&W @100 from N&W") // floats; 3 treasury shares
+	tc.Execute("UPR par 100")
+	tc.Execute("UPR float 0 5")
+	tc.Execute("Alice buys 2 UPR @100 from UPR")
+
+	res = tc.Service().Execute(mustParse(t, "N&W acquire UPR 10"))
+	if !res.Success {
+		t.Fatalf("plain acquisition rejected: %s", res.Message)
+	}
+	for _, e := range res.Effects {
+		if strings.Contains(e, "from the bank") {
+			t.Errorf("plain acquisition must not compensate treasury shares, got effect %q", e)
+		}
+	}
+	st = tc.Service().GetState()
+	// Buyer: 200 (float buy) + 200 (target treasury: Alice's two-share buy) − 10 (bid); no compensation.
+	if got := st.Companies["UPR"].Cash; got != 390 {
+		t.Errorf("UPR cash: want 390, got %d", got)
 	}
 }
