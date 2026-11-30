@@ -15,7 +15,7 @@ func Test18USAExplicitPriceHonored(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	tc.Execute("NYC par 120")
-	tc.Assert().CompanyValue("NYC", 115) // snapped down from 120
+	tc.Assert().CompanyValue("NYC", 120) // 120 is a legal par now (safe cell, par-able since the safe-par fix)
 
 	tc.Execute("Bob b 2 NYC 120 from NYC") // bare price token (no @)
 	tc.Assert().
@@ -23,7 +23,7 @@ func Test18USAExplicitPriceHonored(t *testing.T) {
 		PlayerShares("BOB", "NYC", 2).
 		President("NYC", "BOB").
 		CompanyCash("NYC", 2*120). // actual paid amount, not par×count
-		CompanyValue("NYC", 115)
+		CompanyValue("NYC", 120)
 	if held := tc.State().GetSharesHeld("NYC", "NYC"); held != 8 {
 		t.Errorf("after the buy: want 8 company-held shares, got %d", held)
 	}

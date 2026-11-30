@@ -25,9 +25,9 @@ func TestMarketLayout(t *testing.T) {
 		{3, 0, false, false, false, true}, // 0a
 		{4, 42, false, false, false, false},
 		{8, 50, true, false, false, false},   // lowest par
-		{9, 53, false, true, false, false},   // safe marker, NOT par-able
-		{15, 74, false, true, false, false},  // safe marker
-		{25, 120, false, true, false, false}, // safe marker
+		{9, 53, true, true, false, false},    // safe marker — par-able (bid $110 → $53)
+		{15, 74, true, true, false, false},   // safe marker — par-able (bid $150 → $74)
+		{25, 120, true, true, false, false},  // safe marker — par-able (bid $240 → $120)
 		{35, 200, true, false, false, false}, // highest par
 		{36, 210, false, false, false, false},
 		{69, 800, false, false, false, false},
@@ -49,13 +49,36 @@ func TestSnapPar(t *testing.T) {
 		col int
 		par int
 	}{
-		{100, 21, 100},
-		{50, 8, 50},
-		{53, 8, 50},  // safe cell 53 is not par-able → snap down to 50
-		{87, 18, 86}, // snap down
-		{200, 35, 200},
-		{250, 35, 200}, // capped at 200
-		{1000, 35, 200},
+		{
+			100, 21, 100,
+		},
+		{
+			50, 8, 50,
+		},
+		{
+			53, 9, 53,
+		}, // safe cell 53 IS par-able (bid $110 → par $53, matches rules text + 18xx.games)
+		{
+			55, 9, 53,
+		}, // 55 is not a market cell → snap down to 53
+		{
+			74, 15, 74,
+		}, // safe cell 74 IS par-able (bid $150)
+		{
+			120, 25, 120,
+		}, // safe cell 120 IS par-able (bid $240)
+		{
+			87, 18, 86,
+		}, // snap down
+		{
+			200, 35, 200,
+		},
+		{
+			250, 35, 200,
+		}, // capped at 200
+		{
+			1000, 35, 200,
+		},
 	}
 	for _, c := range cases {
 		col, par := game.SnapPar(c.in)

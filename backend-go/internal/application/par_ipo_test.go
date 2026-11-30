@@ -105,13 +105,13 @@ func Test18USAParReParPreserved(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	tc.Execute("NYC par 100 5")
-	tc.Execute("NYC par 120") // re-par: allowed, snaps down to $115
+	tc.Execute("NYC par 120") // re-par: allowed; 120 is a legal par (safe cell)
 	tc.Assert().
-		CompanyValue("NYC", 115).
+		CompanyValue("NYC", 120).
 		CompanyShareSize("NYC", 5).
 		TotalShares("NYC", 5)
-	if par := tc.State().Companies["NYC"].Par; par != 115 {
-		t.Errorf("re-par: want par 115, got %d", par)
+	if par := tc.State().Companies["NYC"].Par; par != 120 {
+		t.Errorf("re-par: want par 120, got %d", par)
 	}
 }
 

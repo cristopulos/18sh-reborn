@@ -37,10 +37,12 @@ func (m *LinearMarket) BuildLayout() *MarketLayout {
 	for i, cell := range m.Cells {
 		zone := ""
 		switch {
+		case cell.Safe:
+			// Safe-par cells are par-able too (auction path); keep their
+			// informational marker, matching 18xx.games' rendering.
+			zone = "safe"
 		case cell.Par:
 			zone = "par"
-		case cell.Safe:
-			zone = "safe"
 		case cell.Liquidation:
 			zone = m.CloseZone
 		case cell.Acquisition:

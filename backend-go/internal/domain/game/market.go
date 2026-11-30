@@ -28,8 +28,8 @@ const (
 // MarketCell describes one cell of the market row.
 type MarketCell struct {
 	Value       int
-	Par         bool // par-able ($50–$200)
-	Safe        bool // safe_par marker (informational only, NOT par-able)
+	Par         bool // par-able ($50–$200); safe cells are par-able too (18xx.games auction path)
+	Safe        bool // safe_par marker: minimum price for a 2/5/10-share corp with max loans to avoid acquisition (informational)
 	Liquidation bool // 0l
 	Acquisition bool // 0a
 }
@@ -55,13 +55,13 @@ var MarketCells = []MarketCell{
 	{46, false, false, false, false},
 	{48, false, false, false, false},
 	{50, true, false, false, false},
-	{53, false, true, false, false},
+	{53, true, true, false, false},
 	{56, true, false, false, false},
 	{59, true, false, false, false},
 	{62, true, false, false, false},
 	{66, true, false, false, false},
 	{70, true, false, false, false},
-	{74, false, true, false, false},
+	{74, true, true, false, false},
 	{78, true, false, false, false},
 	{82, true, false, false, false},
 	{86, true, false, false, false},
@@ -72,7 +72,7 @@ var MarketCells = []MarketCell{
 	{105, true, false, false, false},
 	{110, true, false, false, false},
 	{115, true, false, false, false},
-	{120, false, true, false, false},
+	{120, true, true, false, false},
 	{127, true, false, false, false},
 	{135, true, false, false, false},
 	{142, true, false, false, false},
@@ -154,6 +154,9 @@ func MoveIndex(idx, spaces int) int {
 
 // SnapPar converts a requested par price into a market position:
 // par = min(input, 200), snapped DOWN to the nearest par-able cell.
+// Every cell in the $50–$200 band is par-able, including the safe_par
+// markers (53/74/120 — an 18USA auction at $110/$150/$240 floats at
+// $53/$74/$120, matching the rules text and 18xx.games).
 // Returns (index, snappedValue). Callers must validate input >= MinParPrice.
 func SnapPar(requested int) (int, int) {
 	if requested > MaxParPrice {
