@@ -264,10 +264,9 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 // share size), and the target's treasury shares are compensated by the bank
 // before the treasury (cash + compensation) transfers to the buyer.
 //
-// The acquisition target is the operator's choice — the old 0a-cell gate is
-// gone (acquisition rounds are played physically at the table), so a
-// corporation on any cell can be recorded as acquired. Floated and
-// not-liquidated checks stay.
+// The token's area decides which sale applies (§14.2): gray companies are
+// acquired, white ones only change hands in a friendly sale, and red ones are
+// liquidated.
 func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Result {
 	if gate := gs.requireLiquidationVariant(); gate != nil {
 		return gate
@@ -293,6 +292,17 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 
 	bid := getInt(params, "bid")
 	friendly := getBool(params, "friendly")
+
+	zones := gs.rules().Ops().Zones(comp.MarketPos)
+	switch {
+	case comp.Status == game.CompanyStatusRed || zones.Close:
+		return game.NewResult(false, fmt.Sprintf("%s is in liquidation (use: %s liquidate <bid> [<buyer>])", company, company), false)
+	case zones.Acquisition && friendly:
+		return game.NewResult(false, fmt.Sprintf("%s is in the acquisition area — friendly sales are for companies outside it (drop `friendly`)", company), false)
+	case !zones.Acquisition && !friendly:
+		return game.NewResult(false, fmt.Sprintf("%s is not in the acquisition area — only a friendly sale is possible (use: %s acquire %s <bid> friendly, minimum $%d)",
+			company, company, acquirerName, comp.Value*comp.ShareSize), false)
+	}
 
 	// §14.2.3 friendly sale: the minimum bid is the MARKET VALUE — current
 	// share price × share size. Plain acquisitions keep the $10 floor.
@@ -594,6 +604,7 @@ func (gs *GameService) resetCorporation(company string) []string {
 	comp.Cash = 0
 	comp.Loans = 0
 	comp.InterestDue = 0
+	comp.TokensDue = 0
 	comp.President = ""
 	comp.Secure = false
 	comp.Floated = false
@@ -619,6 +630,7 @@ func (gs *GameService) forceLiquidation(comp *entity.Company) []string {
 		gs.syncCompanyStatus(comp)
 		return nil
 	}
+	comp.TokensDue = 0
 	gs.setMarketPos(comp, 0)
 	// F8 (audit 2026-11-29): the liquidation cell prints $0 — leave the stale
 	// value behind and net worth/display read the old price.

@@ -523,7 +523,77 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 			company, rules.Float.Percent, comp.Cash))
 	}
 	gs.state.RefreshCertLimit()
+	return append(effects, gs.startingStationTokens(comp)...)
+}
+
+// startingStationTokens charges a new 18USA company for the station tokens
+// beyond its free first one (§11.6): $50 for a 5-share company, $150 for a
+// 10-share one, which may owe them until the end of the stock round.
+func (gs *GameService) startingStationTokens(comp *entity.Company) []string {
+	if !gs.rules().MAEnabled {
+		return nil
+	}
+	cost := 0
+	switch comp.ShareSize {
+	case 5:
+		cost = 50
+	case 10:
+		cost = 150
+	}
+	switch {
+	case cost == 0:
+		return nil
+	case comp.Cash >= cost:
+		comp.AdjustCash(-cost)
+		return []string{fmt.Sprintf("%s pays $%d for its starting station tokens", comp.Name, cost)}
+	case comp.ShareSize == 10:
+		comp.TokensDue = cost
+		return []string{fmt.Sprintf("%s owes $%d for station tokens — it must raise the money (e.g. `%s loan 1`) before the stock round ends or it goes into liquidation",
+			comp.Name, cost, comp.Name)}
+	default:
+		return []string{fmt.Sprintf("%s cannot afford the $%d station token", comp.Name, cost)}
+	}
+}
+
+// collectStationTokens makes companies that owe for station tokens pay as soon
+// as their treasury allows.
+func (gs *GameService) collectStationTokens() []string {
+	var effects []string
+	for _, name := range gs.companiesOwingTokens() {
+		comp := gs.state.Companies[name]
+		if comp.Cash < comp.TokensDue {
+			continue
+		}
+		comp.AdjustCash(-comp.TokensDue)
+		effects = append(effects, fmt.Sprintf("%s pays $%d for its starting station tokens", name, comp.TokensDue))
+		comp.TokensDue = 0
+	}
 	return effects
+}
+
+// liquidateTokenDebtors forces companies still owing for station tokens at the
+// end of the stock round into liquidation.
+func (gs *GameService) liquidateTokenDebtors() []string {
+	var effects []string
+	for _, name := range gs.companiesOwingTokens() {
+		comp := gs.state.Companies[name]
+		effects = append(effects, fmt.Sprintf("%s never paid $%d for its station tokens — forced into liquidation", name, comp.TokensDue))
+		effects = append(effects, gs.forceLiquidation(comp)...)
+	}
+	return effects
+}
+
+// companiesOwingTokens lists the companies with unpaid station tokens in
+// operating order.
+func (gs *GameService) companiesOwingTokens() []string {
+	var names []string
+	for name, comp := range gs.state.Companies {
+		if comp.TokensDue > 0 && comp.Status == "" {
+			names = append(names, name)
+		}
+	}
+	gs.state.SortByOperatingOrder(names)
+	return names
 }
 
 // floatCertShares returns the number of shares a president must hold to float
@@ -606,7 +676,7 @@ func (gs *GameService) endOfStockRoundTransition() []string {
 		(!rules.Market.PoolDropsAtSREnd && rules.Market.EndOfSRSoldOutSpaces == 0) {
 		return nil
 	}
-	return gs.endOfStockRound()
+	return append(gs.endOfStockRound(), gs.liquidateTokenDebtors()...)
 }
 
 // attachSREnd appends the end-of-SR effects to a transition result. The

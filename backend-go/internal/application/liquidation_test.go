@@ -77,7 +77,7 @@ func TestLiquidationDeficitFromPresident(t *testing.T) {
 	tc.Execute("Bob buys 4 PRR @100 from PRR")
 
 	tc.Execute("PRR loan 10")
-	tc.Execute("PRR cash -1800") // treasury 0, debt $1000
+	tc.Execute("PRR cash -1650") // treasury 0, debt $1000
 	tc.Execute("next OR")        // 10 loans → $10 rate → owes $100
 	tc.Execute("PRR interest")   // president pays $100; token 0l
 	tc.Assert().CompanyStatus("PRR", "RED")
@@ -398,10 +398,10 @@ func TestAcquisitionWaterfall(t *testing.T) {
 	tc.Execute("PRR par 50 Alice")
 	tc.Execute("Alice buys 4 PRR @50 from PRR")
 	tc.Execute("Bob buys 4 PRR @50 from PRR")
-	tc.Execute("PRR loan 3") // treasury $700, 3 loans
+	tc.Execute("PRR loan 3") // treasury $400 + $300 - $150 tokens, 3 loans
 
 	// Give PRR a corporate-owned private to transfer.
-	tc.Execute("buy P1")
+	tc.Execute("buy P1 Alice")
 	tc.State().GetPrivate("P1").Owner = "PRR"
 
 	// Buyer: B&O at par $100 with $200 cash (marked floated; the 60% float
@@ -412,10 +412,10 @@ func TestAcquisitionWaterfall(t *testing.T) {
 
 	tc.Execute("PRR acquire B&O 200")
 
-	// B&O: 200 cash + 700 target treasury − 200 bid = 700; inherits 3 loans
+	// B&O: 200 cash + 550 target treasury − 200 bid = 550; inherits 3 loans
 	// (pool unchanged) and drops 6 columns for the unpaid loans: $100 → $74.
 	tc.Assert().
-		CompanyCash("B&O", 700).
+		CompanyCash("B&O", 550).
 		CompanyLoans("B&O", 3).
 		CompanyValue("B&O", 74).
 		LoansTaken(3).
@@ -434,58 +434,27 @@ func TestAcquisitionWaterfall(t *testing.T) {
 	}
 }
 
-// TestAcquireWithoutAcquisitionCell verifies `acquire` is free-standing direct
-// entry: the target sits on an ordinary market cell (never 0a) and the full
-// waterfall still runs — assets to the buyer, loans inherited, bid paid (with
-// loans if needed), unpaid loans drop the buyer's price 2 each, the bid is the
-// players' final dividend, and the shell resets.
-func TestAcquireWithoutAcquisitionCell(t *testing.T) {
-	tc := testutil.NewContext(t)
-	tc.Execute("variant 18USA")
-	tc.Execute("banksize 500000")
-	tc.Execute("player Alice 5000")
-	tc.Execute("player Bob 5000")
+// TestAcquireFollowsTokenArea verifies that the token's area decides the sale
+// (§14.2): white needs `friendly`, gray refuses it, red goes to `liquidate`.
+func TestAcquireFollowsTokenArea(t *testing.T) {
+	tc := newUSA(t, "A", "B")
+	tc.Execute("PRR par 50 5 A")
+	tc.Execute("A buys 2 PRR from PRR")
+	tc.Execute("B&O par 100 5 B")
+	tc.Execute("B buys 2 B&O from B&O")
 
-	// Target PRR at the ordinary $100 cell (index 21, neither 0a nor 0l).
-	tc.Execute("PRR par 100 Alice")
-	tc.State().Companies["PRR"].Floated = true
-	tc.Execute("Alice buys 2 PRR @100 from PRR")
-	tc.Execute("Bob buys 2 PRR @100 from PRR") // PRR treasury $400 from the par sales
-	tc.Execute("PRR cash -100")                // target treasury $300
-	tc.Execute("PRR loan 1")                   // +$100 treasury, price $100 → $90, 1 loan
-	if z := game.ProfileFor("18USA").Ops().Zones(tc.State().Companies["PRR"].MarketPos); z.Acquisition || z.Close {
-		t.Fatalf("fixture must keep the target on a normal cell, got %+v", z)
-	}
+	reject(t, tc, "PRR acquire B&O 10", "acquire B&O <bid> friendly, minimum $250")
+	reject(t, tc, "PRR acquire B&O 250 freindly", "not recognised")
 
-	tc.Execute("buy P1")
-	tc.State().GetPrivate("P1").Owner = "PRR"
+	tc.Execute("PRR loan 3") // index 8 − 6 = 2: gray
+	reject(t, tc, "PRR acquire B&O 250 friendly", "drop `friendly`")
 
-	// Buyer B&O at par $100 with $200 cash from two share sales.
-	tc.Execute("B&O par 100 Bob")
-	tc.State().Companies["B&O"].Floated = true
-	tc.Execute("Bob buys 2 B&O @100 from B&O")
+	tc.Execute("PRR red")
+	reject(t, tc, "PRR acquire B&O 10", "use: PRR liquidate")
+	tc.Execute("PRR unred")
 
-	// Direct entry — no `next AR`, no 0a requirement.
-	tc.Execute("PRR acquire B&O 200")
-
-	tc.Assert().
-		CompanyCash("B&O", 400). // 200 own + 400 target treasury − 200 bid
-		CompanyLoans("B&O", 1).  // the target's loan moved over
-		CompanyValue("B&O", 90). // −2 columns for the unpaid acquired loan
-		LoansTaken(1).
-		PrivateOwner("P1", "B&O").
-		CompanyStatus("PRR", "LIQUIDATED").
-		CompanyCash("PRR", 0).
-		CompanyLoans("PRR", 0).
-		PlayerCash("ALICE", 5000-200-30+40). // 2 PRR par buys, P1, $20/share dividend
-		PlayerCash("BOB", 5000-200-200+40)   // 2 PRR + 2 B&O par buys, $20/share dividend
-
-	if total := tc.State().GetTotalSharesHeld("PRR"); total != 0 {
-		t.Errorf("acquired shell must have no share records, got %d", total)
-	}
-	if par := tc.State().Companies["PRR"].Par; par != 0 {
-		t.Errorf("acquired shell must be unparred, got par %d", par)
-	}
+	tc.Execute("PRR acquire B&O 10")
+	tc.Assert().CompanyStatus("PRR", "LIQUIDATED")
 }
 
 // TestLiquidationWithAcquirer verifies a 0l sale to a named buyer: the bid joins
@@ -502,7 +471,7 @@ func TestLiquidationWithAcquirer(t *testing.T) {
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 2")
 	tc.Execute("Alice buys 2 PRR @100 from PRR")
-	tc.Execute("buy P1")
+	tc.Execute("buy P1 Alice")
 	tc.State().GetPrivate("P1").Owner = "PRR"
 	tc.Execute("PRR loan 2")
 	tc.Execute("PRR cash -400")
@@ -583,8 +552,8 @@ func TestAcquisitionValidation(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("player Bob 5000")
 
-	// PRR on a normal cell (floated directly; 60% player-held would change the
-	// setup). The acquisition target's market cell is the operator's choice.
+	// Floated directly: 60% player-held would change the setup. The loans put
+	// PRR in the gray acquisition area.
 	tc.Execute("PRR par 50 Alice")
 	tc.State().Companies["PRR"].Floated = true
 	tc.Execute("PRR loan 3") // treasury $300; 8 − 6 = index 2

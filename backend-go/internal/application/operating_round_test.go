@@ -6,6 +6,7 @@ package application_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"18sh-backend/internal/domain/entity"
@@ -595,4 +596,101 @@ func TestConsecutiveUndosReportEachRevertedCommand(t *testing.T) {
 	if tc.Service().GetState().Players["ALICE"] != nil {
 		t.Error("second undo must revert Alice's addition")
 	}
+}
+
+// expectTurn checks whose turn it is and who holds the priority deal.
+func expectTurn(t *testing.T, tc *testutil.Context, next, priority string) {
+	t.Helper()
+	s := tc.Service().GetState()
+	if s.NextSRPlayer != next || s.PriorityDeal != priority {
+		t.Fatalf("turn %q, priority deal %q; want %q, %q", s.NextSRPlayer, s.PriorityDeal, next, priority)
+	}
+}
+
+func TestPassingKeepsPriorityDeal(t *testing.T) {
+	tc := newUSA(t, "A", "B", "C")
+	tc.Execute("UP par 100 5 A")
+	tc.Execute("A buys 2 UP from UP")
+	expectTurn(t, tc, "B", "B")
+
+	tc.Execute("B pass")
+	expectTurn(t, tc, "C", "B")
+	tc.Execute("undo")
+	expectTurn(t, tc, "B", "B")
+
+	tc.Execute("B pass")
+	tc.Execute("C buys 1 UP from UP") // resets the run of passes
+	expectTurn(t, tc, "A", "A")
+	tc.Execute("A pass")
+	tc.Execute("B pass")
+	res := tc.Service().Execute(mustParse(t, "C pass"))
+	if len(res.Effects) != 1 || !strings.Contains(res.Effects[0], "all players passed") {
+		t.Errorf("third pass must announce the end of the round, got %v", res.Effects)
+	}
+	tc.Execute("next OR")
+	tc.Execute("next SR")
+	expectTurn(t, tc, "A", "A")
+
+	// Nobody acts: the deal stays, wherever the passing stopped.
+	tc.Execute("A pass")
+	tc.Execute("next OR")
+	reject(t, tc, "B pass", "stock rounds")
+	tc.Execute("next SR")
+	expectTurn(t, tc, "A", "A")
+}
+
+func TestCompanyActionsAndCorrections(t *testing.T) {
+	tc := newUSA(t, "A", "B", "C")
+	tc.Execute("UP par 100 5 A")
+	tc.Execute("A buys 2 UP from UP")
+	tc.Execute("B buys 1 UP from UP")
+	tc.Execute("C buys 1 UP from UP")
+	tc.Execute("next OR")
+	tc.Execute("next SR")
+	expectTurn(t, tc, "A", "A")
+
+	tc.Execute("A cash +10") // a correction is not a turn
+	expectTurn(t, tc, "A", "A")
+
+	// Company and president's own commands are the same player's turn.
+	tc.Execute("UP loan 1")
+	expectTurn(t, tc, "B", "B")
+	tc.Execute("B sells 1 UP")
+	expectTurn(t, tc, "C", "C")
+	tc.Execute("C pass")
+	tc.Execute("UP buys 1 UP")
+	expectTurn(t, tc, "B", "B")
+}
+
+func TestAuctionStarterSetsTurn(t *testing.T) {
+	tc := newUSA(t, "A", "B", "C")
+	tc.Execute("UP par 100 5 A by B") // B started, A won
+	expectTurn(t, tc, "C", "C")
+	tc.Execute("A buys 2 UP from UP") // the certificate just won: no extra turn
+	expectTurn(t, tc, "C", "C")
+	tc.Execute("C pass")
+	tc.Execute("A buys 1 UP from UP") // an ordinary turn
+	expectTurn(t, tc, "B", "B")
+	reject(t, tc, "SP par 100 5 A by Z", "not found")
+}
+
+func TestLeavingPlayerHandsOnTurn(t *testing.T) {
+	tc := newUSA(t, "A", "B", "C")
+	tc.Execute("A cash +0")
+	tc.Execute("order A B C")
+	tc.Execute("A pass")
+	expectTurn(t, tc, "B", "A")
+	tc.Execute("remove B")
+	expectTurn(t, tc, "C", "A")
+	tc.Execute("remove A")
+	expectTurn(t, tc, "C", "C")
+}
+
+// Saves from before the priority deal was tracked keep the turn pointer.
+func TestStalePriorityDealIsHealed(t *testing.T) {
+	tc := newUSA(t, "A", "B", "C")
+	tc.State().NextSRPlayer = "C" // PriorityDeal still says A
+	tc.Execute("next OR")
+	tc.Execute("next SR")
+	expectTurn(t, tc, "C", "C")
 }

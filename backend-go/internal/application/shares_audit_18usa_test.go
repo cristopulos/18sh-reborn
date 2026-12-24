@@ -353,7 +353,8 @@ func TestDividendCommandMovesPrice(t *testing.T) {
 		tc.Execute("banksize 50000")
 		tc.Execute("player Alice 5000")
 		tc.Execute("PRR par 100")
-		tc.Execute("Alice buys 2 PRR @100 from PRR") // treasury $200, floated
+		tc.Execute("Alice buys 2 PRR @100 from PRR") // floated
+		tc.Execute("PRR cash +150")
 		return tc
 	}
 

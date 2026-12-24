@@ -31,7 +31,7 @@ func TestHalfDividendUSA10Shares(t *testing.T) {
 	tc.Execute("PRR revenue 119 half")
 
 	tc.Assert().
-		CompanyCash("PRR", 10*62+50).
+		CompanyCash("PRR", 10*62-150+50).
 		PlayerCash("ALICE", 2000-5*62+30).
 		PlayerCash("BOB", 2000-5*62+30).
 		CompanyLastRevenue("PRR", 119)

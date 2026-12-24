@@ -145,8 +145,9 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 
 	result := gs.executeCommand(cmd)
 	if result.Success && result.StateChanged {
-		// Stock-round bookkeeping: a player action advances the highlighted
-		// next player. Runs before the snapshot is pushed so undo reverts it.
+		result.Effects = append(result.Effects, gs.collectStationTokens()...)
+		// Stock-round bookkeeping: an action moves the turn and the priority
+		// deal. Runs before the snapshot is pushed so undo reverts it.
 		gs.advanceSRPlayerAfterCommand(cmd, result)
 		gs.state.RefreshCertCounts()
 		// Single choke point for the derived loan block: every command that
@@ -318,6 +319,8 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.addPlayer(cmd.Params)
 	case game.CmdRemovePlayer:
 		return gs.removePlayer(cmd.Params)
+	case game.CmdPass:
+		return gs.passTurn(cmd.Params)
 	case game.CmdAddCompany:
 		return gs.addCompany(cmd.Params)
 	case game.CmdAdjustCash:
@@ -753,6 +756,12 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	if president != "" {
 		if _, ok := gs.state.Players[president]; !ok {
 			return game.NewResult(false, fmt.Sprintf("Player %s not found", president), false)
+		}
+	}
+	// Optional auction starter: play continues to their left.
+	if starter := strings.ToUpper(getString(params, "starter")); starter != "" {
+		if _, ok := gs.state.Players[starter]; !ok {
+			return game.NewResult(false, fmt.Sprintf("Player %s not found", starter), false)
 		}
 	}
 
@@ -1400,6 +1409,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	}
 
 	lockEffects := gs.lockRoster()
+	gs.settlePriorityDeal()
 
 	switch roundType {
 	case game.RoundOR:
@@ -1459,17 +1469,6 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		// OR start freezes a fresh one from the then-current bracket
 		// (g_1817: @interest_fixed = nil in stock_round).
 		gs.state.ClearORInterestRate()
-
-		// Standard 18xx rule: the next stock round starts with the player
-		// after the last one who acted in the previous SR. The pointer already
-		// sits exactly there (advanceSRPlayerAfterCommand moved it after every
-		// acting player), so it carries across the transition untouched. It is
-		// only seeded from the rotation's first seat when it is unset (the
-		// game's first SR, or an `order` reset). The frontend advances this
-		// pointer as player commands resolve.
-		if gs.state.NextSRPlayer == "" && len(gs.state.TurnOrder) > 0 {
-			gs.state.NextSRPlayer = gs.state.TurnOrder[0]
-		}
 
 		msg := fmt.Sprintf("Next SR %d", gs.state.RoundNumber)
 		res := game.NewResult(true, msg, true)
@@ -1564,6 +1563,12 @@ func (gs *GameService) splitShares(params map[string]interface{}) *game.Result {
 	comp, exists := gs.state.Companies[company]
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	if gs.rules().MAEnabled {
+		return game.NewResult(false, fmt.Sprintf(
+			"18USA companies grow by conversion, which buys station tokens (M&A round: %s convert), or before shares are sold with: %s float 0 <size>",
+			company, company), false)
 	}
 
 	if newSize <= comp.ShareSize {

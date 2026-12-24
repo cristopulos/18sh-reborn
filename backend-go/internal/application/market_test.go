@@ -159,7 +159,7 @@ func TestIPOFlow(t *testing.T) {
 	tc.Assert().
 		PlayerCash("ALICE", 1000-4*86).
 		PlayerShares("ALICE", "PRR", 4).
-		CompanyCash("PRR", 4*86)
+		CompanyCash("PRR", 4*86-150)
 	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 6 {
 		t.Errorf("expected 6 company-held shares left, got %d", held)
 	}
@@ -173,7 +173,7 @@ func TestIPOFlow(t *testing.T) {
 	// shares' cut ($120) is collected by the company (incremental cap).
 	tc.Assert().
 		PlayerCash("ALICE", 1000-4*86+80-105).
-		CompanyCash("PRR", 4*86+120+105) // paid price honored post-float
+		CompanyCash("PRR", 4*86-150+120+105) // paid price honored post-float
 	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 5 {
 		t.Errorf("expected 5 company-held shares left, got %d", held)
 	}
@@ -279,7 +279,7 @@ func TestEndOfSRMarketAdjustments(t *testing.T) {
 	// Two holders fill the 10 shares (60% cap), then Alice sells 2 into the pool.
 	tc.Execute("Alice buys 6 PRR @50 from PRR")
 	tc.Execute("Bob buys 4 PRR @50 from PRR")
-	tc.Assert().CompanyCash("PRR", 500) // incremental capitalization at par
+	tc.Assert().CompanyCash("PRR", 500-150) // incremental capitalization at par, less station tokens
 	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 2 PRR @50")
 

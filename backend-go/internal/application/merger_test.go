@@ -197,8 +197,7 @@ func TestMergeFivePlusFive(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 50000")
-	// Registration order sets priority: CAROL acts in the M&A round, but the
-	// presidency must follow the merged holdings, not the priority deal.
+	// The presidency must follow the merged holdings, not the priority deal.
 	tc.Execute("player Carol 5000")
 	tc.Execute("player Bob 5000")
 	tc.Execute("player Alice 5000")
@@ -227,13 +226,13 @@ func TestMergeFivePlusFive(t *testing.T) {
 		PlayerShares("ALICE", "B&O", 4).
 		PlayerShares("BOB", "B&O", 5).
 		PlayerShares("CAROL", "B&O", 1).
-		President("B&O", "BOB"). // Bob holds 5 (largest); Carol's priority deal is irrelevant
+		President("B&O", "BOB"). // Bob holds 5 (largest); the priority deal is irrelevant
 		CompanyStatus("PRR", "LIQUIDATED")
 	if total := tc.State().GetTotalSharesHeld("B&O"); total != 10 {
 		t.Errorf("expected 10 total shares after the merger, got %d", total)
 	}
-	if tc.State().PriorityDeal != "CAROL" {
-		t.Errorf("priority deal should remain Carol's, got %q", tc.State().PriorityDeal)
+	if tc.State().PriorityDeal != "ALICE" {
+		t.Errorf("priority deal should stay left of Bob, the last to act, got %q", tc.State().PriorityDeal)
 	}
 }
 
@@ -613,10 +612,10 @@ func TestFriendlySaleRules(t *testing.T) {
 	if got := st.Companies["PRR"].Status; got != game.CompanyStatusLiquidated {
 		t.Errorf("PRR shell status: want LIQUIDATED, got %q", got)
 	}
-	// Buyer: 200 (Alice's float buy) + 500 (+cash) + 500 (PRR treasury: the
-	// two float buys' 400 + 100 bank compensation) − 500 (bid).
-	if got := st.Companies["BO"].Cash; got != 700 {
-		t.Errorf("BO cash: want 700, got %d", got)
+	// Buyer: 150 (Alice's float buy less a token) + 500 (+cash) + 450 (PRR
+	// treasury: 400 − 50 token + 100 bank compensation) − 500 (bid).
+	if got := st.Companies["BO"].Cash; got != 600 {
+		t.Errorf("BO cash: want 600, got %d", got)
 	}
 	// Shareholders: bid ÷ size = $100 per share; Alice held 2, Bob held 2.
 	if got := st.Players["ALICE"].Cash; got != 5000-200-200+200 {
@@ -628,12 +627,14 @@ func TestFriendlySaleRules(t *testing.T) {
 
 	// The plain acquisition path is unchanged: treasury shares are cleared
 	// WITHOUT compensation (§14.2.2), and the $10 floor still applies.
-	tc.Execute("N&W par 100")
+	tc.Execute("N&W par 50")
 	tc.Execute("N&W float 0 5")
-	tc.Execute("Alice buys 2 N&W @100 from N&W") // floats; 3 treasury shares
+	tc.Execute("Alice buys 2 N&W @50 from N&W") // floats; 3 treasury shares
 	tc.Execute("UPR par 100")
 	tc.Execute("UPR float 0 5")
 	tc.Execute("Alice buys 2 UPR @100 from UPR")
+
+	tc.Execute("N&W loan 3") // into the gray area
 
 	res = tc.Service().Execute(mustParse(t, "N&W acquire UPR 10"))
 	if !res.Success {
@@ -645,8 +646,8 @@ func TestFriendlySaleRules(t *testing.T) {
 		}
 	}
 	st = tc.Service().GetState()
-	// Buyer: 200 (float buy) + 200 (target treasury: Alice's two-share buy) − 10 (bid); no compensation.
-	if got := st.Companies["UPR"].Cash; got != 390 {
-		t.Errorf("UPR cash: want 390, got %d", got)
+	// Buyer: 150 (float buy − token) + 350 (target treasury: 100 − 50 token + 300 loans) − 10 (bid); no compensation.
+	if got := st.Companies["UPR"].Cash; got != 490 {
+		t.Errorf("UPR cash: want 490, got %d", got)
 	}
 }

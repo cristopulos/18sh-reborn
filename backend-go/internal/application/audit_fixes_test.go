@@ -65,8 +65,8 @@ func TestDividendConservesMoney(t *testing.T) {
 	if alice := tc.State().Players["ALICE"].Cash; alice != 5000-600+60 {
 		t.Errorf("Alice dividend: want 4460, got %d", alice)
 	}
-	if treasury := tc.State().Companies["PRR"].Cash; treasury != 900 {
-		t.Errorf("the $5 floor remainder must stay in the treasury (1000 - 100 paid), got %d", treasury)
+	if treasury := tc.State().Companies["PRR"].Cash; treasury != 750 {
+		t.Errorf("the $5 floor remainder must stay in the treasury (1000 - 150 tokens - 100 paid), got %d", treasury)
 	}
 
 	// Treasury cut: sell one back to the pool, pay again — the pool share is

@@ -117,9 +117,9 @@ func TestShortsPayTheBank(t *testing.T) {
 func TestHalfDividendPaysTreasuryShares(t *testing.T) {
 	tc := newUSA(t, "A", "B")
 	tc.Execute("UP par 100 5 A")
-	tc.Execute("A buys 2 UP from UP") // $200
+	tc.Execute("A buys 2 UP from UP") // $200 - $50 token
 	tc.Execute("UP revenue 100 half") // $50 kept + 3 × $10
-	tc.Assert().CompanyCash("UP", 280).PlayerCash("A", 1820)
+	tc.Assert().CompanyCash("UP", 230).PlayerCash("A", 1820)
 }
 
 func TestDividendCashCrisis(t *testing.T) {
@@ -249,4 +249,92 @@ func TestRejectedCommandsChangeNothing(t *testing.T) {
 	tc.Execute("A buys 2 UP from UP")
 	reject(t, tc, "UP par 200", "already trading")
 	tc.Assert().CompanyValue("UP", 100)
+}
+
+func TestStartingStationTokens(t *testing.T) {
+	tc := newUSA(t, "A", "B")
+	tc.Execute("UP par 100 2 A")
+	tc.Execute("A buys 2 UP from UP")
+	tc.Execute("SP par 100 5 A")
+	tc.Execute("A buys 2 SP from SP")
+	tc.Execute("PRR par 100 10 B")
+	tc.Execute("B buys 2 PRR from PRR")
+	tc.Assert().CompanyCash("UP", 200).CompanyCash("SP", 150).CompanyCash("PRR", 50)
+}
+
+func TestUnpaidStationTokens(t *testing.T) {
+	open := func(t *testing.T) *testutil.Context {
+		tc := newUSA(t, "A", "B")
+		tc.Execute("UP par 50 10 A")
+		tc.Execute("A buys 2 UP from UP") // $100 is short of $150
+		tc.Assert().CompanyCash("UP", 100)
+		if due := tc.State().Companies["UP"].TokensDue; due != 150 {
+			t.Fatalf("TokensDue = %d, want 150", due)
+		}
+		return tc
+	}
+	due := func(tc *testutil.Context) int { return tc.State().Companies["UP"].TokensDue }
+
+	t.Run("a loan pays", func(t *testing.T) {
+		tc := open(t)
+		tc.Execute("UP loan 1")
+		tc.Assert().CompanyCash("UP", 50)
+		if due(tc) != 0 {
+			t.Error("tokens must be paid at once")
+		}
+		tc.Execute("undo")
+		if tc.Service().GetState().Companies["UP"].TokensDue != 150 {
+			t.Error("undo must bring the debt back")
+		}
+	})
+	t.Run("a share sale pays", func(t *testing.T) {
+		tc := open(t)
+		tc.Execute("B buys 1 UP from UP")
+		tc.Assert().CompanyCash("UP", 0)
+		tc.Execute("next OR")
+		tc.Assert().CompanyStatus("UP", "")
+	})
+	t.Run("unpaid means liquidation", func(t *testing.T) {
+		tc := open(t)
+		tc.Execute("next OR")
+		tc.Assert().CompanyStatus("UP", "RED").CompanyCash("UP", 100)
+		if due(tc) != 0 {
+			t.Error("liquidation must clear the debt")
+		}
+		tc.Execute("UP liquidate 0")
+		tc.Execute("next SR")
+		tc.Execute("UP par 100 5 A")
+		tc.Execute("A buys 2 UP from UP")
+		tc.Assert().CompanyCash("UP", 150).CompanyStatus("UP", "")
+	})
+}
+
+func TestSizeChangesPayForTokens(t *testing.T) {
+	tc := newUSA(t, "A", "B")
+	tc.Execute("UP par 100 2 A")
+	tc.Execute("A buys 2 UP from UP")
+	tc.Execute("SP par 100 5 B")
+	tc.Execute("SP float 0 10") // resized before the certificate is bought
+	tc.Execute("B buys 2 SP from SP")
+	tc.Assert().CompanyCash("SP", 50)
+	reject(t, tc, "UP split 5", "UP convert")
+
+	tc.Execute("next MA")
+	tc.Execute("UP convert") // 2→5: $50
+	tc.Assert().CompanyCash("UP", 150)
+	tc.Execute("next OR")
+	tc.Execute("next MA")
+	tc.Execute("UP convert") // 5→10: $100
+	tc.Assert().CompanyCash("UP", 50).CompanyShareSize("UP", 10)
+}
+
+func TestMergerBuysNoTokens(t *testing.T) {
+	tc := newUSA(t, "A", "B")
+	tc.Execute("UP par 100 2 A")
+	tc.Execute("A buys 2 UP from UP")
+	tc.Execute("SP par 100 2 A")
+	tc.Execute("A buys 2 SP from SP")
+	tc.Execute("next MA")
+	tc.Execute("merge SP UP")
+	tc.Assert().CompanyCash("UP", 400).CompanyShareSize("UP", 5)
 }

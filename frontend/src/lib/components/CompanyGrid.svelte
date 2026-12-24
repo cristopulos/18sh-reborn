@@ -412,6 +412,12 @@
           </div>
         {/if}
       {/if}
+      {#if company.tokensDue}
+        <div class="company-loans" style="border-top-color: {colors.text}20;">
+          <span class="loans-label" style="color: {colors.text}cc;">Tokens due:</span>
+          <span class="loans-value" style="color: {colors.text};">{currency}{company.tokensDue.toLocaleString()}</span>
+        </div>
+      {/if}
       </div>
     {/each}
   </div>

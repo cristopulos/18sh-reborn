@@ -59,6 +59,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.SaleBundles = map[string]string{"ALICE": "SR3", "BOB": "SR1"}
 	s.ActiveCompany = "PRR"
 	s.NextSRPlayer = "BOB"
+	s.SRPasses = 1
 	s.ORQueue = []string{"PRR", "B&O"}
 	s.MarketClock = 77
 
@@ -84,6 +85,7 @@ func newCloneFixture(t *testing.T) *game.State {
 			Secure:      true,
 			Loans:       2,
 			InterestDue: 30,
+			TokensDue:   150,
 			Status:      "RED",
 			Color:       "#C45C5C",
 			TextColor:   "#FFFFFF",

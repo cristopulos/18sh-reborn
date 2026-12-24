@@ -47,6 +47,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 
 	buyer := strings.ToUpper(getString(params, "player"))
 	if buyer == "" {
+		buyer = gs.state.NextSRPlayer
+	}
+	if buyer == "" {
 		buyer = gs.state.PriorityDeal
 	}
 	if buyer == "" && len(gs.state.TurnOrder) > 0 {

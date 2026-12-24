@@ -291,9 +291,16 @@ func (p *argParser) parse(parts []string) *Command {
 				}
 			}
 		case "par":
-			// <company> par <amount> [size] [president]
+			// <company> par <amount> [size] [president] [by <starter>]
 			// The fourth token is a share size when it is numeric, otherwise the
 			// legacy optional president name.
+			// `by` names the player who started the auction when somebody else
+			// won it.
+			starter := ""
+			if n := len(parts); n >= 5 && strings.EqualFold(parts[n-2], "by") {
+				starter = parts[n-1]
+				parts = parts[:n-2]
+			}
 			if len(parts) >= 3 {
 				cmd := &Command{
 					Type: CmdSetPar,
@@ -311,6 +318,9 @@ func (p *argParser) parse(parts []string) *Command {
 					} else {
 						cmd.Params["president"] = parts[3]
 					}
+				}
+				if starter != "" {
+					cmd.Params["starter"] = starter
 				}
 				return cmd
 			}
@@ -453,6 +463,14 @@ func (p *argParser) parse(parts []string) *Command {
 					"company": entity,
 				},
 			}
+		case "pass":
+			// <player> pass — nothing done this stock-round turn
+			return &Command{
+				Type: CmdPass,
+				Params: map[string]interface{}{
+					"player": entity,
+				},
+			}
 		case "done", "end":
 			// <company> done — the corporation finished its actions this OR.
 			// `end` is an unambiguous alias (the global `end_game`/`endgame`
@@ -479,11 +497,10 @@ func (p *argParser) parse(parts []string) *Command {
 				return cmd
 			}
 		case "acquire":
-			// <company> acquire <acquirer> <bid> [friendly] — record an
-			// acquisition directly (no 0a-cell requirement; acquisition rounds
-			// are played at the table). The `friendly` tail applies the
-			// §14.2.3 friendly-sale rules: market-value minimum bid and
-			// bank-paid treasury-share compensation.
+			// <company> acquire <acquirer> <bid> [friendly] — record the sale
+			// of a company in the gray acquisition area, or with `friendly`
+			// (§14.2.3) of one in the white area: market-value minimum bid
+			// and bank-paid treasury-share compensation.
 			if len(parts) >= 4 {
 				cmd := &Command{
 					Type: CmdAcquire,
@@ -493,8 +510,12 @@ func (p *argParser) parse(parts []string) *Command {
 						"bid":      p.num(parts[3]),
 					},
 				}
-				if len(parts) >= 5 && strings.EqualFold(parts[4], "friendly") {
-					cmd.Params["friendly"] = true
+				if len(parts) >= 5 {
+					if strings.EqualFold(parts[4], "friendly") {
+						cmd.Params["friendly"] = true
+					} else {
+						p.reject(parts[4], "is not recognised here (only `friendly` can follow the bid)")
+					}
 				}
 				return cmd
 			}

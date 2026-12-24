@@ -11,26 +11,6 @@ import (
 	"18sh-backend/internal/domain/game"
 )
 
-// srAdvanceExempt lists command types that never advance NextSRPlayer even
-// when they name a player: round transitions, roster/setting changes, the
-// explicit order command and undo (which restores the tracked seat from its
-// snapshot).
-var srAdvanceExempt = map[game.CommandType]bool{
-	game.CmdAddPlayer:       true,
-	game.CmdRemovePlayer:    true,
-	game.CmdSetVariant:      true,
-	game.CmdSetBankSize:     true,
-	game.CmdSetRounding:     true,
-	game.CmdToggleCredits:   true,
-	game.CmdSetSharesToBank: true,
-	game.CmdSetTurnOrder:    true,
-	game.CmdNextRound:       true,
-	game.CmdUndo:            true,
-	game.CmdEndGame:         true,
-	game.CmdClosePrivates:   true,
-	game.CmdRetiredSetOrder: true,
-}
-
 // markCompanyDone records that a corporation finished its actions for the
 // current operating round and advances the spotlight to the next operable
 // entry in the frozen operating queue. It is idempotent and purely
@@ -122,32 +102,109 @@ func (gs *GameService) setTurnOrder(params map[string]interface{}) *game.Result 
 
 	gs.state.TurnOrder = order
 	gs.state.NextSRPlayer = order[0]
+	gs.state.PriorityDeal = order[0]
+	gs.state.SRPasses = 0
 	return game.NewResult(true, fmt.Sprintf("Turn order: %s", strings.Join(order, " → ")), true)
 }
 
-// advanceSRPlayerAfterCommand moves NextSRPlayer to the seat after the acting
-// player. Only a stock-round command whose actor is a registered player moves
-// the pointer; company-actor/global commands and undo leave it alone.
-func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *game.Result) {
-	if gs.state.Round != game.RoundSR || srAdvanceExempt[cmd.Type] {
-		return
-	}
-	actor := commandActor(cmd, result)
-	if actor == "" {
-		return
-	}
-	if _, isPlayer := gs.state.Players[actor]; !isPlayer {
-		return
-	}
-	seat := -1
-	for i, name := range gs.state.TurnOrder {
-		if strings.EqualFold(name, actor) {
-			seat = i
-			break
+// openedKey marks a company whose auction already counted as a turn, so buying
+// its president's certificate does not count again.
+func openedKey(company string) string { return "opened|" + company }
+
+// srTurnTaker returns the player whose stock-round turn a command uses, or ""
+// for corrections, settings and everything else that is not a turn. A company
+// acts through its president (§11.7); a new company counts for the player who
+// started the auction (§11.6).
+func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) string {
+	company := strings.ToUpper(getString(cmd.Params, "company"))
+	switch cmd.Type {
+	case game.CmdSetPar:
+		starter := strings.ToUpper(getString(cmd.Params, "starter"))
+		if starter == "" {
+			starter = strings.ToUpper(getString(cmd.Params, "president"))
 		}
+		if starter != "" && gs.playerHeld(company) == 0 {
+			gs.state.SaleBundles[openedKey(company)] = gs.roundToken()
+		}
+		return starter
+	case game.CmdBuyShares, game.CmdSellShares, game.CmdShortShares, game.CmdBuyPrivate, game.CmdLoan:
+	default:
+		return ""
 	}
-	if seat == -1 || len(gs.state.TurnOrder) == 0 {
+
+	actor := commandActor(cmd, result)
+	if comp, isCompany := gs.state.Companies[actor]; isCompany {
+		return comp.President
+	}
+	if comp := gs.state.Companies[company]; cmd.Type == game.CmdBuyShares && comp != nil && comp.President == actor &&
+		gs.state.SaleBundles[openedKey(company)] == gs.roundToken() {
+		if comp.Floated {
+			delete(gs.state.SaleBundles, openedKey(company))
+		}
+		return ""
+	}
+	return actor
+}
+
+// advanceSRPlayerAfterCommand moves the turn and the priority deal to the left
+// of the player who just acted in a stock round (§11.8).
+func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *game.Result) {
+	if gs.state.Round != game.RoundSR {
 		return
 	}
-	gs.state.NextSRPlayer = gs.state.TurnOrder[(seat+1)%len(gs.state.TurnOrder)]
+	next := gs.state.SeatAfter(gs.srTurnTaker(cmd, result))
+	if next == "" {
+		return
+	}
+	gs.state.NextSRPlayer = next
+	gs.state.PriorityDeal = next
+	gs.state.SRPasses = 0
+}
+
+// passTurn records a stock-round pass: the turn moves on, the priority deal
+// stays.
+func (gs *GameService) passTurn(params map[string]interface{}) *game.Result {
+	name := strings.ToUpper(getString(params, "player"))
+	if _, exists := gs.state.Players[name]; !exists {
+		return game.NewResult(false, fmt.Sprintf("Player %s not found", name), false)
+	}
+	if gs.state.Round != game.RoundSR {
+		return game.NewResult(false, "Passing is only for stock rounds", false)
+	}
+	next := gs.state.SeatAfter(name)
+	if next == "" {
+		return game.NewResult(false, fmt.Sprintf("%s is not in the turn order", name), false)
+	}
+
+	if gs.state.SRPasses == 0 && gs.state.NextSRPlayer != "" {
+		// Saves from before the priority deal was tracked hold a stale one.
+		gs.state.PriorityDeal = gs.state.NextSRPlayer
+	}
+	if gs.state.NextSRPlayer != "" && gs.state.NextSRPlayer != name {
+		// Out of turn: the run of passes starts over here.
+		gs.state.SRPasses = 0
+	}
+	gs.state.SRPasses++
+	gs.state.NextSRPlayer = next
+
+	res := game.NewResult(true, fmt.Sprintf("%s passes", name), true)
+	res.Actor = name
+	if gs.state.SRPasses >= len(gs.state.TurnOrder) {
+		res.Effects = append(res.Effects, "all players passed — the stock round is over (use: next OR)")
+	}
+	return res
+}
+
+// settlePriorityDeal readies the turn pointer for the next stock round, which
+// the priority deal holder starts.
+func (gs *GameService) settlePriorityDeal() {
+	s := gs.state
+	if s.SRPasses > 0 || s.NextSRPlayer == "" {
+		s.NextSRPlayer = s.PriorityDeal
+	}
+	if s.NextSRPlayer == "" && len(s.TurnOrder) > 0 {
+		s.NextSRPlayer = s.TurnOrder[0]
+	}
+	s.PriorityDeal = s.NextSRPlayer
+	s.SRPasses = 0
 }

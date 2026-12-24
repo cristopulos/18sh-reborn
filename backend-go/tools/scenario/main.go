@@ -145,9 +145,9 @@ func main() {
 		{"player Bob cash", playerCash(state, "Bob"), 9560},     // -300 IPO +60 div -300 IPO +100 transfer
 		{"player Carol cash", playerCash(state, "Carol"), 9595}, // -400 IPO -150 IPO +45 div +200 short -100 transfer
 		// Companies: cash, revenue record, loans, market value
-		{"company PRR cash", companyCash(state, "PRR"), 1095}, // 700 cap +500 loans -25 -40 interest -100 repay +60 treasury cut (incremental cap: the corporation collects its own shares' dividends)
-		{"company B&O cash", companyCash(state, "B&O"), 960},  // 700 cap +120 keep +400 -20 -40 interest -200
-		{"company C&O cash", companyCash(state, "C&O"), 255},  // 150 cap +75 half kept +30 treasury shares
+		{"company PRR cash", companyCash(state, "PRR"), 945}, // 700 cap -150 tokens +500 loans -25 -40 interest -100 repay +60 treasury cut (incremental cap: the corporation collects its own shares' dividends)
+		{"company B&O cash", companyCash(state, "B&O"), 810}, // 700 cap -150 tokens +120 keep +400 -20 -40 interest -200
+		{"company C&O cash", companyCash(state, "C&O"), 205}, // 150 cap -50 token +75 half kept +30 treasury shares
 		{"company PRR lastRevenue", companyLastRevenue(state, "PRR"), 200},
 		{"company B&O lastRevenue", companyLastRevenue(state, "B&O"), 120},
 		{"company C&O lastRevenue", companyLastRevenue(state, "C&O"), 150},

@@ -273,10 +273,10 @@ func TestMixedEntityTokensResolveCompanies(t *testing.T) {
 
 	// Stripped + prefixed company tokens on `cash`.
 	res := tc.Service().Execute(mustParse(t, "nw cash +50"))
-	if !res.Success || !strings.Contains(res.Message, "N&W cash $500 → $550") {
+	if !res.Success || !strings.Contains(res.Message, "N&W cash $350 → $400") {
 		t.Fatalf("nw cash: %q", res.Message)
 	}
-	if res := tc.Service().Execute(mustParse(t, "b&o cash +50")); !res.Success || !strings.Contains(res.Message, "B&O cash $300 → $350") {
+	if res := tc.Service().Execute(mustParse(t, "b&o cash +50")); !res.Success || !strings.Contains(res.Message, "B&O cash $150 → $200") {
 		t.Fatalf("b&o cash: %q", res.Message)
 	}
 
@@ -289,7 +289,7 @@ func TestMixedEntityTokensResolveCompanies(t *testing.T) {
 	if res := tc.Service().Execute(mustParse(t, "bo give 40 to nw")); !res.Success || !strings.Contains(res.Message, "B&O gives $40 to N&W") {
 		t.Fatalf("bo give to nw: %q", res.Message)
 	}
-	tc.Assert().CompanyCash("B&O", 310).CompanyCash("N&W", 590)
+	tc.Assert().CompanyCash("B&O", 160).CompanyCash("N&W", 440)
 
 	// Company buys resolve the buyer (§11.7 open-market repurchase).
 	tc.SeasonCompany("N&W")

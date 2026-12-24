@@ -329,7 +329,7 @@ func Test1846DraftRetired(t *testing.T) {
 	}
 
 	// A second private can still be recorded.
-	tc.Execute("buy BIG4")
+	tc.Execute("buy BIG4 Alice")
 	big4 := tc.State().GetPrivate("BIG4")
 	if big4 == nil || big4.Owner != "ALICE" {
 		t.Fatalf("buy BIG4 failed: %+v", big4)

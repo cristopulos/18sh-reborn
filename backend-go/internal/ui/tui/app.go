@@ -692,15 +692,16 @@ func (a *App) createHelpModal() tview.Primitive {
 		"[green]COMPANIES[-]\n" +
 		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Create/float (market: CASH 0 + par first; bare [aqua]float[-] = picker)\n" +
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]SIZE[-]] [[yellow]PRES[-]]  Par + issue (1830/1889 buy pres cert; bare [aqua]par[-] = picker)\n" +
+		"       add [aqua]by[-] [yellow]PLAYER[-] when somebody else started the auction\n" +
 		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set price ([aqua]val[-], [aqua]v[-]; trackers/off-market only)\n" +
-		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Raise share size (tracker issuance; market: [aqua]float 0 SIZE[-])\n" +
+		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Raise share size (not 18USA; market: [aqua]float 0 SIZE[-])\n" +
 		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +
 		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark/clear pending liquidation (liquidate needs 0l or RED)\n\n" +
 		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
 		"  [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]     Buy a private at face value (cheapest if omitted)\n" +
 		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]]       Same, naming the buyer first\n" +
-		"       buyer omitted = priority-deal seat (rotation head, else first player)\n" +
+		"       buyer omitted = the player whose turn it is\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates — income stops ([aqua]closeprivs[-])\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
@@ -718,7 +719,8 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]repay[-] [yellow]n[-]              Repay [yellow]n[-] loans ([aqua]rep[-])\n" +
 		"  [yellow]NAME[-] [aqua]interest[-]                Pay this OR's interest ([aqua]int[-]; shortfall → loans → RED)\n" +
 		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a RED/0l corporation ([aqua]liq[-])\n" +
-		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a corporation (waterfall; [aqua]acq[-])\n" +
+		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a corporation in the gray area ([aqua]acq[-])\n" +
+		"       white area: add [aqua]friendly[-] (minimum price x share size)\n" +
 		"       max [yellow]n[-] = share size; shared pool 70 (14x5 / 4+11x6 brackets)\n" +
 		"       rate frozen at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
 		"[green]M&A[-] (18USA, M&A round)\n" +
@@ -726,6 +728,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (merge A B; presidency = largest holder)\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
 		"  [aqua]next[-] [yellow]SR|OR|MA[-]              Advance round (AR/draft retired — record results directly)\n" +
+		"  [yellow]PLAYER[-] [aqua]pass[-]              Pass in the stock round\n" +
 		"  [aqua]order[-] [yellow]P1 P2 ...[-]             Set stock-round rotation ([aqua]turnorder[-]; every player once)\n" +
 		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +

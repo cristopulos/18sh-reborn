@@ -27,8 +27,8 @@ func TestClosePrivatesZeroesPlayerIncome(t *testing.T) {
 	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
-	tc.Execute("buy SVN")  // face 20, revenue 5
-	tc.Execute("buy C&SL") // face 40, revenue 10
+	tc.Execute("buy SVN Alice")  // face 20, revenue 5
+	tc.Execute("buy C&SL Alice") // face 40, revenue 10
 	tc.Assert().
 		PlayerCash("ALICE", 940).
 		PlayerIncome("ALICE", 15).
@@ -61,8 +61,8 @@ func TestClosePrivatesUndoRestoresIncome(t *testing.T) {
 	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
 	tc.Execute("player Bob 1000")
-	tc.Execute("buy SVN")
-	tc.Execute("buy C&SL")
+	tc.Execute("buy SVN Alice")
+	tc.Execute("buy C&SL Alice")
 	tc.Execute("next OR")
 	tc.Assert().PlayerCash("ALICE", 955)
 
@@ -84,7 +84,7 @@ func TestClosePrivatesZeroesCompanyIncome(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1846")
 	tc.Execute("player Alice 1000")
-	tc.Execute("buy C&WI") // face 60, revenue 10 — materialises the 1846 roster
+	tc.Execute("buy C&WI Alice") // face 60, revenue 10 — materialises the 1846 roster
 
 	// Hand C&WI to a corporation: it now collects the private's revenue.
 	tc.State().Players["ALICE"].Income = 0
@@ -110,7 +110,7 @@ func TestClosePrivatesKeepsCorporateMail(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1846")
 	tc.Execute("player Alice 1000")
-	tc.Execute("buy C&WI") // materialise the roster
+	tc.Execute("buy C&WI Alice") // materialise the roster
 
 	tc.State().Companies["PRR"] = entity.NewCompany("PRR", 0, 10)
 	tc.State().GetPrivate("MAIL").Owner = "PRR"
@@ -139,7 +139,7 @@ func TestClosePrivatesIdempotent(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1830")
 	tc.Execute("player Alice 1000")
-	tc.Execute("buy SVN")
+	tc.Execute("buy SVN Alice")
 
 	closePrivates(t, tc)
 	res := closePrivates(t, tc)

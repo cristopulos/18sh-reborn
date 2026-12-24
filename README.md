@@ -115,11 +115,12 @@ remove Alice              # Remove player
 ```
 PRR par 100               # Market variant: par at $100 (issues the shares)
 PRR par 100 10 ALICE      # 10 shares; ALICE buys the president certificate (1830/1889)
+PRR par 100 5 ALICE by BOB  # BOB started the auction, ALICE won it
 PRR float 0 10            # Tracker variant: create a company with $0 and 10 shares
 PRR float 500             # Tracker variant: create a company with $500
 PRR float 0 20            # Market variant: re-issue unsold stock at 20 shares
 PRR value 100             # Set share price (trackers / off-market only; val/v)
-PRR split 20              # Raise the share size (new stock to treasury/bank)
+PRR split 20              # Raise the share size, not 18USA (new stock to treasury/bank)
 PRR done                  # Corporation finished its actions this OR
 close B&O                 # Close company
 ```
@@ -167,7 +168,7 @@ PRR halfdividends 200     # Legacy: pay half dividends (half)
 #### Privates
 ```
 buy                       # Buy the cheapest unsold private at face value
-buy P15                   # Buy a named private (buyer = priority-deal seat)
+buy P15                   # Buy a named private (buyer = the player whose turn it is)
 buy P15 Alice             # Buy a named private, naming the buyer
 Alice buy P15             # Same, buyer named first
 closeprivates             # Close all closable privates — income stops
@@ -186,6 +187,7 @@ PRR red                   # Mark RED (pending liquidation)
 PRR unred                 # Clear a mistaken RED marker
 PRR liquidate 40 NASA     # Record a 0l sale to NASA for $40 (liq)
 PRR acquire NASA 120      # Record an acquisition by NASA for $120 (acq)
+PRR acquire NASA 500 friendly  # Record a friendly sale (minimum: price × share size)
 ```
 
 Loans are $100 from a shared 70-loan pool. The per-loan rate is frozen at the
@@ -195,6 +197,14 @@ drawing loans automatically if the treasury is short; if it still cannot pay,
 the corporation is forced into liquidation. Loans can only be repaid after the
 interest is paid, and not in an operating round in which the corporation
 borrowed.
+
+The price token's area decides the sale: gray companies are acquired, white ones
+need `friendly`, red ones use `liquidate`.
+
+A new company pays for its station tokens when the president's certificate is
+bought: $50 with 5 shares, $150 with 10. A 10-share company that cannot pay owes
+the money until its treasury reaches $150; if it still owes when the stock round
+ends, it goes into liquidation.
 
 #### M&A (18USA, M&A round)
 ```
@@ -210,11 +220,16 @@ Acquisition Round itself was retired: record each acquisition at the table with
 next OR                   # Move to next Operating Round
 next SR                   # Move to next Stock Round
 next MA                   # Move to the M&A round (18USA)
+Alice pass                # Pass in the stock round
 order Alice Bob Charlie   # Set the stock-round rotation (also: turnorder)
 PRR done                  # Corporation finished its actions this OR (also: end)
 undo                      # Undo last command (u)
 end_game                  # Finish the game and score (endgame)
 ```
+
+Every stock-round action, including a president acting for a company, moves the
+turn and the priority deal (★) to the next player. A pass moves only the turn.
+The next stock round starts with the priority deal holder.
 
 `next` accepts only `SR`, `OR` and `MA`. `next AR` returns a rejection that
 points at the direct recording commands, and `next draft` is rejected because
@@ -294,9 +309,9 @@ IPO or escrow owner buckets.
 | `remove NAME` | Remove player | `remove Alice` |
 | `NAME float CASH [SIZE]` (`f`) | Create/float a tracker company. Market variants auto-float and accept only `CASH 0` after par | `PRR float 0 10` |
 | `close NAME` | Close company | `close PRR` |
-| `NAME par PRICE [SIZE] [PRES]` | Par + issue shares (market variants) | `PRR par 100` |
+| `NAME par PRICE [SIZE] [PRES] [by STARTER]` | Par + issue shares (market variants) | `PRR par 100` |
 | `NAME value PRICE` (`val`, `v`) | Set share price (trackers/off-market) | `PRR value 100` |
-| `NAME split NEWSIZE` | Raise the share size (new stock to treasury/bank) | `PRR split 20` |
+| `NAME split NEWSIZE` | Raise the share size (new stock to treasury/bank; not 18USA) | `PRR split 20` |
 | `NAME done` (`end`) | Mark the corporation finished for this OR | `PRR done` |
 | `NAME cash AMOUNT` (`c`) | Adjust cash (relative) | `Alice cash +100` |
 | `FROM give AMOUNT to TO` | Transfer cash | `PRR give 100 to Alice` |
@@ -312,10 +327,11 @@ IPO or escrow owner buckets.
 | `CO interest` (`int`) | Pay this OR's interest | `PRR interest` |
 | `CO red` / `CO unred` | Mark/clear a pending liquidation (18USA) | `PRR red` |
 | `CO liquidate BID [BUYER]` (`liq`) | Record a 0l liquidation (18USA) | `PRR liquidate 40 NASA` |
-| `CO acquire BUYER BID` (`acq`) | Record an acquisition (18USA) | `PRR acquire NASA 120` |
+| `CO acquire BUYER BID [friendly]` (`acq`) | Record an acquisition or friendly sale (18USA) | `PRR acquire NASA 120` |
 | `CO convert` | 2→5 / 5→10 conversion (18USA M&A round) | `PRR convert` |
 | `merge A + B` | Merge corporations (18USA M&A round) | `merge A + B` |
 | `next SR\|OR\|MA` | Advance the round | `next OR` |
+| `PLAYER pass` | Pass in the stock round | `Alice pass` |
 | `order P1 P2 ...` (`turnorder`) | Set the stock-round rotation | `order Alice Bob` |
 | `buy [NAME]` | Record a private purchase at face value | `buy P15` |
 | `closeprivates` (`closeprivs`) | Close all closable privates | `closeprivates` |

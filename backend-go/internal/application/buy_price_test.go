@@ -22,7 +22,7 @@ func Test18USAExplicitPriceHonored(t *testing.T) {
 		PlayerCash("BOB", 5000-2*120).
 		PlayerShares("BOB", "NYC", 2).
 		President("NYC", "BOB").
-		CompanyCash("NYC", 2*120). // actual paid amount, not par×count
+		CompanyCash("NYC", 2*120-150). // less the station tokens; actual paid amount, not par×count
 		CompanyValue("NYC", 120)
 	if held := tc.State().GetSharesHeld("NYC", "NYC"); held != 8 {
 		t.Errorf("after the buy: want 8 company-held shares, got %d", held)
@@ -44,7 +44,7 @@ func Test18USADefaultPriceIsPar(t *testing.T) {
 	tc.Execute("Bob b 2 NYC from NYC")
 	tc.Assert().
 		PlayerCash("BOB", 5000-2*100).
-		CompanyCash("NYC", 2*100).
+		CompanyCash("NYC", 2*100-150).
 		PlayerShares("BOB", "NYC", 2)
 }
 

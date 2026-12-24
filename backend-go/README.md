@@ -22,7 +22,7 @@ Run the TUI and press F1/`?` for the full list.
 
 - `player <name> <cash>` - Create player (short: `p`)
 - `<name> float <cash> [shareSize]` - Create/float a tracker company; market variants auto-float after `par` and the `float` command accepts only `cash 0`
-- `<name> par <price> [size] [president]` - Par + issue shares (market variants). 1830/1889 buy the president certificate, 18USA seats the named president, 1846 leaves the seat to the first buy
+- `<name> par <price> [size] [president] [by <starter>]` - Par + issue shares (market variants). 1830/1889 buy the president certificate, 18USA seats the named president, 1846 leaves the seat to the first buy
 - `<name> split <newSize>` - Tracker stock dividend: raise the share size (market corporations resize unsold stock with `float 0 <size>`)
 - `<name> done` (alias `end`) - Mark the corporation finished for the current OR
 - `<buyer> buys [n] <company> [@price] [from <source>]` - Buy shares. `<source>` is the company (its unsold stock) or `BANK` (the pool); without it the company's unsold stock is drawn first
@@ -32,7 +32,8 @@ Run the TUI and press F1/`?` for the full list.
 - `<company> revenue <amount> keep|div|half` - Pay revenue (aliases: `rev`, `div`)
 - `<company> loan <n>` (alias `ln`) / `<company> repay <n>` (`rep`) / `<company> interest` (`int`) - 18USA loans
 - `<company> red` / `<company> unred` - Mark/clear a pending liquidation marker (18USA)
-- `<company> liquidate <bid> [<acquirer>]` (`liq`) / `<company> acquire <acquirer> <bid>` (`acq`) - Record a liquidation/acquisition result directly (18USA)
+- `<company> liquidate <bid> [<acquirer>]` (`liq`) / `<company> acquire <acquirer> <bid> [friendly]` (`acq`) - Record a liquidation/acquisition result directly (18USA)
+- `<player> pass` - Pass in the stock round
 - `order <p1> <p2> ...` (alias `turnorder`) - Set the stock-round player rotation (each player once)
 - `merge <a> + <b>`, `<company> convert`, `<player> transfer <n> <company> to <player2>` - 18USA M&A round actions
 - `next SR|OR|MA` - Round transitions (`AR` and `draft` are retired)

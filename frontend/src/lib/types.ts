@@ -135,6 +135,8 @@ export interface Company {
   loans?: number;
   /** Interest owed at the next operating turn. Optional — old payloads omit it. */
   interestDue?: number;
+  /** Unpaid starting station tokens (18USA 10-share). Optional — absent when nothing is owed. */
+  tokensDue?: number;
   /** Red-zone / liquidation marker. Optional — old payloads omit it. */
   status?: CompanyStatus;
   /** Index into the 18USA market row (−1 = not on market). Optional — old payloads omit it. */
@@ -249,6 +251,8 @@ export interface GameState {
   marketClock?: number;
   /** Player to highlight next in the stock round. Set on `next SR`, advanced by player actions. */
   nextSRPlayer?: string;
+  /** Consecutive stock-round passes. Optional — absent when zero. */
+  srPasses?: number;
 }
 
 export interface WebSocketMessage {

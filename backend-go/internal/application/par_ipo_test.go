@@ -347,7 +347,7 @@ func Test18USAParFloatsOnPresidentCert(t *testing.T) {
 		PlayerShares("ALICE", "NYC", 2).
 		PlayerCash("ALICE", 5000-2*100).
 		PlayerCash("BOB", 5000-100).
-		CompanyCash("NYC", 3*100) // incremental: only the shares sold
+		CompanyCash("NYC", 3*100-150) // incremental: only the shares sold, less station tokens
 	if held := tc.State().GetSharesHeld("NYC", "NYC"); held != 7 {
 		t.Errorf("after the float: want 7 company-held shares, got %d", held)
 	}
@@ -379,7 +379,7 @@ func Test18USAParFiveShareFloatsOnCert(t *testing.T) {
 		t.Fatal("5-share corporation must float at the 2-share president certificate")
 	}
 	tc.Assert().
-		CompanyCash("C&O", 3*100).
+		CompanyCash("C&O", 3*100-50).
 		PlayerShares("ALICE", "C&O", 2).
 		PlayerShares("BOB", "C&O", 1)
 }
@@ -435,7 +435,7 @@ func Test18USAParDesignatedPresidentWaitsForCert(t *testing.T) {
 	tc.Assert().
 		President("NYC", "CAROL").
 		PlayerShares("CAROL", "NYC", 2).
-		CompanyCash("NYC", 2*100)
+		CompanyCash("NYC", 2*100-150)
 }
 
 // Test1830ParPresidentCertCashRequired verifies a failed president-certificate

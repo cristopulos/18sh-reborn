@@ -17,7 +17,10 @@ type Company struct {
 	Secure      bool   `json:"secure,omitempty"`      // President holds ≥60% of the shares (U6)
 	Loans       int    `json:"loans"`                 // Outstanding loans (18USA, $100 each)
 	InterestDue int    `json:"interestDue,omitempty"` // Interest owed for the current OR (set at OR start)
-	Status      string `json:"status,omitempty"`      // "", "RED", "LIQUIDATED"
+	// TokensDue is the unpaid price of the station tokens a new 10-share 18USA
+	// company must buy before the stock round ends (§11.6).
+	TokensDue int    `json:"tokensDue,omitempty"`
+	Status    string `json:"status,omitempty"` // "", "RED", "LIQUIDATED"
 	// Canonical variant colors (Phase F1). Stamped at float from the resolved
 	// rules profile; empty means "no canonical color" and the frontend falls
 	// back to its own ticker table.
@@ -109,6 +112,7 @@ func (c *Company) Clone() *Company {
 		Secure:      c.Secure,
 		Loans:       c.Loans,
 		InterestDue: c.InterestDue,
+		TokensDue:   c.TokensDue,
 		Status:      c.Status,
 		Color:       c.Color,
 		TextColor:   c.TextColor,

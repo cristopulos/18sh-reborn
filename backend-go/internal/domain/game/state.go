@@ -97,6 +97,9 @@ type State struct {
 	// corporation occupied the printed price first operates first.
 	MarketClock  uint64 `json:"marketClock,omitempty"`
 	NextSRPlayer string `json:"nextSRPlayer,omitempty"`
+	// SRPasses counts the consecutive passes since the last stock-round action.
+	// While it is zero, PriorityDeal and NextSRPlayer name the same seat.
+	SRPasses int `json:"srPasses,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -348,13 +351,34 @@ func (s *State) AddPlayer(player *entity.Player) {
 	s.Players[player.Name] = player
 }
 
+// SeatAfter returns the player to the left of name, or "" when name has no
+// seat in the turn order.
+func (s *State) SeatAfter(name string) string {
+	for i, seat := range s.TurnOrder {
+		if strings.EqualFold(seat, name) {
+			return s.TurnOrder[(i+1)%len(s.TurnOrder)]
+		}
+	}
+	return ""
+}
+
 // RemovePlayer removes a player. Their shares and shorts move to the
 // reserved POOL owner instead of vanishing.
 func (s *State) RemovePlayer(name string) {
 	delete(s.Players, name)
 
-	// Keep the turn order and priority deal consistent with the remaining
-	// roster — a stale entry here would shift turn indexing.
+	// Keep the turn order, stock-round pointer and priority deal consistent
+	// with the remaining roster: both pass to the leaving player's left.
+	next := s.SeatAfter(name)
+	if next == name {
+		next = ""
+	}
+	if s.PriorityDeal == name {
+		s.PriorityDeal = next
+	}
+	if s.NextSRPlayer == name {
+		s.NextSRPlayer = next
+	}
 	filtered := make([]string, 0, len(s.TurnOrder))
 	for _, player := range s.TurnOrder {
 		if player != name {
@@ -362,13 +386,6 @@ func (s *State) RemovePlayer(name string) {
 		}
 	}
 	s.TurnOrder = filtered
-	if s.PriorityDeal == name {
-		if len(s.TurnOrder) > 0 {
-			s.PriorityDeal = s.TurnOrder[0]
-		} else {
-			s.PriorityDeal = ""
-		}
-	}
 
 	// Move long holdings to POOL (merged per company). A leaving player's
 	// shares are a real market dump: they land under PoolOwner and therefore
@@ -784,6 +801,7 @@ func (s *State) Clone() *State {
 	clone.GameOver = s.GameOver
 	clone.ActiveCompany = s.ActiveCompany
 	clone.NextSRPlayer = s.NextSRPlayer
+	clone.SRPasses = s.SRPasses
 	clone.MarketClock = s.MarketClock
 	if s.ORQueue != nil {
 		clone.ORQueue = append([]string(nil), s.ORQueue...)
