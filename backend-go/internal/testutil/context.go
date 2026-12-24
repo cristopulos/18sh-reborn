@@ -67,6 +67,12 @@ func (c *Context) ExecuteSilent(cmdStr string) bool {
 	return result.Success
 }
 
+// SeasonCompany lifts the 18USA ban on selling a company in the stock round it
+// was formed, so a test can trade it without playing a full round first.
+func (c *Context) SeasonCompany(name string) {
+	delete(c.state.SaleBundles, "formed|"+name)
+}
+
 // Assert returns an Assertions object for making assertions about game state.
 func (c *Context) Assert() *Assertions {
 	return &Assertions{context: c}

@@ -291,8 +291,11 @@ func TestMixedEntityTokensResolveCompanies(t *testing.T) {
 	}
 	tc.Assert().CompanyCash("B&O", 310).CompanyCash("N&W", 590)
 
-	// M&A-style company buys resolve the buyer (treasury repurchase).
-	if res := tc.Service().Execute(mustParse(t, "nw buys 1 N&W @100 from nw")); !res.Success {
+	// Company buys resolve the buyer (§11.7 open-market repurchase).
+	tc.SeasonCompany("N&W")
+	tc.Execute("Alice buys 1 N&W @100 from N&W")
+	tc.Execute("Alice sells 1 N&W @100")
+	if res := tc.Service().Execute(mustParse(t, "nw buys 1 N&W @100")); !res.Success {
 		t.Fatalf("nw buys: %s", res.Message)
 	}
 

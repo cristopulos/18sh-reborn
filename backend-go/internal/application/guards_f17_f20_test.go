@@ -154,6 +154,7 @@ func TestSellRejectedOnLiquidationCell(t *testing.T) {
 	tc.Execute("B&O par 100")
 	tc.Execute("B&O float 0 5")
 	tc.Execute("Alice buys 1 B&O @100 from B&O")
+	tc.SeasonCompany("B&O")
 	tc.Execute("Alice sells 1 B&O @100")
 	tc.Assert().PlayerShares("ALICE", "B&O", 0)
 
@@ -196,14 +197,14 @@ func TestBankruptcySkipsUnsellableHoldings(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
-	tc.Execute("player Alice 310")
+	tc.Execute("player Alice 410")
 	tc.Execute("player Bob 5000")
 	tc.Execute("player Carol 5000")
 
 	// Alice's only holding: two 5-share B&O certificates at $100, marked RED.
 	tc.Execute("B&O par 100 Alice")
 	tc.Execute("B&O float 0 5")
-	tc.Execute("Alice buys 2 B&O @100 from B&O") // Alice: $110 left
+	tc.Execute("Alice buys 2 B&O @100 from B&O") // Alice: $210 left
 	tc.Execute("Bob buys 2 B&O @100 from B&O")
 	tc.Execute("B&O red")
 
@@ -218,8 +219,7 @@ func TestBankruptcySkipsUnsellableHoldings(t *testing.T) {
 	// selling the two B&O shares.
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR") // Alice: $10 left
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // Alice: $10 left
 	tc.Execute("PRR loan 2")
 	tc.Execute("PRR cash -400")
 	tc.Execute("next OR")

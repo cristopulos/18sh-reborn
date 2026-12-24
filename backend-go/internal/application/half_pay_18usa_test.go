@@ -52,17 +52,16 @@ func TestHalfDividendUSA2SharesOddRevenue(t *testing.T) {
 	tc.Execute("player Alice 2000")
 	tc.Execute("player Bob 2000")
 	tc.Execute("PRR par 62 2") // 2 shares issued to the company treasury
-	tc.Execute("Alice buys 1 PRR @62 from PRR")
-	tc.Execute("Bob buys 1 PRR @62 from PRR")
+	tc.Execute("Alice buys 2 PRR @62 from PRR")
 
-	// 101 half: retained 101/2 = 50, distributed 51. Per-share floor 25 → each
-	// holder +$25; the odd dollar is not payable at $25/share.
+	// 101 half: retained 101/2 = 50, distributed 51. Per-share floor 25 →
+	// the president +$50; the odd dollar is not payable at $25/share.
 	tc.Execute("PRR revenue 101 half")
 
 	tc.Assert().
 		CompanyCash("PRR", 2*62+50).
-		PlayerCash("ALICE", 2000-62+25).
-		PlayerCash("BOB", 2000-62+25).
+		PlayerCash("ALICE", 2000-2*62+50).
+		PlayerCash("BOB", 2000).
 		CompanyLastRevenue("PRR", 101)
 
 	// Distributed 51 at price 62 → ≥ price/2 → 1 right: idx 12 → idx 13 ($66).

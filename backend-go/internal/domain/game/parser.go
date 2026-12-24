@@ -46,7 +46,41 @@ func normalizeVerbAliases(parts []string) []string {
 
 // ParseCommandParts parses command parts (string slice) into a Command.
 // Returns nil if the command is not recognized or malformed.
+//
+// A recognised command with a malformed argument (`UP revenue 1OO dividend`)
+// comes back as CmdInvalid instead of silently running with a zero.
 func ParseCommandParts(parts []string) *Command {
+	var args argParser
+	cmd := args.parse(parts)
+	if cmd != nil && args.bad != "" {
+		return &Command{
+			Type:   CmdInvalid,
+			Params: map[string]interface{}{"error": args.bad},
+		}
+	}
+	return cmd
+}
+
+// argParser remembers the first malformed argument seen while parsing.
+type argParser struct{ bad string }
+
+// num reads a required whole number, recording anything else as malformed.
+func (p *argParser) num(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		p.reject(s, "is not a whole number")
+		return 0
+	}
+	return n
+}
+
+func (p *argParser) reject(token, why string) {
+	if p.bad == "" {
+		p.bad = strconv.Quote(token) + " " + why
+	}
+}
+
+func (p *argParser) parse(parts []string) *Command {
 	if len(parts) == 0 {
 		return nil
 	}
@@ -60,7 +94,7 @@ func ParseCommandParts(parts []string) *Command {
 				Type: CmdAddPlayer,
 				Params: map[string]interface{}{
 					"name": parts[1],
-					"cash": atoi(parts[2]),
+					"cash": p.num(parts[2]),
 				},
 			}
 		}
@@ -112,7 +146,7 @@ func ParseCommandParts(parts []string) *Command {
 			return &Command{
 				Type: CmdSetBankSize,
 				Params: map[string]interface{}{
-					"size": atoi(parts[1]),
+					"size": p.num(parts[1]),
 				},
 			}
 		}
@@ -232,7 +266,7 @@ func ParseCommandParts(parts []string) *Command {
 			if len(parts) >= 3 {
 				shareSize := 10
 				if len(parts) >= 4 {
-					shareSize = atoi(parts[3])
+					shareSize = p.num(parts[3])
 					if shareSize <= 0 {
 						shareSize = 10
 					}
@@ -241,7 +275,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdAddCompany,
 					Params: map[string]interface{}{
 						"name":      entity,
-						"cash":      atoi(parts[2]),
+						"cash":      p.num(parts[2]),
 						"shareSize": shareSize,
 					},
 				}
@@ -252,7 +286,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdSetValue,
 					Params: map[string]interface{}{
 						"company": entity,
-						"value":   atoi(parts[2]),
+						"value":   p.num(parts[2]),
 					},
 				}
 			}
@@ -265,7 +299,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdSetPar,
 					Params: map[string]interface{}{
 						"company": entity,
-						"amount":  atoi(parts[2]),
+						"amount":  p.num(parts[2]),
 					},
 				}
 				if len(parts) >= 4 {
@@ -286,7 +320,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdAdjustCash,
 					Params: map[string]interface{}{
 						"entity": entity,
-						"amount": atoi(parts[2]),
+						"amount": p.num(parts[2]),
 					},
 				}
 			}
@@ -296,7 +330,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdSetIncome,
 					Params: map[string]interface{}{
 						"entity": entity,
-						"income": atoi(parts[2]),
+						"income": p.num(parts[2]),
 					},
 				}
 			}
@@ -306,7 +340,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdPayDividends,
 					Params: map[string]interface{}{
 						"company": entity,
-						"amount":  atoi(parts[2]),
+						"amount":  p.num(parts[2]),
 						"isHalf":  false,
 					},
 				}
@@ -317,7 +351,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdPayDividends,
 					Params: map[string]interface{}{
 						"company": entity,
-						"amount":  atoi(parts[2]),
+						"amount":  p.num(parts[2]),
 						"isHalf":  true,
 					},
 				}
@@ -331,7 +365,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdPayRevenue,
 					Params: map[string]interface{}{
 						"company":  entity,
-						"amount":   atoi(parts[2]),
+						"amount":   p.num(parts[2]),
 						"decision": decision,
 					},
 				}
@@ -342,22 +376,23 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdSplitShares,
 					Params: map[string]interface{}{
 						"company": entity,
-						"newSize": atoi(parts[2]),
+						"newSize": p.num(parts[2]),
 					},
 				}
 			}
 		case "short":
 			// <player> short <count> <company> [@price]
 			if len(parts) >= 4 {
-				count := atoi(parts[2])
+				count := p.num(parts[2])
 				company := parts[3]
 				price := 0
 				// Check for @price
 				for i := 4; i < len(parts); i++ {
 					if strings.HasPrefix(parts[i], "@") {
-						price = atoi(strings.TrimPrefix(parts[i], "@"))
-						break
+						price = p.num(strings.TrimPrefix(parts[i], "@"))
+						continue
 					}
+					p.reject(parts[i], "is not a price (use @<price>)")
 				}
 				return &Command{
 					Type: CmdShortShares,
@@ -376,7 +411,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdLoan,
 					Params: map[string]interface{}{
 						"company": entity,
-						"count":   atoi(parts[2]),
+						"count":   p.num(parts[2]),
 					},
 				}
 			}
@@ -387,7 +422,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdRepay,
 					Params: map[string]interface{}{
 						"company": entity,
-						"count":   atoi(parts[2]),
+						"count":   p.num(parts[2]),
 					},
 				}
 			}
@@ -435,7 +470,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdLiquidate,
 					Params: map[string]interface{}{
 						"company": entity,
-						"bid":     atoi(parts[2]),
+						"bid":     p.num(parts[2]),
 					},
 				}
 				if len(parts) >= 4 {
@@ -455,7 +490,7 @@ func ParseCommandParts(parts []string) *Command {
 					Params: map[string]interface{}{
 						"company":  entity,
 						"acquirer": parts[2],
-						"bid":      atoi(parts[3]),
+						"bid":      p.num(parts[3]),
 					},
 				}
 				if len(parts) >= 5 && strings.EqualFold(parts[4], "friendly") {
@@ -478,7 +513,7 @@ func ParseCommandParts(parts []string) *Command {
 					Type: CmdTransferShares,
 					Params: map[string]interface{}{
 						"from":    entity,
-						"count":   atoi(parts[2]),
+						"count":   p.num(parts[2]),
 						"company": parts[3],
 						"to":      parts[5],
 					},
@@ -494,9 +529,9 @@ func ParseCommandParts(parts []string) *Command {
 
 		switch action {
 		case "buys", "b":
-			return parseBuySell(parts, entity, true)
+			return p.parseBuySell(parts, entity, true)
 		case "sells", "s":
-			return parseBuySell(parts, entity, false)
+			return p.parseBuySell(parts, entity, false)
 		}
 	}
 
@@ -507,7 +542,7 @@ func ParseCommandParts(parts []string) *Command {
 			Params: map[string]interface{}{
 				"from":   parts[0],
 				"to":     parts[4],
-				"amount": atoi(parts[2]),
+				"amount": p.num(parts[2]),
 			},
 		}
 	}
@@ -516,7 +551,7 @@ func ParseCommandParts(parts []string) *Command {
 }
 
 // parseBuySell parses buy and sell commands
-func parseBuySell(parts []string, entity string, isBuy bool) *Command {
+func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Command {
 	if len(parts) < 3 {
 		return nil
 	}
@@ -552,7 +587,7 @@ func parseBuySell(parts []string, entity string, isBuy bool) *Command {
 		}
 
 		if strings.HasPrefix(part, "@") {
-			price = atoi(strings.TrimPrefix(part, "@"))
+			price = p.num(strings.TrimPrefix(part, "@"))
 			idx++
 			continue
 		}
@@ -567,6 +602,7 @@ func parseBuySell(parts []string, entity string, isBuy bool) *Command {
 			}
 		}
 
+		p.reject(part, "is not a price or source")
 		idx++
 	}
 
@@ -596,13 +632,9 @@ func parseBuySell(parts []string, entity string, isBuy bool) *Command {
 	}
 }
 
-// atoi converts a fully numeric string to int, returns 0 on error.
-//
-// Unlike fmt.Sscanf("%d"), which silently accepts a numeric prefix
-// ("600xyz" → 600), trailing garbage is rejected here: the command then
-// behaves as if no number was supplied (0) instead of applying a truncated
-// value. Every caller already trims prefixes such as "@100" before calling
-// this (see parseBuySell and the short handler), so strictness is safe.
+// atoi converts a fully numeric string to int, returning 0 for anything else.
+// It only probes whether an optional token is a number; required numbers go
+// through argParser.num, which reports malformed input.
 func atoi(s string) int {
 	n, err := strconv.Atoi(s)
 	if err != nil {

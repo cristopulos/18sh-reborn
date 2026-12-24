@@ -192,7 +192,9 @@ Loans are $100 from a shared 70-loan pool. The per-loan rate is frozen at the
 start of the operating round; taking a loan moves the price 2 columns left and
 repaying moves it 2 right. `interest` pays the amount due at the frozen rate,
 drawing loans automatically if the treasury is short; if it still cannot pay,
-the corporation is forced into liquidation.
+the corporation is forced into liquidation. Loans can only be repaid after the
+interest is paid, and not in an operating round in which the corporation
+borrowed.
 
 #### M&A (18USA, M&A round)
 ```

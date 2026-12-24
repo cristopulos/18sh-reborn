@@ -25,8 +25,12 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
 
-	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
-	lockEffects := gs.lockRoster()
+	if count <= 0 {
+		return game.NewResult(false, "Invalid buy count", false)
+	}
+	if price < 0 {
+		return game.NewResult(false, "Price cannot be negative", false)
+	}
 
 	// Check if buying from treasury when source is specified. POOL is the
 	// bank pool — the same channel as BANK (the TUI command accepts both
@@ -88,6 +92,12 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
 	}
 
+	if gs.rules().MAEnabled {
+		if msg := gs.usaPurchaseRestriction(buyer, comp, source, count); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+	}
+
 	// F17 (18USA §11.2): a player who shorted this corporation in the current
 	// stock round may not purchase it — covering included — until the next
 	// stock round. This runs BEFORE the cover split below because a cover is
@@ -120,18 +130,24 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
-	if totalCost > 0 {
-		if buyerIsPlayer {
-			if buyerPlayer.Cash < totalCost {
-				return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
-			}
-			buyerPlayer.AdjustCash(-totalCost)
-		} else {
-			if buyerComp.Cash < totalCost {
-				return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
-			}
-			buyerComp.AdjustCash(-totalCost)
-		}
+	buyerCash := 0
+	if buyerIsPlayer {
+		buyerCash = buyerPlayer.Cash
+	} else {
+		buyerCash = buyerComp.Cash
+	}
+	if totalCost > 0 && buyerCash < totalCost {
+		return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
+	}
+
+	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
+	// Every rejection is decided above, so a refused buy locks nothing.
+	lockEffects := gs.lockRoster()
+
+	if buyerIsPlayer {
+		buyerPlayer.AdjustCash(-totalCost)
+	} else {
+		buyerComp.AdjustCash(-totalCost)
 	}
 
 	// The purchase that reaches the float threshold is still a pre-float
@@ -142,13 +158,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// created.
 	unsoldStock := gs.state.GetSharesHeld(company, company)
 
-	// H8b (engine g_1817#unshort): the covered shares consume the borrowed
-	// pool shares the short minted, and the cover money goes to the bank (the
-	// pool's owner) — never to the corporation. Shorts opened before borrowed
+	// H8b (engine g_1817#unshort): shares covered from the market consume the
+	// borrowed pool shares the short minted, and the cover money goes to the
+	// bank. A cover bought from the company draws its treasury and pays it like
+	// any other purchase (§11.3); the borrowed share stays in the market. Shorts opened before borrowed
 	// shares were minted (legacy states) have no pool counterpart: their
 	// deficit joins the long draw below, keeping the pre-H8b source flow.
 	coveredFromPool := 0
-	if covered > 0 {
+	if covered > 0 && source != company {
 		coveredFromPool = min(covered, gs.state.GetPoolShares(company))
 		if coveredFromPool > 0 {
 			gs.state.AddShares(game.PoolOwner, company, -coveredFromPool)
@@ -343,6 +360,10 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, "Invalid sell count", false)
 	}
 
+	if price < 0 {
+		return game.NewResult(false, "Price cannot be negative", false)
+	}
+
 	// Use company's current value if no price specified
 	if price == 0 {
 		price = comp.Value
@@ -413,11 +434,18 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	if count <= 0 {
 		return game.NewResult(false, "Invalid short count", false)
 	}
+	if price < 0 {
+		return game.NewResult(false, "Price cannot be negative", false)
+	}
 
 	// T10: short selling is an 18USA module. Other variants (1830/1846/1889)
 	// reject the command the same way loans and liquidation do.
 	if !gs.rules().ShortsEnabled {
 		return game.NewResult(false, "Short selling is only available in 18USA", false)
+	}
+
+	if gs.state.Round == game.RoundMA {
+		return game.NewResult(false, "Short sales are not allowed in the M&A round", false)
 	}
 
 	p, exists := gs.state.Players[player]
@@ -588,6 +616,18 @@ func (gs *GameService) transferShares(params map[string]interface{}) *game.Resul
 		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", from, held, company, plural(held, "share", "shares")), false)
 	}
 
+	if gs.onLiquidationOrAcquisition(comp) {
+		return game.NewResult(false, fmt.Sprintf("%s is in liquidation or acquisition — its shares cannot be transferred", company), false)
+	}
+	if comp.ShareSize == 2 {
+		return game.NewResult(false, fmt.Sprintf("%s is a 2-share corporation — its shares cannot be transferred", company), false)
+	}
+	if longs := count - gs.state.GetShortCountFor(to, company); longs > 0 {
+		if msg := gs.checkPurchaseLimits(to, company, longs); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+	}
+
 	price := comp.Value
 	cost := price * count
 	if toPlayer.Cash < cost {
@@ -599,7 +639,8 @@ func (gs *GameService) transferShares(params map[string]interface{}) *game.Resul
 	gs.state.AddShares(from, company, -count)
 	gs.state.AddShares(to, company, count)
 
-	effects := gs.refreshCompanyHoldings(company)
+	effects := gs.netPositions(company)
+	effects = append(effects, gs.refreshCompanyHoldings(company)...)
 
 	res := game.NewResult(true, fmt.Sprintf("%s transfers %d %s to %s @ $%d", from, count, company, to, price), true)
 	res.Actor = from

@@ -34,11 +34,12 @@
 //     the winning bid (and, for acquisition, the designated buyer). This is
 //     the same free-form choice as merger.go.
 //  5. Whole-corporation sale only; no piecemeal asset auction.
-//  6. President identity uses presidentFor (Company.President, else largest
-//     player holder) as the engine's owner_when_liquidated approximation.
+//  6. A company without a president (bankruptcy) has nobody to charge: loans
+//     its pot cannot repay simply return to the bank (§14.2.1).
 //  7. Final dividend pays players only, floor per share; POOL, treasury and
 //     corporate cross-holdings receive nothing and the remainder is dropped.
-//  8. Shorts in the target are extinguished with no payment.
+//  8. Players short in the target pay the same per-share amount to the bank
+//     and return their shorts.
 //  9. Corporate privates transfer to a named acquirer; on the bank path they
 //     close with the shell.
 //  10. Normal market movement stops at 0a; only the forced path (interest
@@ -62,7 +63,6 @@ package application
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"18sh-backend/internal/domain/entity"
@@ -229,13 +229,18 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 		effects = append(effects, gs.closePrivates(company)...)
 	}
 
+	president := comp.President
+	var shorters []string
 	if debt > pot {
-		effects = append(effects, gs.coverLiquidationDeficit(company, debt-pot)...)
+		effects = append(effects, gs.coverLiquidationDeficit(comp, debt-pot, false)...)
 	} else {
-		effects = append(effects, gs.payFinalDividend(company, pot-debt)...)
+		var settled []string
+		settled, shorters = gs.payFinalDividend(company, pot-debt)
+		effects = append(effects, settled...)
 	}
 
 	effects = append(effects, gs.resetCorporation(company)...)
+	effects = append(effects, gs.resolveCashCrises(president, shorters)...)
 
 	res := game.NewResult(true, fmt.Sprintf("%s liquidated", company), true)
 	res.Actor = company
@@ -303,6 +308,7 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	}
 
 	var effects []string
+	compensation := 0
 
 	// §14.2.3 friendly sale: the target's treasury shares move to the open
 	// market and the BANK compensates the company for each — the compensation
@@ -310,8 +316,7 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	// acquisition moves treasury shares uncompensated (§14.2.2).
 	if friendly {
 		if treasury := gs.state.GetSharesHeld(company, company); treasury > 0 {
-			compensation := treasury * comp.Value
-			comp.AdjustCash(compensation)
+			compensation = treasury * comp.Value
 			effects = append(effects, fmt.Sprintf("%s receives $%d from the bank for %d treasury share%s moved to the open market (friendly sale)",
 				company, compensation, treasury, plural(treasury, "", "s")))
 		}
@@ -320,15 +325,16 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	// Buying power: cash + available loans + target cash − target loan payoff.
 	// 18USA also adds one loan's worth when the target owns P15 (Western Land
 	// Grant): the private transfers to the buyer and raises its loan cap.
-	// (The friendly-sale treasury-share compensation is already inside
-	// comp.Cash here, so the buyer can use it for the bid — §14.2.3.)
-	maxBid := acquirer.Cash + gs.availableLoanCash(acquirer) + comp.Cash - comp.Loans*game.LoanValue +
+	// The friendly-sale treasury-share compensation also counts (§14.2.3), but
+	// is only credited once the bid is known to be affordable.
+	maxBid := acquirer.Cash + gs.availableLoanCash(acquirer) + comp.Cash + compensation - comp.Loans*game.LoanValue +
 		gs.privateLoanBonus(company)
 	if bid > maxBid {
 		return game.NewResult(false, fmt.Sprintf("%s cannot afford a $%d bid (buying power $%d)", acquirer.Name, bid, maxBid), false)
 	}
 
 	// 1. Assets to the buyer.
+	comp.AdjustCash(compensation)
 	if comp.Cash != 0 {
 		acquirer.AdjustCash(comp.Cash)
 		effects = append(effects, fmt.Sprintf("%s treasury $%d → %s", company, comp.Cash, acquirer.Name))
@@ -368,11 +374,14 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 		}
 	}
 
-	// 5. Final dividend = the bid, players only.
-	effects = append(effects, gs.payFinalDividend(company, bid)...)
+	// 5. Shareholders and shorts settle on the bid.
+	president := comp.President
+	settled, shorters := gs.payFinalDividend(company, bid)
+	effects = append(effects, settled...)
 
 	// 6. Reset the target shell.
 	effects = append(effects, gs.resetCorporation(company)...)
+	effects = append(effects, gs.resolveCashCrises(president, shorters)...)
 
 	res := game.NewResult(true, fmt.Sprintf("%s acquired by %s for $%d", company, acquirer.Name, bid), true)
 	res.Actor = acquirer.Name
@@ -469,7 +478,11 @@ func (gs *GameService) drawLoanInternal(comp *entity.Company, reason string) (st
 	comp.Loans++
 	gs.state.LoansTaken++
 	comp.AdjustCash(game.LoanValue)
-	comp.InterestDue += rate
+	// Only a loan drawn during an operating round owes interest for it.
+	if gs.state.Round == game.RoundOR {
+		comp.InterestDue += rate
+	}
+	gs.noteLoanTaken(comp.Name)
 	// Keep the broadcast block correct for mid-command draws (interest
 	// auto-loans, acquisition bids) before the Execute choke point runs.
 	gs.state.RefreshLoanState()
@@ -530,17 +543,18 @@ func (gs *GameService) closePrivates(company string) []string {
 // payFinalDividend splits cash per share and pays PLAYERS only (floor
 // division, remainder dropped). POOL, treasury and corporate cross-holdings
 // receive nothing; bankrupt players have left the game and collect nothing.
-func (gs *GameService) payFinalDividend(company string, cash int) []string {
+// Players short in the company pay the per-share amount to the bank and are
+// returned as shorters so the caller can resolve any Cash Crisis.
+func (gs *GameService) payFinalDividend(company string, cash int) (effects, shorters []string) {
 	comp := gs.state.Companies[company]
 	if comp == nil || cash <= 0 || comp.ShareSize <= 0 {
-		return nil
+		return nil, nil
 	}
 	perShare := cash / comp.ShareSize
 	if perShare == 0 {
-		return []string{fmt.Sprintf("final dividend $%d (%s) is too small to distribute", cash, company)}
+		return []string{fmt.Sprintf("final dividend $%d (%s) is too small to distribute", cash, company)}, nil
 	}
 
-	var effects []string
 	for _, share := range gs.state.Shares {
 		if share.Company != company || share.Count <= 0 {
 			continue
@@ -553,7 +567,17 @@ func (gs *GameService) payFinalDividend(company string, cash int) []string {
 		player.AdjustCash(payment)
 		effects = append(effects, fmt.Sprintf("%s +$%d final dividend", player.Name, payment))
 	}
-	return effects
+	for _, short := range gs.state.Shorts {
+		player, isPlayer := gs.state.Players[short.Owner]
+		if short.Company != company || short.Count <= 0 || !isPlayer || player.Bankrupt {
+			continue
+		}
+		payment := perShare * short.Count
+		player.AdjustCash(-payment)
+		shorters = append(shorters, player.Name)
+		effects = append(effects, fmt.Sprintf("%s -$%d to settle %d short", player.Name, payment, short.Count))
+	}
+	return effects, shorters
 }
 
 // resetCorporation retires the target shell per the engine reset: no shares,
@@ -612,47 +636,80 @@ func (gs *GameService) syncCompanyStatus(comp *entity.Company) {
 }
 
 // coverLiquidationDeficit makes the president pay the shortfall personally:
-// cash first, then forced share sales, then bankruptcy.
-func (gs *GameService) coverLiquidationDeficit(company string, deficit int) []string {
-	var effects []string
-
-	president := gs.presidentFor(company)
-	if president == "" {
-		return []string{fmt.Sprintf("deficit $%d could not be covered (no president or shareholders)", deficit)}
+// cash first, then forced share sales, then bankruptcy. When unpaid interest
+// caused the crisis (toCharter), a bankrupt president's money goes to the
+// company's charter instead of the bank (§15).
+func (gs *GameService) coverLiquidationDeficit(comp *entity.Company, deficit int, toCharter bool) []string {
+	player := gs.state.Players[comp.President]
+	if player == nil {
+		return []string{fmt.Sprintf("$%d could not be covered (no president) — written off by the bank", deficit)}
 	}
-
-	player := gs.state.Players[president]
 	player.AdjustCash(-deficit)
-	effects = append(effects, fmt.Sprintf("%s covers $%d deficit", president, deficit))
-
+	effects := []string{fmt.Sprintf("%s covers $%d deficit", player.Name, deficit)}
+	effects = append(effects, gs.forceSellHoldings(player)...)
 	if player.Cash < 0 {
-		effects = append(effects, gs.forceSellHoldings(player)...)
-	}
-	if player.Cash < 0 {
+		if raised := deficit + player.Cash; toCharter && raised > 0 {
+			comp.AdjustCash(raised)
+			effects = append(effects, fmt.Sprintf("%s's remaining $%d → %s charter", player.Name, raised, comp.Name))
+		}
 		effects = append(effects, gs.bankruptPlayer(player)...)
 	}
 	return effects
 }
 
-// presidentFor returns the corporation's president, falling back to the
-// largest player holder when the seat is vacant.
-func (gs *GameService) presidentFor(company string) string {
-	if comp, ok := gs.state.Companies[company]; ok && comp.President != "" {
-		return comp.President
+// resolveCashCrises settles players whose mandatory payment left them short of
+// cash (§15): forced sales, then bankruptcy, clockwise from the president.
+func (gs *GameService) resolveCashCrises(president string, payers []string) []string {
+	owes := make(map[string]bool, len(payers))
+	for _, name := range payers {
+		owes[name] = true
 	}
-	best, bestCount := "", 0
-	for _, share := range gs.state.Shares {
-		if share.Company != company || share.Count <= 0 {
+	var effects []string
+	for _, name := range gs.state.ClockwiseFrom(president) {
+		player := gs.state.Players[name]
+		if !owes[name] || player.Bankrupt || player.Cash >= 0 {
 			continue
 		}
-		if _, isPlayer := gs.state.Players[share.Owner]; !isPlayer {
-			continue
-		}
-		if share.Count > bestCount {
-			best, bestCount = share.Owner, share.Count
+		effects = append(effects, gs.forceSellHoldings(player)...)
+		if player.Cash < 0 {
+			effects = append(effects, gs.bankruptPlayer(player)...)
 		}
 	}
-	return best
+	return effects
+}
+
+// settleShorters resolves the Cash Crises a dividend caused among the players
+// short in the declaring company and appends the outcome to the result.
+func (gs *GameService) settleShorters(res *game.Result, comp *entity.Company, shorters []string) {
+	if len(shorters) == 0 {
+		return
+	}
+	res.Effects = append(res.Effects, gs.resolveCashCrises(comp.President, shorters)...)
+	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
+		res.Effects = append(res.Effects, line)
+		res.Effects = append(res.Effects, endEffects...)
+	}
+}
+
+// canForceSell reports whether one share may be sold in a Cash Crisis: the
+// normal sale rules apply and the sale may not change a presidency (§15).
+func (gs *GameService) canForceSell(player string, comp *entity.Company) bool {
+	if comp.Value <= 0 || comp.ShareSize == 2 || gs.onLiquidationOrAcquisition(comp) || gs.formedThisRound(comp.Name) {
+		return false
+	}
+	if comp.President != player {
+		return true
+	}
+	left := gs.state.GetSharesHeld(player, comp.Name) - 1
+	if left < game.PresidentCertShares(comp.ShareSize) {
+		return false
+	}
+	for name := range gs.state.Players {
+		if name != player && gs.state.GetSharesHeld(name, comp.Name) > left {
+			return false
+		}
+	}
+	return true
 }
 
 // forceSellHoldings sells the player's shares one at a time at the current
@@ -663,21 +720,11 @@ func (gs *GameService) forceSellHoldings(player *entity.Player) []string {
 	for player.Cash < 0 {
 		bestCompany, bestValue := "", 0
 		for _, share := range gs.state.Shares {
-			if share.Owner != player.Name || share.Count <= 0 || share.Company == player.Name {
+			if share.Owner != player.Name || share.Count <= 0 {
 				continue
 			}
 			other := gs.state.Companies[share.Company]
-			if other == nil || other.Value <= 0 {
-				continue
-			}
-			// F20 (engine bankruptcy sells only "normally allowed" bundles):
-			// holdings on a liquidation/acquisition cell are unsellable, so
-			// they cannot cover the deficit — no credit, no pool dump here;
-			// the cascade then moves on to bankruptcy.
-			if gs.onLiquidationOrAcquisition(other) {
-				continue
-			}
-			if other.Value > bestValue {
+			if other != nil && other.Value > bestValue && gs.canForceSell(player.Name, other) {
 				bestCompany, bestValue = share.Company, other.Value
 			}
 		}
@@ -696,63 +743,80 @@ func (gs *GameService) forceSellHoldings(player *entity.Player) []string {
 	return effects
 }
 
-// bankruptPlayer writes off a player's remaining position: shares move to the
-// POOL, shorts are cancelled (no cover obligation), presidencies transfer and
-// liquidate (T4), and the player drops out of the turn order.
+// bankruptPlayer removes a player from the game (§15): shares, shorts and
+// privates go to the open market, their presidencies go to liquidation, and
+// the certificate limit is re-read for the players still in the game.
 func (gs *GameService) bankruptPlayer(player *entity.Player) []string {
 	player.Cash = 0
 	player.Bankrupt = true
 	effects := []string{fmt.Sprintf("%s is bankrupt", player.Name)}
 
-	// T4: the bankrupt president's presidencies move to the pool and their
-	// tokens are forced to 0l. The corporation currently being liquidated is
-	// already on 0l (and will be reset by its caller), so it is skipped.
 	names := make([]string, 0, len(gs.state.Companies))
 	for name := range gs.state.Companies {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	// Several presidencies enter liquidation in operating order.
+	gs.state.SortByOperatingOrder(names)
 	for _, name := range names {
 		comp := gs.state.Companies[name]
-		if comp.President != player.Name || !comp.Floated ||
-			comp.Status == game.CompanyStatusLiquidated || comp.MarketPos == 0 {
+		if comp.President != player.Name {
 			continue
 		}
+		// The president's certificate is in the open market: the seat stays
+		// vacant, so no other shareholder inherits the liquidation.
 		comp.President = ""
 		comp.Secure = false
-		effects = append(effects, gs.forceLiquidation(comp)...)
-	}
-
-	counts := make(map[string]int)
-	for _, share := range gs.state.Shares {
-		if share.Owner == player.Name && share.Count > 0 {
-			counts[share.Company] += share.Count
+		if comp.Floated {
+			effects = append(effects, gs.forceLiquidation(comp)...)
 		}
 	}
-	for company, count := range counts {
-		gs.state.AddShares(player.Name, company, -count)
-		// The bankrupt player left the game: their stock is a real market dump,
-		// so it lands under PoolOwner and counts for the end-of-SR drop.
-		gs.state.AddShares(game.PoolOwner, company, count)
-	}
 
-	// F3 (audit 2026-11-29): the bankrupt player's open shorts move to POOL
-	// (same as RemovePlayer) instead of being deleted — each short is paired
-	// with the minted pool share, so deleting only the obligation would leave
-	// permanent phantom shares in the pool.
-	for i := range gs.state.Shorts {
-		if gs.state.Shorts[i].Owner == player.Name {
-			gs.state.Shorts[i].Owner = game.PoolOwner
+	for _, name := range names {
+		if held := gs.state.GetSharesHeld(player.Name, name); held > 0 {
+			gs.state.AddShares(player.Name, name, -held)
+			gs.state.AddShares(game.PoolOwner, name, held)
+		}
+		if short := gs.state.GetShortCountFor(player.Name, name); short > 0 {
+			gs.state.AddShort(player.Name, name, -short)
+			gs.state.AddShort(game.PoolOwner, name, short)
+		}
+	}
+	for _, private := range gs.state.Privates {
+		if private.Owner == player.Name && !private.Closed {
+			private.Owner = ""
+			player.Income -= private.Revenue
+			effects = append(effects, fmt.Sprintf("Private %s → open market", private.Name))
 		}
 	}
 
 	newOrder := make([]string, 0, len(gs.state.TurnOrder))
-	for _, name := range gs.state.TurnOrder {
+	for i, name := range gs.state.TurnOrder {
 		if name != player.Name {
 			newOrder = append(newOrder, name)
+			continue
+		}
+		next := gs.state.TurnOrder[(i+1)%len(gs.state.TurnOrder)]
+		if gs.state.NextSRPlayer == name {
+			gs.state.NextSRPlayer = next
+		}
+		if gs.state.PriorityDeal == name {
+			gs.state.PriorityDeal = next
 		}
 	}
 	gs.state.TurnOrder = newOrder
+
+	if certs := gs.rules().Certs; certs.Rule == game.CertRuleTable && gs.state.PlayerCount > 0 {
+		active := 0
+		for _, p := range gs.state.Players {
+			if !p.Bankrupt {
+				active++
+			}
+		}
+		if limit := certs.LimitFor(active); limit > gs.state.CertLimit {
+			gs.state.CertLimit = limit
+			effects = append(effects, fmt.Sprintf("Certificate limit rises to %d (%d players left)", limit, active))
+		}
+	}
 
 	for _, name := range names {
 		effects = append(effects, gs.refreshCompanyHoldings(name)...)

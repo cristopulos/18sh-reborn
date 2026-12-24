@@ -158,11 +158,11 @@ func TestInterestAtORStart(t *testing.T) {
 	// (a loan taken this round is not free) …
 	tc.Execute("PRR loan 1") // 6 total → live $10 bracket
 	tc.Assert().CompanyInterestDue("PRR", 5)
-	// … and the next OR start freezes the new bracket and re-bases the debt.
+	// … and the next OR start freezes the new bracket; the unpaid $5 stays due.
 	tc.Execute("next OR")
 	tc.Assert().
 		InterestRate(10).
-		CompanyInterestDue("PRR", 60) // 6 loans × $10
+		CompanyInterestDue("PRR", 65) // 6 loans × $10 + $5 unpaid
 }
 
 // TestUnpaidInterestForcesLiquidation verifies Path A: an interest charge that

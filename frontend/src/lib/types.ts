@@ -199,6 +199,8 @@ export interface GameState {
   roundNumber: number;
   /** Operating-round sub-counter (18USA-style: OR 3.2). Optional — old payloads omit it. */
   orNumber?: number;
+  /** The current M&A round follows an operating round (backend bookkeeping). */
+  maAfterOr?: boolean;
   /** Event log, newest last, ring-capped at 500 backend-side. Optional — old payloads omit it. */
   log?: LogEntry[];
   /** Open short positions (owner → per-company counts). Shape may arrive as Share[] or negative counts

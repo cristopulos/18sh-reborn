@@ -21,15 +21,15 @@ func TestScoringWithShortsAndPrivates(t *testing.T) {
 	tc.Execute("PRR revenue 0 keep")             // operated; withheld → 1 left ($95)
 	tc.Execute("Bob short 2 PRR @95")            // 5190 − 2 × 95 liability
 
-	// A private held by Alice counts at face value (P1 = $30).
+	// 18USA privates are worth nothing at the end (§16); P1 costs $30.
 	tc.Execute("buy")
 
 	tc.Execute("end_game")
 
-	// PRR value is $95: Alice 4500 − 30 (private) + 5×95 + 30 (face) = 4975.
+	// PRR value is $95: Alice 4500 − 30 (private) + 5×95 = 4945.
 	tc.Assert().
 		GameOver(true).
-		FinalScore("ALICE", 4975).
+		FinalScore("ALICE", 4945).
 		FinalScore("BOB", 5000) // 5190 − 190
 }
 

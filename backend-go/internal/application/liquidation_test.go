@@ -11,15 +11,14 @@ import (
 )
 
 // forceTwoSharePrivatization leaves PRR (2 shares, 2 loans, $0 cash) on 0l
-// through an unpayable interest charge. Alice is the president and holds one
-// share; Bob holds the other. Return values are the cash positions after the
+// through an unpayable interest charge. Alice is the president and holds
+// both shares. Return values are the cash positions after the
 // interest step.
 func forceTwoSharePRR(t *testing.T, tc *testutil.Context) {
 	t.Helper()
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
 	tc.Execute("PRR loan 2")
 	tc.Execute("PRR cash -400") // spend the loan proceeds and the share capital
 	tc.Execute("next OR")       // 2 loans → $5 rate → owes $10
@@ -45,8 +44,8 @@ func TestLiquidationSurplusSplit(t *testing.T) {
 	tc.Execute("PRR liquidate 500")
 
 	tc.Assert().
-		PlayerCash("ALICE", 5000-100-10+150).
-		PlayerCash("BOB", 5000-100+150).
+		PlayerCash("ALICE", 5000-200-10+300).
+		PlayerCash("BOB", 5000).
 		CompanyCash("PRR", 0).
 		CompanyLoans("PRR", 0).
 		LoansTaken(0).
@@ -101,24 +100,24 @@ func TestLiquidationForcedSaleCascade(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
-	tc.Execute("player Alice 310")
+	tc.Execute("player Alice 410")
 	tc.Execute("player Bob 5000")
 
 	// Alice's liquid asset: two 5-share B&O certificates at $100.
 	tc.Execute("B&O par 100 Bob")
 	tc.Execute("B&O float 0 5")
-	tc.Execute("Alice buys 2 B&O @100 from B&O") // Alice: $110 left
 	tc.Execute("Bob buys 2 B&O @100 from B&O")   // 40% each: Bob keeps the seat
+	tc.Execute("Alice buys 2 B&O @100 from B&O") // Alice: $210 left
 
 	// PRR: 2 shares, 2 loans, no cash. Interest $10, then liquidation debt
 	// $200 — more than her remaining cash, covered by selling both B&O shares.
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR") // Alice: $10 left
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR") // Alice: $10 left
 	tc.Execute("PRR loan 2")
 	tc.Execute("PRR cash -400")
 	tc.Execute("next OR")
+	tc.SeasonCompany("B&O")
 	tc.Execute("PRR interest") // $10 personally → Alice $0
 
 	tc.Execute("PRR liquidate 0") // pot 0 − debt 200 → Alice pays $200
@@ -499,11 +498,10 @@ func TestLiquidationWithAcquirer(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("player Bob 5000")
 
-	// PRR: 2 shares, debt $200, forced RED; Alice holds a share.
+	// PRR: 2 shares, debt $200, forced RED; Alice holds both shares.
 	tc.Execute("PRR par 100 Alice")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
 	tc.Execute("buy P1")
 	tc.State().GetPrivate("P1").Owner = "PRR"
 	tc.Execute("PRR loan 2")
@@ -523,8 +521,8 @@ func TestLiquidationWithAcquirer(t *testing.T) {
 		CompanyLoans("B&O", 1).
 		CompanyCash("B&O", 0).
 		CompanyValue("B&O", 90).                 // $100 − 2 columns for the loan drawn to bid
-		PlayerCash("ALICE", 5000-100-30-10-100). // incl. the $30 P1 purchase
-		PlayerCash("BOB", 5000-100).
+		PlayerCash("ALICE", 5000-200-30-10-100). // incl. the $30 P1 purchase
+		PlayerCash("BOB", 5000).
 		CompanyStatus("PRR", "LIQUIDATED").
 		LoansTaken(1)
 }
@@ -661,6 +659,8 @@ func TestInstructionShortsExtinguished(t *testing.T) {
 	tc.State().AddShort("BOB", "PRR", 1)
 	tc.Execute("PRR liquidate 500")
 
+	// Pot 500 − debt 200 = $150/share, paid by the shorter to the bank.
+	tc.Assert().PlayerCash("BOB", 5000-150)
 	if got := tc.State().GetShortCount("PRR"); got != 0 {
 		t.Errorf("target shorts must be extinguished, got %d", got)
 	}

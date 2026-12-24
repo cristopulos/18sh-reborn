@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
 )
 
@@ -36,9 +37,8 @@ func (gs *GameService) requireMARound() *game.Result {
 //   - 2→5: the president's certificate becomes the 40% (2-of-5) certificate and
 //     3 × 20% shares are issued to the corporation's treasury
 //     (`lib/engine/game/g_1817/game.rb:472-496`, `when 2`). Holders already at
-//     the 2-share size are re-denominated in place: the president gains the
-//     second share of the president certificate, the rest of the 5 shares go to
-//     the treasury (`5 - issued`). The price does not move.
+//     the 2-share size are re-denominated in place and the rest of the 5 shares
+//     go to the treasury (`5 - issued`). The price does not move.
 //   - 5→10: every record keeps its COUNT — each 20% certificate becomes a 10%
 //     certificate, the president's certificate becomes 20% (2 of 10) and 5 new
 //     10% shares are issued to the corporation's treasury
@@ -71,6 +71,9 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 	if comp.Status == game.CompanyStatusLiquidated {
 		return game.NewResult(false, fmt.Sprintf("%s is liquidated", company), false)
 	}
+	if msg := gs.restructureBan(comp); msg != "" {
+		return game.NewResult(false, msg, false)
+	}
 
 	var effects []string
 	originalSize := comp.ShareSize
@@ -81,13 +84,8 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		// becomes the 40% certificate of the new size — 2 of the 5 shares —
 		// and the remaining shares are issued at 20% each to the company's
 		// own stock (the company possesses its unissued shares). The price is
-		// untouched by a conversion.
+		// untouched by a conversion. No holder gains or loses shares.
 		comp.ShareSize = 5
-		if president := comp.President; president != "" {
-			if held := gs.state.GetSharesHeld(president, company); held < 2 {
-				gs.state.AddShares(president, company, 2-held)
-			}
-		}
 		if fill := 5 - gs.state.GetTotalSharesHeld(company); fill > 0 {
 			gs.state.AddShares(company, company, fill)
 		}
@@ -112,6 +110,7 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		return game.NewResult(false, fmt.Sprintf("%s has %d shares — only 2- and 5-share corporations can convert", company, comp.ShareSize), false)
 	}
 
+	gs.state.SaleBundles[restructureKey(company)] = gs.setToken()
 	effects = append(effects, gs.refreshCompanyHoldings(company)...)
 
 	// §14.1.1: the mandatory station-token purchase. The conversion stands
@@ -144,14 +143,11 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 }
 
 // mergeCompanies merges two same-sized corporations into the survivor:
-// 2+2→5 (sum price; all shares convert 1-for-1 into the survivor; the 5th
-// share goes to the survivor's treasury) or
-// 5+5→10 (average price, 1-for-1 exchange; 5 new shares to the treasury).
-// With different presidents the 2+2 merger also has the survivor's president
-// buy the merged president certificate (engine g_1817/conversion.rb:121-129);
-// the absorbed president receives one share free. Otherwise the presidency
-// goes to the largest holder of the survivor, not the acting player (engine
-// g_1817#migrate_shares).
+// 2+2→5 (sum price; each 2-share certificate becomes one 20% share) or
+// 5+5→10 (average price, 1-for-1 exchange).
+// With different presidents the survivor's president buys one more share to
+// complete the 5-share president certificate. In a 5+5 merger the presidency
+// goes to the largest holder, ties staying with the survivor's president.
 func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Result {
 	if gate := gs.requireMARound(); gate != nil {
 		return gate
@@ -182,14 +178,22 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	if a.ShareSize != 2 && a.ShareSize != 5 {
 		return game.NewResult(false, "Only 2- and 5-share corporations can merge", false)
 	}
+	for _, comp := range []*entity.Company{a, b} {
+		if msg := gs.restructureBan(comp); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+		// Each 2-share president hands in the full president's certificate.
+		if comp.ShareSize == 2 && gs.state.GetSharesHeld(comp.President, comp.Name) != 2 {
+			return game.NewResult(false, fmt.Sprintf("%s cannot merge: its president must hold both shares", comp.Name), false)
+		}
+	}
 
 	// Cross-owner 2+2 merger (engine g_1817/conversion.rb:121-129): when the two
 	// 2-share corporations have different presidents, the SURVIVOR's president
 	// forms the merged president certificate and pays the new share price into
 	// the survivor's treasury. Validate the payment here, before any mutation,
 	// so a president who cannot afford it leaves the whole merge untouched.
-	crossOwner := a.ShareSize == 2 &&
-		a.President != "" && b.President != "" && a.President != b.President
+	crossOwner := a.ShareSize == 2 && a.President != b.President
 	presidentPrice := 0
 	if crossOwner {
 		presidentPrice = a.Value + b.Value
@@ -249,10 +253,10 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	newSize := 5
 	ops := gs.rules().Ops()
 	if a.ShareSize == 2 {
-		// 2+2→5: price = sum snapped DOWN; every share of both corporations
-		// converts 1-for-1 into the survivor (50% → 20%), and the 5th share
-		// is placed in the survivor's treasury. Different presidents also pay
-		// for the merged president certificate (see the crossOwner block).
+		// 2+2→5 (§14.1.2): price = sum snapped DOWN. Each president hands in
+		// a 2-share certificate for one 20% share. The survivor's president
+		// ends with the 40% certificate — made of both exchanged shares when
+		// they presided over both, otherwise by buying the second share.
 		price := priceA + priceB
 		if ops.Valid() {
 			idx, snapped := ops.SnapDown(priceA + priceB)
@@ -262,77 +266,22 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		}
 		effects = append(effects, fmt.Sprintf("Price $%d + $%d → $%d", priceA, priceB, price))
 
-		for _, h := range holders {
-			if h.owner == absorbed {
-				if crossOwner {
-					// The absorbed charter retires with its unissued stock: the
-					// merged 5-share company has exactly one 20% treasury share
-					// (the two presidents now hold the other four), issued by the
-					// fill below if the survivor was fully sold.
-					effects = append(effects, fmt.Sprintf("%d %s treasury %s cancelled in the merger",
-						h.count, absorbed, plural(h.count, "share", "shares")))
-					continue
-				}
-				// The absorbed company's own unsold stock passes to the
-				// survivor's treasury (the survivor is the accounting entity).
-				gs.state.AddShares(survivor, survivor, h.count)
-				effects = append(effects, fmt.Sprintf("%d %s treasury %s → %s treasury", h.count, absorbed, plural(h.count, "share", "shares"), survivor))
-				continue
-			}
-			gs.state.AddShares(h.owner, survivor, h.count)
-			if !isMarketOwner(h.owner) {
-				effects = append(effects, fmt.Sprintf("%s: %d %s → %d %s", h.owner, h.count, absorbed, h.count, survivor))
-			} else {
-				effects = append(effects, fmt.Sprintf("%d %s pool %s → %s POOL", h.count, absorbed, plural(h.count, "share", "shares"), survivor))
-			}
-		}
-
+		gs.state.ClearCompanyShares(survivor)
+		gs.state.AddShares(b.President, survivor, 2)
 		if crossOwner {
-			// g_1817/conversion.rb:121-129: the survivor's president pays the new
-			// share price to the survivor's treasury and receives the converted
-			// president certificate (his converted share + this bought one = the
-			// 2-share, 40% cert). The absorbed president receives one share free.
-			if payer, ok := gs.state.Players[b.President]; ok {
-				payer.AdjustCash(-price)
-			}
+			gs.state.Players[b.President].AdjustCash(-price)
 			b.AdjustCash(price)
-			gs.state.AddShares(b.President, survivor, 1)
 			gs.state.AddShares(a.President, survivor, 1)
 			effects = append(effects,
 				fmt.Sprintf("%s pays $%d for the %s presidency", b.President, price, survivor),
-				fmt.Sprintf("%s receives 1 %s share free", a.President, survivor))
-		}
-
-		// The merged president holds EXACTLY the president certificate (2
-		// shares = 40% of the 5-share company, engine convert(): the fixed
-		// layout is pres cert + 3×20%). Any extra the president ends with —
-		// surplus survivor stock or his own absorbed claims converted above —
-		// collapses into the survivor's treasury; a president below the cert
-		// (possible when the survivor's second share was not his) is topped up
-		// out of the same layout. Without this the 1-for-1 exchange lets one
-		// player accumulate up to 80% of the merged company.
-		if b.President != "" {
-			cert := game.PresidentCertShares(newSize)
-			held := gs.state.GetSharesHeld(b.President, survivor)
-			if held > cert {
-				surplus := held - cert
-				gs.state.AddShares(b.President, survivor, -surplus)
-				gs.state.AddShares(survivor, survivor, surplus)
-				effects = append(effects, fmt.Sprintf("%s keeps only the president certificate: %d surplus %s → treasury",
-					b.President, surplus, plural(surplus, "share", "shares")))
-			} else if held < cert {
-				topUp := cert - held
-				gs.state.AddShares(b.President, survivor, topUp)
-				effects = append(effects, fmt.Sprintf("%s receives %d %s to form the president certificate",
-					b.President, topUp, plural(topUp, "share", "shares")))
-			}
+				fmt.Sprintf("%s receives 1 %s share for the %s certificate", a.President, survivor, absorbed))
 		}
 	} else {
 		// 5+5→10: price = average snapped DOWN; 1-for-1 exchange.
 		newSize = 10
 		price := (priceA + priceB) / 2
 		if ops.Valid() {
-			idx, snapped := ops.SnapDown((priceA + priceB) / 2)
+			idx, snapped := ops.SnapDown(price)
 			gs.setMarketPos(b, idx)
 			price = snapped
 			b.Value = price
@@ -365,8 +314,9 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	}
 
 	b.ShareSize = newSize
+	effects = append(effects, gs.netPositions(survivor)...)
 	// The survivor's share count must match its new size: any missing share
-	// goes to the COMPANY TREASURY (18USA 2+2 merger: exactly 1 treasury share).
+	// goes to the COMPANY TREASURY.
 	// heldB excludes POOL records — they are accounted for separately below
 	// (same pattern as convertCompany), otherwise the market shares are
 	// double-subtracted and the survivor under-issues.
@@ -395,12 +345,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		b.President = incumbent
 	} else {
 		bestName, bestHolding := incumbent, gs.state.GetSharesHeld(incumbent, survivor)
-		names := make([]string, 0, len(gs.state.Players))
-		for name := range gs.state.Players {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
+		for _, name := range gs.state.ClockwiseFrom(incumbent) {
 			if name == incumbent {
 				continue
 			}
@@ -435,6 +380,8 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	a.Value = 0
 	effects = append(effects, fmt.Sprintf("%s absorbed into %s and liquidated", absorbed, survivor))
 
+	gs.state.SaleBundles[restructureKey(survivor)] = gs.setToken()
+	gs.cancelMarketShorts(survivor)
 	gs.state.UpdateSecurity(survivor)
 
 	res := game.NewResult(true, fmt.Sprintf("%s + %s → %s (merged)", absorbed, survivor, survivor), true)

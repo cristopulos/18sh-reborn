@@ -22,20 +22,23 @@ type LoanState struct {
 
 // State represents the complete game state
 type State struct {
-	GameName       string                     `json:"gameName"`
-	GameVariant    string                     `json:"gameVariant"`
-	Players        map[string]*entity.Player  `json:"players"`
-	Companies      map[string]*entity.Company `json:"companies"`
-	Shares         []*entity.Share            `json:"shares"`
-	Shorts         []entity.Share             `json:"shorts,omitempty"` // Open short positions (owner/company, positive count)
-	BankSize       int                        `json:"bankSize"`
-	Currency       Currency                   `json:"currency"`
-	Round          RoundType                  `json:"round"`
-	RoundNumber    int                        `json:"roundNumber"`
-	ORNumber       int                        `json:"orNumber"` // Operating round number within the current stock round
-	RoundingMethod RoundingMethod             `json:"roundingMethod"`
-	CompanyCredits bool                       `json:"companyCredits"`
-	SharesToBank   bool                       `json:"sharesToBank"`
+	GameName    string                     `json:"gameName"`
+	GameVariant string                     `json:"gameVariant"`
+	Players     map[string]*entity.Player  `json:"players"`
+	Companies   map[string]*entity.Company `json:"companies"`
+	Shares      []*entity.Share            `json:"shares"`
+	Shorts      []entity.Share             `json:"shorts,omitempty"` // Open short positions (owner/company, positive count)
+	BankSize    int                        `json:"bankSize"`
+	Currency    Currency                   `json:"currency"`
+	Round       RoundType                  `json:"round"`
+	RoundNumber int                        `json:"roundNumber"`
+	ORNumber    int                        `json:"orNumber"` // Operating round number within the current stock round
+	// MAAfterOR marks an M&A round that follows an operating round, so the next
+	// OR advances ORNumber (OR 1.1 → MA → OR 1.2).
+	MAAfterOR      bool           `json:"maAfterOr,omitempty"`
+	RoundingMethod RoundingMethod `json:"roundingMethod"`
+	CompanyCredits bool           `json:"companyCredits"`
+	SharesToBank   bool           `json:"sharesToBank"`
 	// Turn order and private-company fields
 	TurnOrder    []string `json:"turnOrder"`    // Player names in turn order
 	PriorityDeal string   `json:"priorityDeal"` // Player with priority deal token
@@ -570,6 +573,12 @@ func (s *State) buildOperatingQueue() []string {
 		}
 		queue = append(queue, name)
 	}
+	s.SortByOperatingOrder(queue)
+	return queue
+}
+
+// SortByOperatingOrder sorts corporation names into operating order in place.
+func (s *State) SortByOperatingOrder(queue []string) {
 	sort.SliceStable(queue, func(i, j int) bool {
 		a, b := s.Companies[queue[i]], s.Companies[queue[j]]
 		if a.Value != b.Value {
@@ -588,7 +597,6 @@ func (s *State) buildOperatingQueue() []string {
 		}
 		return a.Name < b.Name
 	})
-	return queue
 }
 
 // AdvanceActiveCompany moves the spotlight to the next corporation in the
@@ -757,6 +765,7 @@ func (s *State) Clone() *State {
 	clone.Round = s.Round
 	clone.RoundNumber = s.RoundNumber
 	clone.ORNumber = s.ORNumber
+	clone.MAAfterOR = s.MAAfterOR
 	clone.RoundingMethod = s.RoundingMethod
 	clone.CompanyCredits = s.CompanyCredits
 	clone.SharesToBank = s.SharesToBank

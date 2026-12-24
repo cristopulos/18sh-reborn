@@ -35,6 +35,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.Round = game.RoundOR
 	s.RoundNumber = 4
 	s.ORNumber = 2
+	s.MAAfterOR = true
 	s.RoundingMethod = game.RoundingUp
 	s.CompanyCredits = true
 	s.SharesToBank = true

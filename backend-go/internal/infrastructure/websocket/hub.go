@@ -37,8 +37,11 @@ type cachedState struct {
 
 // Hub maintains the set of active clients and broadcasts messages
 type Hub struct {
-	clients    map[*Client]bool
-	broadcast  chan broadcastMsg
+	clients map[*Client]bool
+	// pending queues broadcasts in call order; notify wakes the hub loop. The
+	// sender never blocks and an older state can never overtake a newer one.
+	pending    []broadcastMsg
+	notify     chan struct{}
 	register   chan *Client
 	unregister chan *Client
 	// gameStates holds the last serialized state snapshot per game name. The
@@ -90,7 +93,7 @@ const (
 // NewHub creates a new WebSocket hub
 func NewHub(repo *persistence.Repository) *Hub {
 	return &Hub{
-		broadcast:  make(chan broadcastMsg),
+		notify:     make(chan struct{}, 1),
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		clients:    make(map[*Client]bool),
@@ -172,32 +175,54 @@ func (h *Hub) Run() {
 				logger.Printf("[HUB] Attempted to unregister unknown client for game: %s", client.gameName)
 			}
 
-		case message := <-h.broadcast:
-			// Hold the write lock for the whole fan-out: it covers both the
-			// map read and the "slow client" removal below.
+		case <-h.notify:
 			h.mu.Lock()
-			clientCount := len(h.clients)
-			logger.Printf("[HUB] Broadcasting message (game: %q) to %d clients", message.gameName, clientCount)
-			sentCount := 0
-			for client := range h.clients {
-				// Per-game filter: empty gameName fans out to everyone.
-				if message.gameName != "" && message.gameName != client.gameName {
-					continue
-				}
-				select {
-				case client.send <- message.data:
-					sentCount++
-					logger.Printf("[HUB] Message queued for client (game: %s)", client.gameName)
-				default:
-					logger.Printf("[HUB] Client channel full, closing (game: %s)", client.gameName)
-					close(client.send)
-					delete(h.clients, client)
-				}
-			}
+			messages := h.pending
+			h.pending = nil
 			h.mu.Unlock()
-			logger.Printf("[HUB] Message sent to %d/%d clients", sentCount, clientCount)
+			for _, message := range messages {
+				h.deliver(message)
+			}
 		}
 	}
+}
+
+// enqueue schedules a broadcast behind every earlier one.
+func (h *Hub) enqueue(message broadcastMsg) {
+	h.mu.Lock()
+	h.pending = append(h.pending, message)
+	h.mu.Unlock()
+	select {
+	case h.notify <- struct{}{}:
+	default: // a wake-up is already pending
+	}
+}
+
+// deliver fans one message out to the clients it is scoped to.
+func (h *Hub) deliver(message broadcastMsg) {
+	// Hold the write lock for the whole fan-out: it covers both the
+	// map read and the "slow client" removal below.
+	h.mu.Lock()
+	clientCount := len(h.clients)
+	logger.Printf("[HUB] Broadcasting message (game: %q) to %d clients", message.gameName, clientCount)
+	sentCount := 0
+	for client := range h.clients {
+		// Per-game filter: empty gameName fans out to everyone.
+		if message.gameName != "" && message.gameName != client.gameName {
+			continue
+		}
+		select {
+		case client.send <- message.data:
+			sentCount++
+			logger.Printf("[HUB] Message queued for client (game: %s)", client.gameName)
+		default:
+			logger.Printf("[HUB] Client channel full, closing (game: %s)", client.gameName)
+			close(client.send)
+			delete(h.clients, client)
+		}
+	}
+	h.mu.Unlock()
+	logger.Printf("[HUB] Message sent to %d/%d clients", sentCount, clientCount)
 }
 
 // trySend queues data for a single client. Every write to client.send that
@@ -272,11 +297,7 @@ func (h *Hub) BroadcastState(gameName string, state *game.State) {
 
 	logger.Printf("[BROADCAST] Broadcasting to %d clients", clientCount)
 
-	// Use goroutine to avoid blocking - ensures message is delivered
-	go func() {
-		h.broadcast <- broadcastMsg{gameName: gameName, data: data}
-		logger.Printf("[BROADCAST] State broadcast sent for game: %s", gameName)
-	}()
+	h.enqueue(broadcastMsg{gameName: gameName, data: data})
 }
 
 // BroadcastGamesList sends the games list to all connected clients
@@ -294,11 +315,8 @@ func (h *Hub) BroadcastGamesList() {
 		return
 	}
 
-	// Use goroutine to avoid blocking. Empty gameName = fan-out to all.
-	go func() {
-		h.broadcast <- broadcastMsg{gameName: "", data: data}
-		logger.Printf("[BROADCAST] Games list broadcast sent")
-	}()
+	// Empty gameName = fan-out to all.
+	h.enqueue(broadcastMsg{data: data})
 }
 
 // ServeWs handles WebSocket requests

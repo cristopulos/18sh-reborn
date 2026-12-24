@@ -24,13 +24,10 @@ func TestTwoShareCorporation(t *testing.T) {
 		t.Fatalf("expected 2 company-held shares, got %d", held)
 	}
 
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Assert().President("PRR", "ALICE").PlayerShares("ALICE", "PRR", 1)
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Assert().President("PRR", "ALICE").PlayerShares("ALICE", "PRR", 2)
 	tc.Assert().
-		PlayerShares("BOB", "PRR", 1).
-		CertCount("ALICE", 1).
-		CertCount("BOB", 1)
+		CertCount("ALICE", 1) // one 100% president certificate
 
 	// U1: 2-share certificates are unsellable and unshortable.
 	if tc.ExecuteSilent("Alice sells 1 PRR @100") {
@@ -53,8 +50,7 @@ func TestConvertTwoToFiveShares(t *testing.T) {
 	tc.Execute("player Bob 5000")
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
 
 	// Conversions only happen in the M&A round.
 	if tc.ExecuteSilent("PRR convert") {
@@ -69,10 +65,9 @@ func TestConvertTwoToFiveShares(t *testing.T) {
 		CompanyShareSize("PRR", 5).
 		CompanyValue("PRR", 100). // price unchanged by the conversion
 		President("PRR", "ALICE").
-		PlayerShares("ALICE", "PRR", 2). // the 50% president cert becomes the 40% (2-of-5) cert
-		PlayerShares("BOB", "PRR", 1)    // the other 50% cert is one 20% share of the new size
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
-		t.Errorf("expected 2 new 20%% company-held shares, got %d", held)
+		PlayerShares("ALICE", "PRR", 2) // the 100% president cert becomes the 40% (2-of-5) cert
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 3 {
+		t.Errorf("expected 3 new 20%% company-held shares, got %d", held)
 	}
 	// Total share records still add up to the share size.
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 5 {
@@ -91,7 +86,7 @@ func TestConvertTwoToFivePresidentCert(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
 
 	tc.Execute("next MA")
 	tc.Execute("PRR convert")
@@ -163,12 +158,10 @@ func TestMergeTwoPlusTwo(t *testing.T) {
 	tc.Execute("PRR float 0 2")
 	tc.Execute("B&O par 100")
 	tc.Execute("B&O float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
-	tc.Execute("Alice buys 1 B&O @100 from B&O")
-	tc.Execute("Bob buys 1 B&O @100 from B&O")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 B&O @100 from B&O")
 
-	aliceCash, bobCash := 4800, 4800 // 5000 − 200 of par purchases
+	aliceCash, bobCash := 4600, 5000 // Alice presides over both
 
 	tc.Execute("next MA")
 	// A 2-share corporation never takes the sold-out bump (engine
@@ -180,13 +173,13 @@ func TestMergeTwoPlusTwo(t *testing.T) {
 		CompanyValue("B&O", 200). // $100 + $100 snapped down
 		CompanyStatus("PRR", "LIQUIDATED").
 		CompanyStatus("B&O", "").
-		PlayerCash("ALICE", aliceCash). // no cash compensation in a 1-for-1 conversion
+		PlayerCash("ALICE", aliceCash). // same president: nothing to pay
 		PlayerCash("BOB", bobCash).
 		PlayerShares("ALICE", "PRR", 0).
-		PlayerShares("ALICE", "B&O", 2). // 1 PRR + 1 B&O share convert 1-for-1
-		PlayerShares("BOB", "B&O", 2)
-	if got := tc.State().GetSharesHeld("B&O", "B&O"); got != 1 {
-		t.Errorf("expected 1 treasury share for the survivor, got %d", got)
+		PlayerShares("ALICE", "B&O", 2). // both certificates become the 40% one
+		PlayerShares("BOB", "B&O", 0)
+	if got := tc.State().GetSharesHeld("B&O", "B&O"); got != 3 {
+		t.Errorf("expected 3 treasury shares for the survivor, got %d", got)
 	}
 
 	if total := tc.State().GetTotalSharesHeld("B&O"); total != 5 {
@@ -328,49 +321,19 @@ func TestMACommandsLegacyRejected(t *testing.T) {
 	}
 }
 
-// TestMergeTwoPlusTwoWithCompanyStock verifies the 2+2→5 merger when each
-// corporation still holds its own unsold share. The presidents differ, so the
-// cross-owner payment applies: Bob buys the merged president certificate and
-// Alice receives one share free, leaving the two presidents at 2 shares each
-// and exactly one 20% share in the survivor's treasury.
-func TestMergeTwoPlusTwoWithCompanyStock(t *testing.T) {
+// TestMergeTwoPlusTwoNeedsFullCertificates: only complete president
+// certificates can be exchanged (§14.1.2).
+func TestMergeTwoPlusTwoNeedsFullCertificates(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
-	tc.Execute("banksize 50000")
 	tc.Execute("player Alice 5000")
 	tc.Execute("player Bob 5000")
-
-	// Each 2-share corporation: president to a player, 1 share unsold.
-	tc.Execute("PRR par 100")
-	tc.Execute("PRR float 0 2")
-	tc.Execute("B&O par 100")
-	tc.Execute("B&O float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 B&O @100 from B&O")
-
+	tc.Execute("PRR par 100 2 Alice")
+	tc.Execute("B&O par 100 2 Bob")
+	tc.Execute("Bob buys 2 B&O from B&O")
 	tc.Execute("next MA")
-	tc.Execute("merge PRR + B&O")
-
-	tc.Assert().
-		CompanyShareSize("B&O", 5).
-		President("B&O", "BOB").         // the payer keeps the seat
-		PlayerShares("ALICE", "B&O", 2). // PRR share converted + 1 free share
-		PlayerShares("BOB", "B&O", 2).   // B&O share converted + the bought cert share
-		PlayerCash("BOB", 4700).         // 5000 − 100 (B&O buy) − 200 (presidency payment)
-		CompanyCash("B&O", 400).         // $100 B&O purchase + $100 absorbed treasury + $200 payment
-		CompanyStatus("PRR", "LIQUIDATED")
-
-	// The 5-share company holds four player shares and exactly one treasury
-	// share; the absorbed charter's unsold stock retires with it. No POOL
-	// records (nobody sold).
-	if held := tc.State().GetSharesHeld("B&O", "B&O"); held != 1 {
-		t.Errorf("expected 1 treasury share for the survivor, got %d", held)
-	}
-	if pool := tc.State().GetPoolShares("B&O"); pool != 0 {
-		t.Errorf("expected no bank-pool shares for the survivor, got %d", pool)
-	}
-	if total := tc.State().GetTotalSharesHeld("B&O"); total != 5 {
-		t.Errorf("expected all 5 survivor shares issued, got %d", total)
+	if tc.ExecuteSilent("merge PRR + B&O") {
+		t.Error("a company whose certificate is unsold cannot merge")
 	}
 }
 
@@ -386,20 +349,20 @@ func TestMergeTwoPlusTwoCrossOwnerPayment(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	// Two 2-share corporations with DIFFERENT presidents: Alice runs PRR
-	// (absorbed), Bob runs B&O (survivor). Each has one unsold share.
+	// (absorbed), Bob runs B&O (survivor).
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
 	tc.Execute("B&O par 100")
 	tc.Execute("B&O float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 B&O @100 from B&O")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Execute("Bob buys 2 B&O @100 from B&O")
 	tc.Assert().
 		President("PRR", "ALICE").
 		President("B&O", "BOB").
-		PlayerCash("BOB", 4900). // 5000 − 100 for the B&O share
-		CompanyCash("B&O", 100). // Bob's purchase capitalized B&O
-		PlayerShares("ALICE", "PRR", 1).
-		PlayerShares("BOB", "B&O", 1)
+		PlayerCash("BOB", 4800).
+		CompanyCash("B&O", 200). // Bob's purchase capitalized B&O
+		PlayerShares("ALICE", "PRR", 2).
+		PlayerShares("BOB", "B&O", 2)
 
 	tc.Execute("next MA")
 	// The merger price is $100 + $100 = $200 (2-share corporations never take
@@ -413,27 +376,27 @@ func TestMergeTwoPlusTwoCrossOwnerPayment(t *testing.T) {
 		CompanyShareSize("B&O", 5).
 		CompanyValue("B&O", 200).
 		CompanyStatus("PRR", "LIQUIDATED").
-		President("B&O", "BOB").         // the payer keeps the seat; Alice's free share does not flip it
-		PlayerCash("BOB", 4900-200).     // 5000 − 100 (B&O buy) − 200 (presidency payment)
-		PlayerCash("ALICE", 4900).       // pays nothing for the free share
-		CompanyCash("B&O", 400).         // $100 B&O purchase + $100 absorbed treasury + $200 payment
-		PlayerShares("ALICE", "B&O", 2). // 1 PRR share converted + 1 free share
-		PlayerShares("BOB", "B&O", 2).   // 1 converted + 1 bought = the 2-share cert
+		President("B&O", "BOB").     // the payer keeps the seat
+		PlayerCash("BOB", 4800-200). // the presidency payment
+		PlayerCash("ALICE", 4800).
+		CompanyCash("B&O", 600).         // $200 + $200 absorbed treasury + $200 payment
+		PlayerShares("ALICE", "B&O", 1). // one 20% share for the PRR certificate
+		PlayerShares("BOB", "B&O", 2).   // 1 exchanged + 1 bought = the 2-share cert
 		PlayerShares("ALICE", "PRR", 0)
-	if held := tc.State().GetSharesHeld("B&O", "B&O"); held != 1 {
-		t.Errorf("expected 1 treasury share for the survivor, got %d", held)
+	if held := tc.State().GetSharesHeld("B&O", "B&O"); held != 2 {
+		t.Errorf("expected 2 treasury shares for the survivor, got %d", held)
 	}
 	if total := tc.State().GetTotalSharesHeld("B&O"); total != 5 {
 		t.Errorf("expected 5 total shares after the merger, got %d", total)
 	}
 
-	// The payment and the free share are logged as separate statements.
+	// The payment and the exchanged share are logged as separate statements.
 	foundPay, foundFree := false, false
 	for _, line := range mergeRes.Effects {
 		if line == "BOB pays $200 for the B&O presidency" {
 			foundPay = true
 		}
-		if line == "ALICE receives 1 B&O share free" {
+		if line == "ALICE receives 1 B&O share for the PRR certificate" {
 			foundFree = true
 		}
 	}
@@ -460,8 +423,8 @@ func TestMergeTwoPlusTwoCrossOwnerPaymentUnaffordable(t *testing.T) {
 	tc.Execute("PRR float 0 2")
 	tc.Execute("B&O par 100")
 	tc.Execute("B&O float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 B&O @100 from B&O")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Execute("Bob buys 2 B&O @100 from B&O")
 
 	// The survivor's president is $200 short of the $200 presidency payment.
 	tc.State().Players["BOB"].Cash = 50
@@ -488,18 +451,18 @@ func TestMergeTwoPlusTwoCrossOwnerPaymentUnaffordable(t *testing.T) {
 		CompanyStatus("B&O", "").
 		President("PRR", "ALICE").
 		President("B&O", "BOB").
-		PlayerCash("ALICE", 4900).
+		PlayerCash("ALICE", 4800).
 		PlayerCash("BOB", 50).
-		CompanyCash("PRR", 100). // Alice's treasury purchase capitalized PRR
-		CompanyCash("B&O", 100). // Bob's treasury purchase capitalized B&O
-		PlayerShares("ALICE", "PRR", 1).
-		PlayerShares("BOB", "B&O", 1).
+		CompanyCash("PRR", 200). // Alice's treasury purchase capitalized PRR
+		CompanyCash("B&O", 200). // Bob's treasury purchase capitalized B&O
+		PlayerShares("ALICE", "PRR", 2).
+		PlayerShares("BOB", "B&O", 2).
 		PlayerShares("ALICE", "B&O", 0).
 		PlayerShares("BOB", "PRR", 0)
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 1 {
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 0 {
 		t.Errorf("PRR treasury must be untouched, got %d", held)
 	}
-	if held := tc.State().GetSharesHeld("B&O", "B&O"); held != 1 {
+	if held := tc.State().GetSharesHeld("B&O", "B&O"); held != 0 {
 		t.Errorf("B&O treasury must be untouched, got %d", held)
 	}
 	if total := tc.State().GetTotalSharesHeld("PRR"); total != 2 {
@@ -521,7 +484,7 @@ func TestConvertStationTokenPurchaseIsMandatory(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
 	tc.Execute("PRR cash 200") // $400: comfortably covers the $50 token
 
 	tc.Execute("next MA")
@@ -540,11 +503,15 @@ func TestConvertStationTokenPurchaseIsMandatory(t *testing.T) {
 	}
 	tc.Assert().
 		CompanyShareSize("PRR", 5).
-		CompanyCash("PRR", 250) // 100 (float buy) + 200 (+cash) − 50 (token)
+		CompanyCash("PRR", 350) // 200 (float buy) + 200 (+cash) − 50 (token)
 
 	// 5→10 buys TWO tokens for $100.
+	if tc.ExecuteSilent("PRR convert") {
+		t.Error("only one conversion per M&A round (§14.1)")
+	}
+	tc.Execute("next OR")
 	tc.Execute("next MA")
-	tc.Execute("PRR cash 200") // $450 — affordable
+	tc.Execute("PRR cash 200") // $550 — affordable
 	res = tc.Service().Execute(mustParse(t, "PRR convert"))
 	if !res.Success {
 		t.Fatalf("5→10 convert rejected: %s", res.Message)
@@ -560,7 +527,7 @@ func TestConvertStationTokenPurchaseIsMandatory(t *testing.T) {
 	}
 	tc.Assert().
 		CompanyShareSize("PRR", 10).
-		CompanyCash("PRR", 350)
+		CompanyCash("PRR", 450)
 }
 
 // TestConvertUnaffordableTokensForceLiquidation pins the §14.1.1 consequence:
@@ -573,9 +540,9 @@ func TestConvertUnaffordableTokensForceLiquidation(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("PRR cash 30")   // $130 total
-	tc.Execute("PRR cash -220") // $−90 — short of the mandatory $50
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
+	tc.Execute("PRR cash 30")   // $230 total
+	tc.Execute("PRR cash -320") // $−90 — short of the mandatory $50
 
 	tc.Execute("next MA")
 	res := tc.Service().Execute(mustParse(t, "PRR convert"))

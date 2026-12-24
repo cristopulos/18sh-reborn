@@ -205,7 +205,7 @@ func Test18USAParCertCountTwoShares(t *testing.T) {
 
 	tc.Execute("NYC par 100 2")
 	tc.Assert().PlayerCount(2) // par locks the roster like float did
-	tc.Execute("Bob buys 1 NYC @100 from NYC")
+	tc.Execute("Bob buys 2 NYC @100 from NYC")
 	tc.Assert().
 		CertCount("BOB", 1).
 		President("NYC", "BOB")
@@ -384,9 +384,8 @@ func Test18USAParFiveShareFloatsOnCert(t *testing.T) {
 		PlayerShares("BOB", "C&O", 1)
 }
 
-// Test18USATwoShareFloatsOnFirstCert verifies the 2-share edge: its president
-// certificate is 1 share, so the first presidential buy floats it (supersedes
-// the old "both shares" 60% rule).
+// Test18USATwoShareFloatsOnFirstCert: a 2-share corporation is sold as one 100%
+// president certificate (§7.2) and floats on it.
 func Test18USATwoShareFloatsOnFirstCert(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -395,17 +394,20 @@ func Test18USATwoShareFloatsOnFirstCert(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	tc.Execute("PRR par 100 2")
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	if tc.ExecuteSilent("Bob buys 1 PRR @100 from PRR") {
+		t.Error("the 100% president certificate cannot be split")
+	}
+	tc.Execute("Bob buys 2 PRR @100 from PRR")
 	if !tc.State().Companies["PRR"].Floated {
-		t.Fatal("a 2-share corporation must float on its 1-share president certificate")
+		t.Fatal("a 2-share corporation must float on its president certificate")
 	}
 	tc.Assert().
-		PlayerShares("BOB", "PRR", 1).
-		PlayerCash("BOB", 5000-100).
-		CompanyCash("PRR", 100).
+		PlayerShares("BOB", "PRR", 2).
+		PlayerCash("BOB", 5000-200).
+		CompanyCash("PRR", 200).
 		President("PRR", "BOB")
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 1 {
-		t.Errorf("after the float: want 1 company-held share, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 0 {
+		t.Errorf("after the float: want no company-held share, got %d", held)
 	}
 }
 

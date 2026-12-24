@@ -45,6 +45,9 @@ const (
 	CmdClosePrivates   CommandType = "close_privates"
 	// Player rotation order for the stock round.
 	CmdSetTurnOrder CommandType = "set_turn_order" // order <p1> <p2> ...
+	// CmdInvalid is a recognised command with a malformed argument; it carries
+	// the reason in Params["error"] and is always rejected.
+	CmdInvalid CommandType = "invalid"
 )
 
 type Command struct {

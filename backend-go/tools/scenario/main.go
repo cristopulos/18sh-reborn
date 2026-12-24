@@ -66,12 +66,13 @@ var defaultScenario = []string{
 	"next OR",
 	"PRR interest",
 	"PRR repay 1",
-	// B&O borrows too, then partially repays within the same OR
+	// B&O borrows too; it can only repay in a later OR, after its interest
 	"B&O loan 4",
-	"B&O repay 2",
+	"B&O interest",
 	// Second OR: both borrowers pay the interest their loans accrue
 	"next OR",
 	"B&O interest",
+	"B&O repay 2",
 	"PRR interest",
 	// Housekeeping commands
 	"Alice cash +50",
@@ -145,8 +146,8 @@ func main() {
 		{"player Carol cash", playerCash(state, "Carol"), 9595}, // -400 IPO -150 IPO +45 div +200 short -100 transfer
 		// Companies: cash, revenue record, loans, market value
 		{"company PRR cash", companyCash(state, "PRR"), 1095}, // 700 cap +500 loans -25 -40 interest -100 repay +60 treasury cut (incremental cap: the corporation collects its own shares' dividends)
-		{"company B&O cash", companyCash(state, "B&O"), 1000}, // 700 cap +120 keep +400 -200 -20 interest
-		{"company C&O cash", companyCash(state, "C&O"), 225},  // 150 cap +150 rev -75 half (pool cut to bank)
+		{"company B&O cash", companyCash(state, "B&O"), 960},  // 700 cap +120 keep +400 -20 -40 interest -200
+		{"company C&O cash", companyCash(state, "C&O"), 255},  // 150 cap +75 half kept +30 treasury shares
 		{"company PRR lastRevenue", companyLastRevenue(state, "PRR"), 200},
 		{"company B&O lastRevenue", companyLastRevenue(state, "B&O"), 120},
 		{"company C&O lastRevenue", companyLastRevenue(state, "C&O"), 150},

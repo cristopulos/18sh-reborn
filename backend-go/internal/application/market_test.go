@@ -179,6 +179,7 @@ func TestIPOFlow(t *testing.T) {
 	}
 
 	// sold shares land in the POOL
+	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 1 PRR @105")
 	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
 		t.Errorf("expected 1 sold share in the bank pool, got %d", pool)
@@ -279,6 +280,7 @@ func TestEndOfSRMarketAdjustments(t *testing.T) {
 	tc.Execute("Alice buys 6 PRR @50 from PRR")
 	tc.Execute("Bob buys 4 PRR @50 from PRR")
 	tc.Assert().CompanyCash("PRR", 500) // incremental capitalization at par
+	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 2 PRR @50")
 
 	// End of SR (SR→OR, i.e. `next OR`): not sold out (8 < 10); 2 sold pool
@@ -360,11 +362,12 @@ func TestEndOfSRPoolFloorAtAcquisition(t *testing.T) {
 	tc.Execute("PRR par 50")
 	tc.Execute("PRR float 0 10")
 
-	// All 10 shares sold into the pool → 20 left: col 8 → absorbed at col 1 (0a).
+	// 8 shares sold into the pool (Bob must keep the certificate) → 16 left: col 8 → absorbed at col 1 (0a).
 	tc.Execute("Alice buys 6 PRR @50 from PRR")
 	tc.Execute("Bob buys 4 PRR @50 from PRR")
+	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 6 PRR @50")
-	tc.Execute("Bob sells 4 PRR @50")
+	tc.Execute("Bob sells 2 PRR @50")
 	tc.Execute("next OR")
 
 	comp := tc.State().Companies["PRR"]

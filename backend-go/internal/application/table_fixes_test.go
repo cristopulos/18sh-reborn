@@ -60,6 +60,7 @@ func TestBuyFromPoolSource(t *testing.T) {
 	tc.Execute("Alice buys 4 PRR @100 from PRR")
 	tc.Execute("Bob buys 3 PRR @100 from PRR")
 
+	tc.SeasonCompany("PRR")
 	if !tc.ExecuteSilent("Alice sells 1 PRR @100") {
 		t.Fatalf("sell to the pool failed")
 	}
@@ -89,6 +90,7 @@ func TestDefaultBuyTargetsTheBank(t *testing.T) {
 	tc.Execute("Alice buys 4 PRR @100 from PRR")
 	tc.Execute("Bob buys 3 PRR @100 from PRR")
 
+	tc.SeasonCompany("PRR")
 	if !tc.ExecuteSilent("Alice sells 1 PRR @100") {
 		t.Fatalf("sell to the pool failed")
 	}

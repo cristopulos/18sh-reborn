@@ -10,7 +10,6 @@ package application
 
 import (
 	"fmt"
-	"sort"
 
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
@@ -276,6 +275,12 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		return ""
 	}
 
+	if rules.MAEnabled {
+		if msg := gs.usaSaleRestriction(seller, comp, count); msg != "" {
+			return msg
+		}
+	}
+
 	// 1830: no selling in the first stock round.
 	if rules.Market.NoSaleFirstSR && gs.state.Round == game.RoundSR && gs.state.RoundNumber == 1 {
 		return fmt.Sprintf("%s: no share sales in the first stock round", rules.Variant)
@@ -310,6 +315,113 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 	}
 
 	return ""
+}
+
+// usaSaleRestriction applies the 18USA §11.1 sale rules.
+func (gs *GameService) usaSaleRestriction(seller string, comp *entity.Company, count int) string {
+	if _, isPlayer := gs.state.Players[seller]; !isPlayer {
+		return "Only players can sell shares"
+	}
+	if gs.formedThisRound(comp.Name) {
+		return fmt.Sprintf("%s was formed this stock round — its shares cannot be sold until the next one", comp.Name)
+	}
+	cert := game.PresidentCertShares(comp.ShareSize)
+	if comp.President != seller || gs.state.GetSharesHeld(seller, comp.Name)-count >= cert {
+		return ""
+	}
+	// The president's certificate never enters the open market: somebody else
+	// must be able to take it over first.
+	for name := range gs.state.Players {
+		if name != seller && gs.state.GetSharesHeld(name, comp.Name) >= cert {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s cannot sell the president's certificate of %s — no other player holds %d shares", seller, comp.Name, cert)
+}
+
+// usaPurchaseRestriction applies the 18USA §11.3/§11.7 purchase rules that do
+// not depend on the buyer's holdings.
+func (gs *GameService) usaPurchaseRestriction(buyer string, comp *entity.Company, source string, count int) string {
+	if gs.onLiquidationOrAcquisition(comp) {
+		return fmt.Sprintf("%s is in liquidation or acquisition — its shares cannot be bought", comp.Name)
+	}
+	if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
+		if buyer != comp.Name {
+			return "Companies may never hold shares of other companies"
+		}
+		if source == comp.Name {
+			return fmt.Sprintf("%s can only buy its own shares from the open market", buyer)
+		}
+		return ""
+	}
+	if comp.ShareSize == 2 && gs.state.GetSharesHeld(buyer, comp.Name)+count != 2 {
+		return fmt.Sprintf("%s is a 2-share corporation — both shares are sold together as the president's certificate", comp.Name)
+	}
+	return ""
+}
+
+func formedKey(company string) string { return "formed|" + company }
+
+// formedThisRound reports whether the company was parred in the current stock
+// round.
+func (gs *GameService) formedThisRound(company string) bool {
+	return gs.state.Round == game.RoundSR && gs.state.SaleBundles[formedKey(company)] == gs.roundToken()
+}
+
+// setToken identifies the current round including its place in the OR set
+// ("OR2.1", "MA2.1").
+func (gs *GameService) setToken() string {
+	return fmt.Sprintf("%s.%d", gs.roundToken(), gs.state.ORNumber)
+}
+
+func loanKey(company string) string { return "loan|" + company }
+
+// noteLoanTaken remembers a loan drawn during an operating round: it bars the
+// company from repaying loans in that round (§12.9).
+func (gs *GameService) noteLoanTaken(company string) {
+	if gs.state.Round == game.RoundOR {
+		gs.state.SaleBundles[loanKey(company)] = gs.setToken()
+	}
+}
+
+func restructureKey(company string) string { return "restructured|" + company }
+
+// restructureBan returns why a company may not convert or merge now, or "".
+// Only white-area companies act, once per M&A round (§14.1).
+func (gs *GameService) restructureBan(comp *entity.Company) string {
+	if gs.onLiquidationOrAcquisition(comp) {
+		return fmt.Sprintf("%s is in liquidation or acquisition — it cannot convert or merge", comp.Name)
+	}
+	if gs.state.SaleBundles[restructureKey(comp.Name)] == gs.setToken() {
+		return fmt.Sprintf("%s already converted or merged this M&A round", comp.Name)
+	}
+	return ""
+}
+
+// netPositions closes shorts against long holdings: a player can never hold
+// both in one company (§6.2).
+func (gs *GameService) netPositions(company string) []string {
+	var effects []string
+	for _, name := range gs.state.ClockwiseFrom("") {
+		n := min(gs.state.GetSharesHeld(name, company), gs.state.GetShortCountFor(name, company))
+		if n <= 0 {
+			continue
+		}
+		gs.state.AddShares(name, company, -n)
+		gs.state.AddShort(name, company, -n)
+		effects = append(effects, fmt.Sprintf("%s closes %d %s short with held shares", name, n, company))
+	}
+	return effects
+}
+
+// cancelMarketShorts returns matching share/short pairs in the open market to
+// the short stack (§15).
+func (gs *GameService) cancelMarketShorts(company string) {
+	n := min(gs.state.GetPoolShares(company), gs.state.GetShortCountFor(game.PoolOwner, company))
+	if n > 0 && gs.rules().MAEnabled {
+		gs.state.AddShares(game.PoolOwner, company, -n)
+		gs.state.AddShort(game.PoolOwner, company, -n)
+	}
 }
 
 // applySaleMarketMovement moves the price after a sale (1830 per-share drop,
@@ -415,8 +527,7 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 }
 
 // floatCertShares returns the number of shares a president must hold to float
-// a FloatByCert corporation (18USA): 1 share for 2-share corps, 2 shares for
-// 5- and 10-share corps.
+// a FloatByCert corporation (18USA): the 2-share president certificate.
 func floatCertShares(shareSize int) int {
 	return game.PresidentCertShares(shareSize)
 }
@@ -426,8 +537,7 @@ func floatCertShares(shareSize int) int {
 // ---------------------------------------------------------------------------
 
 // endOfStockRound applies the profile's end-of-SR market adjustments. The
-// effect order is price-descending for 1846 and company-name ascending for the
-// other variants.
+// companies are processed in operating order.
 func (gs *GameService) endOfStockRound() []string {
 	rules := gs.rules()
 	ops := rules.Ops()
@@ -439,12 +549,8 @@ func (gs *GameService) endOfStockRound() []string {
 	for name := range gs.state.Companies {
 		names = append(names, name)
 	}
-	sort.Strings(names)
-	if rules.Market.PriceOrderAtSREnd {
-		sort.SliceStable(names, func(i, j int) bool {
-			return gs.state.Companies[names[i]].Value > gs.state.Companies[names[j]].Value
-		})
-	}
+	// Operating order, so equal prices after the adjustment keep their rank.
+	gs.state.SortByOperatingOrder(names)
 
 	var effects []string
 	for _, name := range names {

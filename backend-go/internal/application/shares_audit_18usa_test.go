@@ -23,8 +23,7 @@ func TestSoldOutBumpSkipsTwoShareCorporations(t *testing.T) {
 	tc.Execute("player Bob 5000")
 
 	tc.Execute("B&O par 100 2")
-	tc.Execute("Alice buys 1 B&O @100 from B&O")
-	tc.Execute("Bob buys 1 B&O @100 from B&O") // 2 of 2 = 100% player-held
+	tc.Execute("Alice buys 2 B&O @100 from B&O")
 
 	if held := tc.State().GetTotalSharesHeld("B&O"); held != 2 {
 		t.Fatalf("2-share corporation fully held: got %d shares", held)
@@ -182,6 +181,7 @@ func TestShortMintsBorrowedPoolShare(t *testing.T) {
 
 	tc.Execute("PRR par 100")
 	tc.State().Companies["PRR"].Operated = true
+	tc.State().Companies["PRR"].Floated = true
 
 	// Short: the borrowed share lands in the bank pool; the company is not
 	// involved (no treasury sale, no capitalization).
@@ -199,12 +199,12 @@ func TestShortMintsBorrowedPoolShare(t *testing.T) {
 		t.Errorf("mint must be footnoted, got %v", res.Effects)
 	}
 
-	// Cover: consumes the borrowed pool share; treasury and company cash are
+	// Market cover: consumes the borrowed pool share; treasury and company cash are
 	// untouched — the cover money goes to the bank. F17 (§11.2) moves the cover
 	// to the next stock round, because a short counts as a sale.
 	tc.Execute("next SR")
 	cashBefore := tc.State().Companies["PRR"].Cash
-	res = buyResult(t, "Alice buys 1 PRR @100 from PRR", tc)
+	res = buyResult(t, "Alice buys 1 PRR @100", tc)
 	if !strings.Contains(res.Message, "covers 1 PRR") {
 		t.Errorf("full cover must be the message, got %q", res.Message)
 	}
@@ -219,19 +219,23 @@ func TestShortMintsBorrowedPoolShare(t *testing.T) {
 	}
 	tc.Assert().PlayerShorts("ALICE", "PRR", 0).PlayerShares("ALICE", "PRR", 0)
 
-	// Legacy deficit: a short without a minted pool counterpart draws its
-	// cover from the treasury (the pre-H8b source flow).
+	// Company cover (§11.3): the treasury sells and is paid; the borrowed
+	// share stays in the market.
 	tc.Execute("player Bob 5000")
-	tc.State().AddShort("BOB", "PRR", 1)
+	tc.Execute("Bob short 1 PRR @100")
+	tc.Execute("next SR")
 	res = buyResult(t, "Bob buys 1 PRR @100 from PRR", tc)
 	if !res.Success {
-		t.Fatalf("legacy cover failed: %s", res.Message)
+		t.Fatalf("company cover failed: %s", res.Message)
 	}
 	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 9 {
-		t.Errorf("legacy deficit cover draws from the treasury, got %d", held)
+		t.Errorf("company cover draws from the treasury, got %d", held)
+	}
+	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
+		t.Errorf("the borrowed share stays in the market, got %d", pool)
 	}
 	if cash := tc.State().Companies["PRR"].Cash; cash != 100 {
-		t.Errorf("legacy deficit cover capitalizes the company, got %d", cash)
+		t.Errorf("company cover capitalizes the company, got %d", cash)
 	}
 }
 
@@ -249,7 +253,10 @@ func TestBankShortsCloseAtStockRoundStart(t *testing.T) {
 	tc.State().Companies["PRR"].Operated = true
 	tc.Execute("Carol short 2 PRR @100")
 
-	// A removed player's shorts move to the bank pool.
+	// Alice buys the borrowed shares, so the shorts have no match in the
+	// market once Carol leaves and they move to the bank.
+	tc.State().Companies["PRR"].Floated = true
+	tc.Execute("Alice buys 2 PRR @100")
 	tc.Execute("remove Carol")
 	tc.Assert().
 		PlayerShorts("CAROL", "PRR", 0).
@@ -291,13 +298,19 @@ func TestPresidencyTransferRequiresPresidentCertificate(t *testing.T) {
 	tc.Execute("Alice buys 2 PRR @100 from PRR") // president certificate
 	tc.Execute("Bob buys 1 PRR @100 from PRR")
 
-	tc.Execute("Alice sells 2 PRR @100") // Alice 0, Bob 1 (10%)
+	tc.SeasonCompany("PRR")
+	// Bob's single share cannot take the certificate over, so Alice may not
+	// put it in the open market (§11.1).
+	if tc.ExecuteSilent("Alice sells 2 PRR @100") {
+		t.Fatal("the president's certificate must not be sellable to the market")
+	}
 	tc.Assert().
-		PlayerShares("ALICE", "PRR", 0).
-		President("PRR", "ALICE") // 1 share is below the 2-share certificate
+		PlayerShares("ALICE", "PRR", 2).
+		President("PRR", "ALICE")
 
-	// Once Bob also holds the certificate the seat transfers.
+	// Once Bob also holds two shares the seat can transfer.
 	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice sells 2 PRR @100")
 	tc.Assert().President("PRR", "BOB")
 }
 
@@ -325,9 +338,9 @@ func TestVacantPresidencyRequiresCertificate(t *testing.T) {
 	tc.Execute("Bob buys 1 B&O @100 from B&O")
 	tc.Assert().President("B&O", "BOB")
 
-	// 2-share: 1 share (50%).
+	// 2-share: both shares (100%).
 	tc.Execute("C&O par 100 2")
-	tc.Execute("Carol buys 1 C&O @100 from C&O")
+	tc.Execute("Carol buys 2 C&O @100 from C&O")
 	tc.Assert().President("C&O", "CAROL")
 }
 

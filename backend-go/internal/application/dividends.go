@@ -17,6 +17,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	company := strings.ToUpper(getString(params, "company"))
 	totalAmount := getInt(params, "amount")
 	isHalf := getBool(params, "isHalf")
+	if totalAmount < 0 {
+		return game.NewResult(false, "Dividends cannot be negative", false)
+	}
 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
@@ -41,12 +44,8 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	if isHalf {
 		half := gs.distributeDividends(company, shareAmount, true)
 		// F2: the company funds only what leaves it — the kept half and any
-		// unissued/treasury cut stay in the treasury; short collections land
-		// in the company cash (they are the offsetting side of the payout).
+		// treasury cut stay in the treasury.
 		comp.AdjustCash(-half.playerCost)
-		if half.collected != 0 {
-			comp.AdjustCash(half.collected)
-		}
 		perShare = shareAmount / comp.ShareSize
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, half.details...)
@@ -55,20 +54,19 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 		// Every dividend decision moves the price; the distributed half is the
 		// comparison amount (same as `revenue … half` in payRevenue).
 		gs.applyDividendMovement(comp, shareAmount, res)
+		gs.settleShorters(res, comp, half.shorters)
 		return res
 	}
 
 	perShare = totalAmount / comp.ShareSize
 	full := gs.distributeDividends(company, totalAmount, true)
 	comp.AdjustCash(-full.playerCost)
-	if full.collected != 0 {
-		comp.AdjustCash(full.collected)
-	}
 	details = full.details
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
 	// Every dividend decision moves the price (same as `revenue … dividend`).
 	gs.applyDividendMovement(comp, totalAmount, res)
+	gs.settleShorters(res, comp, full.shorters)
 	return res
 }
 
@@ -88,6 +86,9 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	amount := getInt(params, "amount")
 	decision := getString(params, "decision")
+	if amount < 0 {
+		return game.NewResult(false, "Revenue cannot be negative", false)
+	}
 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
@@ -113,41 +114,37 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 	case "dividend", "div", "d":
 		// Full dividend: the revenue enters the company cash and the holders
 		// are paid out of it (bank-funded — the company nets zero plus its
-		// own treasury cut and any short collections, engine step/dividend.rb
-		// with :incremental capitalization).
+		// own treasury cut, engine step/dividend.rb with :incremental
+		// capitalization).
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(amount)  // Company earns revenue
 		comp.AdjustCash(-amount) // …and passes it on to the holders
 		perShare := amount / comp.ShareSize
 		split := gs.distributeDividends(company, amount, true)
-		if split.collected != 0 {
-			comp.AdjustCash(split.collected)
-		}
 		details = split.details
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share)", company, amount, perShare), true)
 		res.Effects = details
 		gs.applyDividendMovement(comp, amount, res)
+		gs.settleShorters(res, comp, split.shorters)
 		return res
 
 	case "half", "halfdividend", "halfdiv":
-		// Half dividend - split per the variant, rest distributed. The
-		// retained formula (1846/18USA: floor(revenue/2/size)×size, exact half
-		// for 2-share corporations) IS the total company retention, so the
-		// treasury cut is not paid separately.
+		// Half dividend - split per the variant, rest distributed. 18USA pays
+		// treasury shares like any other holder (§12.5); the 1846 retained
+		// formula is the company's whole share, so no cut is added there.
+		payTreasury := gs.rules().Market.DividendRule == game.DividendRuleUSATiers
 		companyShare, shareAmount := gs.splitHalfDividend(amount, comp.ShareSize)
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(companyShare)
-		split := gs.distributeDividends(company, shareAmount, false)
-		if split.collected != 0 {
-			comp.AdjustCash(split.collected)
-		}
+		split := gs.distributeDividends(company, shareAmount, payTreasury)
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, split.details...)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (half dividend)", company, amount), true)
 		res.Effects = details
 		gs.applyDividendMovement(comp, shareAmount, res)
+		gs.settleShorters(res, comp, split.shorters)
 		return res
 
 	default:
@@ -200,7 +197,7 @@ type dividendSplit struct {
 	details     []string // human-readable payout lines
 	playerCost  int      // paid out to players/companies other than the declarer
 	treasuryCut int      // paid back to the declarer itself (its own shares)
-	collected   int      // short-position payments received from shorters
+	shorters    []string // players who paid the bank on a short position
 }
 
 func (gs *GameService) distributeDividends(company string, totalAmount int, payTreasury bool) dividendSplit {
@@ -233,15 +230,12 @@ func (gs *GameService) distributeDividends(company string, totalAmount int, payT
 		}
 	}
 
-	// Short positions pay the per-share amount out of the shorter's pocket
-	// (the direction is the reverse of holding); the declaring company
-	// receives the collections instead of the money vanishing.
+	// Short positions pay the per-share amount to the BANK (§12.5).
 	for _, sh := range gs.state.Shorts {
 		if sh.Company == company && sh.Count > 0 {
-			payment := -perShare * sh.Count
-			if line, ok := gs.payoutOwner(sh.Owner, payment); ok {
+			if line, ok := gs.payoutOwner(sh.Owner, -perShare*sh.Count); ok {
 				split.details = append(split.details, line)
-				split.collected += -payment
+				split.shorters = append(split.shorters, sh.Owner)
 			}
 		}
 	}

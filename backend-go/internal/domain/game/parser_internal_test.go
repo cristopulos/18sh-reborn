@@ -12,9 +12,7 @@ func TestParseCommandPlayerCash(t *testing.T) {
 		cash  int
 	}{
 		{"player Alice 600", 600},
-		{"player Alice 600xyz", 0}, // not 600 — the numeric value is rejected
-		{"player Alice $600", 0},   // currency decoration never parsed
-		{"player Alice 1,000", 0},  // separators are not numeric input
+		{"player Alice -5", -5},
 	}
 
 	for _, tc := range cases {
@@ -27,6 +25,20 @@ func TestParseCommandPlayerCash(t *testing.T) {
 		}
 		if got := cmd.Params["cash"]; got != tc.cash {
 			t.Errorf("ParseCommand(%q): cash = %v, want %d", tc.input, got, tc.cash)
+		}
+	}
+}
+
+// TestMalformedNumbersAreInvalid: a typo is reported, never run as a zero.
+func TestMalformedNumbersAreInvalid(t *testing.T) {
+	for _, input := range []string{
+		"player Alice 600xyz", "player Alice $600", "player Alice 1,000",
+		"UP revenue 1OO dividend", "UP loan x", "A buys 1 UP @5O",
+		"A buys 1 UP 1OO from UP", "C short 1 UP 100",
+	} {
+		cmd, _ := ParseCommand(input)
+		if cmd == nil || cmd.Type != CmdInvalid {
+			t.Errorf("ParseCommand(%q) = %+v, want CmdInvalid", input, cmd)
 		}
 	}
 }

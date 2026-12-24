@@ -27,19 +27,18 @@ func Test18USAConversionSharesOwnedByCompany(t *testing.T) {
 
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 2")
-	tc.Execute("Alice buys 1 PRR @100 from PRR")
-	tc.Execute("Bob buys 1 PRR @100 from PRR")
+	tc.Execute("Alice buys 2 PRR @100 from PRR")
 
 	tc.Execute("next MA")
 	tc.Execute("PRR convert")
 
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
-		t.Fatalf("conversion must leave the 2 new 20%% shares with the company, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 3 {
+		t.Fatalf("conversion must leave the 3 new 20%% shares with the company, got %d", held)
 	}
 	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
 		t.Errorf("conversion must not put shares in the bank pool, got %d", pool)
 	}
-	if avail := tc.State().GetAvailableShares("PRR"); avail != 2 {
+	if avail := tc.State().GetAvailableShares("PRR"); avail != 3 {
 		t.Errorf("company-held shares must be buyable, available = %d", avail)
 	}
 
@@ -53,9 +52,9 @@ func Test18USAConversionSharesOwnedByCompany(t *testing.T) {
 	}
 	tc.Assert().
 		PlayerShares("CAROL", "PRR", 1).
-		CompanyCash("PRR", 2*100+100-50) // the two 2-share par purchases + this one, − $50 mandatory station token (§14.1.1)
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 1 {
-		t.Errorf("company-held shares after the buy: want 1, got %d", held)
+		CompanyCash("PRR", 2*100+100-50) // the president certificate + this one, − $50 mandatory station token (§14.1.1)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
+		t.Errorf("company-held shares after the buy: want 2, got %d", held)
 	}
 }
 

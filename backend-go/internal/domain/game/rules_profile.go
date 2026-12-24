@@ -179,7 +179,7 @@ type FloatRules struct {
 	AutoFloatOnBuy bool `json:"autoFloatOnBuy,omitempty"`
 	// FloatByCert floats when the PRESIDENT's player-held count reaches the
 	// corporation's president-certificate size instead of the raw Percent
-	// (18USA incremental: 2 shares for 5/10-share corps, 1 for 2-share).
+	// (18USA incremental: 2 shares).
 	FloatByCert bool `json:"floatByCert,omitempty"`
 }
 
@@ -672,6 +672,7 @@ func Profile18USA() RulesProfile {
 			SaleMode:             SaleModeNone, // 18USA: no price movement from SR sales
 			SaleDropPerShare:     0,
 			SaleDropPerBlock:     0,
+			NoRebuySameSR:        true, // §11.3
 			EndOfSRSoldOutSpaces: 1,
 			PoolShareDropSpaces:  -2,
 			PoolDropsAtSREnd:     true,
@@ -684,7 +685,7 @@ func Profile18USA() RulesProfile {
 			// (float_percent 20, max_ownership 100 for 2-share)".
 			//
 			// 18USA floats when the PRESIDENT reaches the president-certificate
-			// size (2 shares for 5/10-share corps, 1 for 2-share), i.e. on the
+			// size (always 2 shares), i.e. on the
 			// presidential certificate purchase, not at a raw player-held
 			// percentage. Percent 20 is kept for documentation/compatibility.
 			// Simplification: real 18USA corporations START 2-share; the
@@ -700,9 +701,8 @@ func Profile18USA() RulesProfile {
 			// 18USA inherits g_1817's CERT_LIMIT_INCLUDES_PRIVATES = false:
 			// player-owned privates are exempt from the certificate limit.
 			PrivatesCount: false,
-			// Documentation only: the president certificate covers 2 shares for
-			// 5/10-share corporations (40% / 20%) and 1 share for a 2-share
-			// corporation — see PresidentCertShares.
+			// Documentation only: the president certificate always covers 2
+			// shares — see PresidentCertShares.
 			PresidentCertShares: 2,
 		},
 		Presidency: PresidencyRules{

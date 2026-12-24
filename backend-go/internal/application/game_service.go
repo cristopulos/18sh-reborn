@@ -312,6 +312,8 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return res
 	}
 	switch cmd.Type {
+	case game.CmdInvalid:
+		return game.NewResult(false, "Invalid command: "+getString(cmd.Params, "error"), false)
 	case game.CmdAddPlayer:
 		return gs.addPlayer(cmd.Params)
 	case game.CmdRemovePlayer:
@@ -493,6 +495,10 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Company %s already exists", name), false)
 	}
 
+	if msg := gs.companyNameTaken(name); msg != "" {
+		return game.NewResult(false, msg, false)
+	}
+
 	if gs.rules().Market.Active() {
 		return game.NewResult(false, fmt.Sprintf("%s must set a par first (use: %s par <amount>)", name, name), false)
 	}
@@ -521,6 +527,18 @@ func (gs *GameService) addCompany(params map[string]interface{}) *game.Result {
 	res.Effects = append(res.Effects, lockEffects...)
 	res.Effects = append(res.Effects, colorEffects...)
 	return res
+}
+
+// companyNameTaken rejects company names that would be confused with another
+// share owner: players and the bank.
+func (gs *GameService) companyNameTaken(name string) string {
+	if _, exists := gs.state.Players[name]; exists {
+		return fmt.Sprintf("%s is already a player", name)
+	}
+	if name == game.PoolOwner || name == "BANK" {
+		return name + " is a reserved owner name"
+	}
+	return ""
 }
 
 // floatCompanyMarket handles the compatibility `float 0 [size]` command in
@@ -657,6 +675,9 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
+	if value < 0 {
+		return game.NewResult(false, "Value cannot be negative", false)
+	}
 
 	// Manual override (user ruling 2026-11-29): the table is the authority
 	// when the tracker's logic and the game disagree, so the price is always
@@ -751,10 +772,6 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		}
 	}
 
-	// F1: setting a par is a game action — freeze the variant (the roster lock
-	// stays tied to trading so the roster can still be completed).
-	gs.state.LockVariant()
-
 	plannedSize := rules.Presets.DefaultShareSize
 	if plannedSize <= 0 {
 		plannedSize = 10
@@ -774,6 +791,11 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	// shell that `undo` could not restore.
 
 	comp, exists := gs.state.Companies[company]
+	if !exists {
+		if msg := gs.companyNameTaken(company); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+	}
 	reopened := exists && comp.Status == game.CompanyStatusLiquidated
 	newCorporation := !exists || reopened
 	// A repeated par that would change nothing is a no-op: the command must not
@@ -800,6 +822,15 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 			"%s is already a %d-share corporation — re-par cannot change the size (use: %s float 0 %d before shares are sold, or M&A conversion)",
 			company, comp.ShareSize, company, size), false)
 	}
+	if !newCorporation && (comp.Floated || gs.sharesSold(company)) {
+		return game.NewResult(false, fmt.Sprintf(
+			"%s is already trading — its par cannot change (use: %s value <price> to correct the price)", company, company), false)
+	}
+
+	// F1: setting a par is a game action — freeze the variant (the roster lock
+	// stays tied to trading so the roster can still be completed).
+	gs.state.LockVariant()
+
 	var lockEffects []string
 	if reopened {
 		// A liquidated corporation can start over at a fresh par. Re-open the
@@ -834,9 +865,7 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		//     releases shareSize × par into the treasury.
 		//   - Incremental variants capitalize through the IPO channel: 1846
 		//     floats on the president certificate (20%), 18USA when the
-		//     president reaches the certificate size (2 shares for 5/10-share
-		//     corporations, 1 for 2-share; float_percent 20 per
-		//     18usa-constants.md line 69).
+		//     president holds the 2-share president certificate.
 		//   - The real stock round records one combined par+buy step; the
 		//     tracker records par first, then the (automatic) president buy.
 		shareSize := plannedSize
@@ -844,6 +873,9 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		gs.state.AddCompany(comp)
 		gs.state.IssueInitialShares(comp)
 		lockEffects = gs.lockRoster()
+		if gs.state.Round == game.RoundSR {
+			gs.state.SaleBundles[formedKey(company)] = gs.roundToken()
+		}
 	}
 	gs.setMarketPos(comp, idx)
 	comp.Par = par
@@ -973,6 +1005,9 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 	if count <= 0 {
 		return game.NewResult(false, "Loan count must be positive", false)
 	}
+	if comp.Status == game.CompanyStatusLiquidated || comp.Status == game.CompanyStatusRed {
+		return game.NewResult(false, fmt.Sprintf("%s is in liquidation — it cannot take loans", company), false)
+	}
 
 	maxLoans := gs.state.MaxLoansFor(company)
 	if comp.Loans+count > maxLoans {
@@ -998,6 +1033,7 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 	gs.state.LoansTaken += count
 	comp.AdjustCash(game.LoanValue * count)
 	comp.InterestDue += accrued
+	gs.noteLoanTaken(company)
 	gs.state.RefreshLoanState()
 
 	res := game.NewResult(true, fmt.Sprintf("%s takes %d %s (+$%d)",
@@ -1035,14 +1071,14 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay %d %s (has $%d)", company, cost, count, plural(count, "loan", "loans"), comp.Cash), false)
 	}
 
-	// Repaying during the OR lowers the count the frozen rate is charged on, so
-	// the round's due drops by one frozen-rate share per repaid loan (never
-	// below zero). Outside an OR the due is untouched — it is rebuilt at the
-	// next OR start.
+	// §12.8/§12.9: interest is paid on every loan before any is repaid, and a
+	// company that borrowed this operating round cannot repay at all.
 	if gs.state.Round == game.RoundOR {
-		comp.InterestDue -= gs.state.FrozenInterestRate() * count
-		if comp.InterestDue < 0 {
-			comp.InterestDue = 0
+		if gs.state.SaleBundles[loanKey(company)] == gs.setToken() {
+			return game.NewResult(false, fmt.Sprintf("%s took a loan this operating round — it cannot repay loans until the next one", company), false)
+		}
+		if comp.InterestDue > 0 {
+			return game.NewResult(false, fmt.Sprintf("%s must pay its $%d interest before repaying loans", company, comp.InterestDue), false)
 		}
 	}
 
@@ -1084,7 +1120,8 @@ func (gs *GameService) settleInterestDue(comp *entity.Company) (effects []string
 			break
 		}
 		effects = append(effects, line)
-		due = rate * comp.Loans
+		// The new loan owes interest too; unpaid earlier interest stays due.
+		due += rate
 		comp.InterestDue = due
 	}
 
@@ -1096,17 +1133,15 @@ func (gs *GameService) settleInterestDue(comp *entity.Company) (effects []string
 
 	// Interest failure (T2): force RED, hand the treasury to the president and
 	// charge the full amount to them personally.
-	handover := comp.Cash
-	comp.Cash = 0
 	comp.InterestDue = 0
 	effects = append(effects, gs.forceLiquidation(comp)...)
 
-	president := gs.presidentFor(comp.Name)
-	if president != "" && handover > 0 {
-		gs.state.Players[president].AdjustCash(handover)
-		effects = append(effects, fmt.Sprintf("%s receives $%d remaining treasury", president, handover))
+	if president := gs.state.Players[comp.President]; president != nil && comp.Cash > 0 {
+		president.AdjustCash(comp.Cash)
+		effects = append(effects, fmt.Sprintf("%s receives $%d remaining treasury", president.Name, comp.Cash))
+		comp.Cash = 0
 	}
-	effects = append(effects, gs.coverLiquidationDeficit(comp.Name, due)...)
+	effects = append(effects, gs.coverLiquidationDeficit(comp, due, true)...)
 
 	if line, endEffects := gs.checkBankruptcyEnd(); line != "" {
 		effects = append(effects, line)
@@ -1181,13 +1216,17 @@ func (gs *GameService) refreshInterest() []string {
 			comp.InterestDue = 0
 			continue
 		}
-		if comp.Loans > 0 {
-			comp.InterestDue = rate * comp.Loans
-			effects = append(effects, fmt.Sprintf("%s owes $%d interest (%d %s @ $%d)",
-				name, comp.InterestDue, comp.Loans, plural(comp.Loans, "loan", "loans"), rate))
-			continue
+		// Interest left unpaid in an earlier OR stays due.
+		overdue := comp.InterestDue
+		comp.InterestDue += rate * comp.Loans
+		if comp.InterestDue > 0 {
+			line := fmt.Sprintf("%s owes $%d interest (%d %s @ $%d)",
+				name, comp.InterestDue, comp.Loans, plural(comp.Loans, "loan", "loans"), rate)
+			if overdue > 0 {
+				line += fmt.Sprintf(" including $%d unpaid", overdue)
+			}
+			effects = append(effects, line)
 		}
-		comp.InterestDue = 0
 	}
 	return effects
 }
@@ -1212,8 +1251,8 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 }
 
 // computeScores returns each player's net worth: cash + share value − short
-// liability + private face value. Company-held assets count for nothing (they
-// belong to the corporation, not to a player).
+// liability + the face value of open privates (18USA privates are worth nothing,
+// §16). Company-held assets count for nothing.
 func (gs *GameService) computeScores() map[string]int {
 	scores := make(map[string]int, len(gs.state.Players))
 
@@ -1236,7 +1275,7 @@ func (gs *GameService) computeScores() map[string]int {
 			}
 		}
 		for _, private := range gs.state.Privates {
-			if private.Owner == name {
+			if private.Owner == name && !private.Closed && !gs.rules().MAEnabled {
 				worth += private.FaceValue
 			}
 		}
@@ -1286,52 +1325,21 @@ func (gs *GameService) finishGame(reason string) (string, []string) {
 	return line, effects
 }
 
-// reorderForOperatingOrder sets the M&A acting order to the operating order:
-// descending by the value of the corporation each player presides over; ties
-// keep the previous order.
-//
-// Simplification (documented): the tracker has no float-order metadata, so the
-// previous turn order breaks ties instead of a true float order.
-func (gs *GameService) reorderForOperatingOrder() []string {
-	base := make([]string, 0, len(gs.state.Players))
-	seen := make(map[string]bool, len(gs.state.Players))
-	for _, name := range gs.state.TurnOrder {
-		if _, ok := gs.state.Players[name]; ok && !seen[name] {
-			base = append(base, name)
-			seen[name] = true
+// maActingOrder reports the M&A acting order: the floated corporations in
+// operating order. It never touches TurnOrder — the seats around the table stay
+// put for the next stock round.
+func (gs *GameService) maActingOrder() []string {
+	var names []string
+	for name, comp := range gs.state.Companies {
+		if comp.Floated && !gs.onLiquidationOrAcquisition(comp) {
+			names = append(names, name)
 		}
 	}
-	missing := make([]string, 0)
-	for name := range gs.state.Players {
-		if !seen[name] {
-			missing = append(missing, name)
-		}
-	}
-	sort.Strings(missing)
-	base = append(base, missing...)
-
-	operatingValue := func(player string) int {
-		best := 0
-		for _, comp := range gs.state.Companies {
-			if comp.President == player && comp.Value > best {
-				best = comp.Value
-			}
-		}
-		return best
-	}
-
-	sort.SliceStable(base, func(i, j int) bool {
-		return operatingValue(base[i]) > operatingValue(base[j])
-	})
-
-	gs.state.TurnOrder = base
-	if len(base) > 0 && gs.state.PriorityDeal == "" {
-		gs.state.PriorityDeal = base[0]
-	}
-	if len(base) == 0 {
+	if len(names) == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("M&A acting order: %s", strings.Join(base, " → "))}
+	gs.state.SortByOperatingOrder(names)
+	return []string{fmt.Sprintf("M&A acting order: %s", strings.Join(names, " → "))}
 }
 
 func (gs *GameService) setIncome(params map[string]interface{}) *game.Result {
@@ -1380,6 +1388,17 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		return res
 	}
 
+	// Reject before locking: a refused transition must change nothing.
+	switch roundType {
+	case game.RoundOR, game.RoundSR:
+	case game.RoundMA:
+		if !gs.rules().MAEnabled {
+			return game.NewResult(false, "M&A rounds are only available in 18USA", false)
+		}
+	default:
+		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR or MA)", roundType), false)
+	}
+
 	lockEffects := gs.lockRoster()
 
 	switch roundType {
@@ -1392,10 +1411,10 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		srEndEffects := gs.endOfStockRoundTransition()
 
 		// OR transition: pay player + company income exactly once per transition.
-		// OR→OR advances the OR counter; SR→OR starts the round's first OR (already 1).
+		// OR→OR and OR→MA→OR advance the OR counter; SR→OR starts the round's first OR (already 1).
 		incomeDetails := gs.payIncome()
 
-		if gs.state.Round == game.RoundOR {
+		if gs.state.Round == game.RoundOR || (gs.state.Round == game.RoundMA && gs.state.MAAfterOR) {
 			gs.state.ORNumber++
 		}
 		gs.state.Round = game.RoundOR
@@ -1461,23 +1480,27 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	case game.RoundMA:
 		// M&A round (18USA): conversions, mergers and friendly sales. The
 		// round/or counters are deliberately untouched.
-		if !gs.rules().MAEnabled {
-			return game.NewResult(false, "M&A rounds are only available in 18USA", false)
-		}
 		// Leaving the SR applies the same end-of-SR market adjustments.
 		srEndEffects := gs.endOfStockRoundTransition()
+		if gs.state.Round != game.RoundMA {
+			gs.state.MAAfterOR = gs.state.Round == game.RoundOR
+		}
 		gs.state.Round = game.RoundMA
-		orderEffects := gs.reorderForOperatingOrder()
+		// A new M&A round: every company may convert or merge once again.
+		for key := range gs.state.SaleBundles {
+			if strings.HasPrefix(key, restructureKey("")) {
+				delete(gs.state.SaleBundles, key)
+			}
+		}
+		orderEffects := gs.maActingOrder()
 
 		msg := "Next MA round"
 		res := game.NewResult(true, msg, true)
 		res.Effects = append(res.Effects, lockEffects...)
 		res.Effects = append(res.Effects, orderEffects...)
 		return attachSREnd(res, srEndEffects)
-
-	default:
-		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR or MA)", roundType), false)
 	}
+	return game.NewResult(false, fmt.Sprintf("Unknown round type: %s", roundType), false)
 }
 
 func (gs *GameService) payIncome() string {
@@ -1698,8 +1721,7 @@ func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 
 // assignPresident gives a vacant presidency to the first buyer of the
 // president certificate. Market variants require the certificate size
-// (`PresidentCertShares`: 2 shares of a 5/10-share corporation, 1 of a
-// 2-share — a plain 1-share buy must not claim the seat). Legacy flow: the
+// (`PresidentCertShares`: 2 shares — a plain 1-share buy must not claim the seat). Legacy flow: the
 // first buyer of at least ShareSize/5 shares (2 of 10, 1 of 5) takes it.
 func (gs *GameService) assignPresident(company, buyer string) []string {
 	comp := gs.state.Companies[company]
@@ -1733,6 +1755,7 @@ func (gs *GameService) refreshCompanyHoldings(company string) []string {
 	if comp == nil {
 		return nil
 	}
+	gs.cancelMarketShorts(company)
 	var effects []string
 	if newPresident, ok := gs.state.MayTransferPresidency(company); ok {
 		old := comp.President

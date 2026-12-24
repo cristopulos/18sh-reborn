@@ -36,6 +36,7 @@ func TestCertCountIncludesPresidentCertCover(t *testing.T) {
 
 	// Shorts are exempt from the cert limit: they add zero certificates.
 	tc.Execute("PRR revenue 0 keep") // operated
+	tc.SeasonCompany("PRR")
 	tc.Execute("Bob sells 2 PRR @100")
 	tc.Execute("Bob short 2 PRR @100")
 	tc.Assert().

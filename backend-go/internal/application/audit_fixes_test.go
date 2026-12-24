@@ -71,6 +71,7 @@ func TestDividendConservesMoney(t *testing.T) {
 
 	// Treasury cut: sell one back to the pool, pay again — the pool share is
 	// withheld (bank keeps nothing), the treasury cut returns to the company.
+	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 1 PRR @100")
 	before = totalCash(tc)
 	tc.Execute("PRR dividends 100")
@@ -139,13 +140,13 @@ func TestBankruptcyKeepsShortLedgerBalanced(t *testing.T) {
 	if !tc.State().Players["ALICE"].Bankrupt {
 		t.Fatal("ALICE should be bankrupt after an uncovered interest failure")
 	}
-	// Her short record moves to POOL with its minted counterpart intact —
-	// deleting only the obligation would leave phantom pool shares.
-	if pool := tc.State().GetPoolShares("B&O"); pool != 2 {
-		t.Errorf("B&O pool: want 2 minted shares, got %d", pool)
+	// §15: her shorts and their minted counterparts meet in the open market
+	// and both return to the short stack.
+	if pool := tc.State().GetPoolShares("B&O"); pool != 0 {
+		t.Errorf("B&O pool: want 0, got %d", pool)
 	}
-	if shorts := tc.State().GetShortCountFor("POOL", "B&O"); shorts != 2 {
-		t.Errorf("B&O POOL shorts: want 2 (Alice's moved), got %d", shorts)
+	if shorts := tc.State().GetShortCountFor("POOL", "B&O"); shorts != 0 {
+		t.Errorf("B&O POOL shorts: want 0, got %d", shorts)
 	}
 }
 
@@ -288,7 +289,8 @@ func TestUnfloatedSkipsSREndMovement(t *testing.T) {
 
 	tc.Execute("PRR par 100")
 	tc.Execute("Alice buys 1 PRR @100 from PRR") // pre-float purchase
-	tc.Execute("Alice sells 1 PRR @100")         // pool 1, still unfloated
+	tc.SeasonCompany("PRR")
+	tc.Execute("Alice sells 1 PRR @100") // pool 1, still unfloated
 
 	res := tc.Service().Execute(mustParse(t, "next OR"))
 	if !res.Success {

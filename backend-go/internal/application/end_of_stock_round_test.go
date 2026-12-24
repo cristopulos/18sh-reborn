@@ -64,7 +64,8 @@ func TestEndOfSRDropAtORTansition(t *testing.T) {
 	tc.Execute("Alice buys 6 PRR @50 from PRR") // 60% ownership cap
 	tc.Execute("Bob buys 4 PRR @50 from PRR")
 	tc.Execute("Alice buys 6 B&O @50 from B&O") // 4 B&O shares stay in the company treasury
-	tc.Execute("Alice sells 2 PRR @50")         // 2 sold shares, price unmoved (SaleModeNone)
+	tc.SeasonCompany("PRR")
+	tc.Execute("Alice sells 2 PRR @50") // 2 sold shares, price unmoved (SaleModeNone)
 	// B&O keeps a low revenue → 1 column left → $48, sitting between its old
 	// price and PRR's post-drop price.
 	tc.Execute("B&O revenue 40 keep")
@@ -111,7 +112,8 @@ func TestEndOfSRSoldCountOnly(t *testing.T) {
 	tc.Execute("B&O float 0 10")
 
 	tc.Execute("Alice buys 4 PRR @100 from PRR") // 6 company-held shares remain
-	tc.Execute("Alice sells 2 PRR @100")         // 2 player-sold shares in the pool
+	tc.SeasonCompany("PRR")
+	tc.Execute("Alice sells 2 PRR @100") // 2 player-sold shares in the pool
 	if pool := tc.State().GetPoolShares("PRR"); pool != 2 {
 		t.Fatalf("PRR pool shares: want 2 player-sold, got %d", pool)
 	}
@@ -163,6 +165,7 @@ func TestEndOfSRBankPoolOnlyPlayerSold(t *testing.T) {
 	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
 		t.Fatalf("a company-stock buy must not create pool shares, got %d", pool)
 	}
+	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 1 PRR @100")
 	if pool := tc.State().GetPoolShares("PRR"); pool != 1 {
 		t.Fatalf("the sold share must land in the bank pool, got %d", pool)
@@ -219,6 +222,7 @@ func TestUndoAfterSREndRestoresTransit(t *testing.T) {
 	tc.Execute("PRR float 0 10")
 	tc.Execute("Alice buys 6 PRR @50 from PRR")
 	tc.Execute("Bob buys 4 PRR @50 from PRR")
+	tc.SeasonCompany("PRR")
 	tc.Execute("Alice sells 2 PRR @50")
 
 	before := map[string]int{

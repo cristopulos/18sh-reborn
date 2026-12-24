@@ -16,15 +16,11 @@ import "sort"
 const PresidentSecurePercent = 60
 
 // PresidentCertShares returns the number of shares in a corporation's
-// president certificate: 2 shares for 5- and 10-share corporations (40% / 20%)
-// and 1 share for a 2-share corporation (50%). This is the engine's
-// `Corporation#presidents_percent` expressed in shares — the minimum holding a
-// player needs to take (or keep) the presidency.
+// president certificate — always 2 (18USA §6.2/§7.2): 100% of a 2-share, 40% of
+// a 5-share and 20% of a 10-share corporation. It is the minimum holding a
+// player needs to take the presidency.
 func PresidentCertShares(shareSize int) int {
-	if shareSize <= 2 {
-		return 1
-	}
-	return 2
+	return min(2, shareSize)
 }
 
 // UpdateSecurity recomputes the president-security flag for a company.
@@ -68,7 +64,7 @@ func (s *State) UpdateSecurity(company string) bool {
 // MayTransferPresidency applies the engine's transfer rule: the seat moves
 // when another single player holds strictly more shares than the president
 // (ties keep the seat) AND that player holds at least the president
-// certificate (`presidents_percent`: 40% of a 5-share, 20% of a 10-share, 50%
+// certificate (`presidents_percent`: 40% of a 5-share, 20% of a 10-share, 100%
 // of a 2-share corporation). Without the floor a 20% holder of a 5-share
 // corporation would be handed a 40% presidency. When no candidate qualifies
 // the seat stays with the current president.
@@ -81,12 +77,9 @@ func (s *State) MayTransferPresidency(company string) (string, bool) {
 
 	presidentHolding := s.GetSharesHeld(comp.President, company)
 
-	// Deterministic order: the map iteration order must not decide ties.
-	names := make([]string, 0, len(s.Players))
-	for name := range s.Players {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	// Ties between candidates go to the one closest to the outgoing
+	// president's left (§11.5).
+	names := s.ClockwiseFrom(comp.President)
 
 	bestName, bestHolding := "", presidentHolding
 	for _, name := range names {
@@ -105,4 +98,34 @@ func (s *State) MayTransferPresidency(company string) (string, bool) {
 		return "", false
 	}
 	return bestName, true
+}
+
+// ClockwiseFrom lists every player in seat order starting at player's left and
+// ending with player. Players missing from TurnOrder (legacy saves, bankrupts)
+// follow alphabetically so the result is always deterministic.
+func (s *State) ClockwiseFrom(player string) []string {
+	start := 0
+	for i, name := range s.TurnOrder {
+		if name == player {
+			start = i + 1
+			break
+		}
+	}
+	seen := make(map[string]bool, len(s.Players))
+	names := make([]string, 0, len(s.Players))
+	for i := range s.TurnOrder {
+		name := s.TurnOrder[(start+i)%len(s.TurnOrder)]
+		if _, ok := s.Players[name]; ok && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	rest := make([]string, 0)
+	for name := range s.Players {
+		if !seen[name] {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	return append(names, rest...)
 }
