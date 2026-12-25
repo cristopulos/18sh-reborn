@@ -56,6 +56,13 @@ type Hub struct {
 	mu         sync.RWMutex
 	// boardMu serializes load-change-save cycles on map files.
 	boardMu sync.Mutex
+	// current is the game open in the TUI, shown to pages that name none.
+	current string
+
+	// Port and WebDir (the built frontend) describe the web server. Set them
+	// before it starts.
+	Port   int
+	WebDir string
 }
 
 // Client represents a single WebSocket connection
@@ -64,6 +71,8 @@ type Client struct {
 	conn     *websocket.Conn
 	send     chan []byte
 	gameName string
+	// following is set when the page named no game.
+	following bool
 }
 
 var upgrader = websocket.Upgrader{
@@ -281,6 +290,9 @@ func (h *Hub) Purge(gameName string) {
 	h.mu.Lock()
 	delete(h.gameStates, gameName)
 	h.mu.Unlock()
+	if h.currentGame() == gameName {
+		h.setCurrent("")
+	}
 }
 
 // BroadcastState sends the current game state to all clients subscribed to
@@ -301,6 +313,7 @@ func (h *Hub) BroadcastState(gameName string, state *game.State) {
 	h.gameStates[gameName] = &cachedState{data: data, cachedAt: time.Now()}
 	clientCount := len(h.clients)
 	h.mu.Unlock()
+	h.setCurrent(gameName)
 
 	logger.Printf("[BROADCAST] Broadcasting to %d clients", clientCount)
 
@@ -330,8 +343,11 @@ func (h *Hub) BroadcastGamesList() {
 // ServeWs handles WebSocket requests
 func (h *Hub) ServeWs(w http.ResponseWriter, r *http.Request) {
 	gameName := r.URL.Query().Get("game")
-	if gameName == "" {
-		gameName = "default"
+	following := gameName == ""
+	if following {
+		if gameName = h.currentGame(); gameName == "" {
+			gameName = "default"
+		}
 	}
 
 	logger.Printf("[SERVE] WebSocket connection request for game: %s", gameName)
@@ -345,10 +361,11 @@ func (h *Hub) ServeWs(w http.ResponseWriter, r *http.Request) {
 	logger.Printf("[SERVE] WebSocket upgraded successfully for game: %s", gameName)
 
 	client := &Client{
-		hub:      h,
-		conn:     conn,
-		send:     make(chan []byte, 256),
-		gameName: gameName,
+		hub:       h,
+		conn:      conn,
+		send:      make(chan []byte, 256),
+		gameName:  gameName,
+		following: following,
 	}
 
 	// Start the write pump before registering and the read pump after it, so
@@ -405,6 +422,8 @@ func (c *Client) readPump() {
 		switch msg.Type {
 		case "list_games":
 			c.handleListGames()
+		case "join":
+			c.handleJoin()
 		case "map_open":
 			c.handleMap(nil, false)
 		case "map_edit":

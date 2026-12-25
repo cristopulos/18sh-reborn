@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,10 +19,12 @@ func main() {
 	var (
 		port    int
 		dataDir string
+		webDir  string
 	)
 
 	flag.IntVar(&port, "p", 8080, "WebSocket server port")
 	flag.StringVar(&dataDir, "data-dir", "./data", "Data directory for game files")
+	flag.StringVar(&webDir, "web", "../frontend/build", "Built frontend to serve")
 	flag.Parse()
 
 	// Initialize the file logger. Without this the hub's logger.Printf calls
@@ -43,16 +44,10 @@ func main() {
 
 	// Create and start WebSocket hub
 	hub := websocket.NewHub(repo)
+	hub.Port, hub.WebDir = port, webDir
 	go hub.Run()
 
-	// Start the shared WebSocket endpoint; the root route is this binary's
-	// only extra one.
-	srv := serverboot.Serve(hub, port, func(mux *http.ServeMux) {
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			fmt.Fprintf(w, "18SH WebSocket Server running on port %d\n", port)
-		})
-	})
+	srv := serverboot.Serve(hub)
 
 	// Setup graceful shutdown
 	sigChan := make(chan os.Signal, 1)

@@ -75,7 +75,7 @@ test.describe('LogPanel', () => {
   });
 
   test('appends live updates when a new state arrives', async ({ page }) => {
-    await mockWebSocketState(page, [legacyMockState, fullMockState]);
+    await mockWebSocketState(page, [legacyMockState, fullMockState], 2500);
     await page.goto('/?game=LogTestGame&port=9998');
 
     // First state is legacy: empty log, bare round label

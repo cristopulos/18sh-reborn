@@ -310,6 +310,14 @@ export interface MapPayload {
   board?: Board;
 }
 
+/** How to open the game on another device. */
+export interface JoinInfo {
+  url: string;
+  /** Rows of the QR code, '1' for a dark module. */
+  qr: string[];
+  warning?: string;
+}
+
 export interface MapEdit {
   op: 'tile' | 'token' | 'turn';
   hex?: string;
@@ -321,6 +329,6 @@ export interface MapEdit {
 }
 
 export interface WebSocketMessage {
-  type: 'state' | 'error' | 'connected' | 'games_list' | 'map' | 'map_error';
-  payload: GameState | MapPayload | string | string[];
+  type: 'state' | 'error' | 'connected' | 'games_list' | 'map' | 'map_error' | 'join';
+  payload: GameState | MapPayload | JoinInfo | string | string[];
 }

@@ -15,11 +15,13 @@ func main() {
 		gameName    string
 		gameVariant string
 		wsPort      int
+		webDir      string
 	)
 
 	flag.StringVar(&gameName, "game", "", "Game name (opens game selector if not provided)")
 	flag.StringVar(&gameVariant, "variant", "1846", "Game variant (1846, 18USA, 18Mex, 1849, 1862, 1830, '1889 Shikkoku')")
 	flag.IntVar(&wsPort, "ws", 8080, "WebSocket server port")
+	flag.StringVar(&webDir, "web", "../frontend/build", "Built frontend to serve")
 	flag.Parse()
 
 	// Initialize file logger
@@ -33,6 +35,7 @@ func main() {
 
 	// Create WebSocket hub and start it
 	hub := websocket.NewHub(repo)
+	hub.Port, hub.WebDir = wsPort, webDir
 	go hub.Run() // Start hub in background goroutine
 
 	// Create TUI app

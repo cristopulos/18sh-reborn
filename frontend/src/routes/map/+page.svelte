@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import { backendOf } from '$lib/endpoint';
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
   import { resolveCompanyColors } from '$lib/companyColors';
@@ -8,10 +9,11 @@
   import type { Board, MapDef, MapEdit, MapHex, MapTurn, Placed } from '$lib/types';
   import '../../app.css';
 
-  let gameName = $derived(page.url.searchParams.get('game') ?? '');
-  let host = $derived((page.url.searchParams.get('host') ?? page.url.hostname) || 'localhost');
-  let port = $derived(parseInt(page.url.searchParams.get('port') ?? '', 10) || 8080);
-
+  // Without ?game= the page follows the game open in the TUI.
+  let wanted = $derived(page.url.searchParams.get('game') ?? '');
+  let backend = $derived(backendOf(page.url));
+  let host = $derived(backend.host);
+  let port = $derived(backend.port);
   let client: GameWebSocketClient | null = null;
   let def = $state.raw<MapDef | null>(null);
   let board = $state.raw<Board | null>(null);
@@ -24,15 +26,17 @@
   let picked = $state.raw<MapTurn | null>(null);
 
   $effect(() => {
-    if (!gameName) return;
     def = null;
     board = null;
     open = null;
     gameState.set(null);
-    const connection = new GameWebSocketClient(host, port, gameName, (payload, message) => {
+    const connection = new GameWebSocketClient(host, port, wanted, (payload, message) => {
       error = message;
       if (!payload) return;
-      if (payload.def) def = payload.def;
+      if (payload.def) {
+        def = payload.def;
+        open = null; // a (re)connect may bring a different game
+      }
       board = payload.board ?? null;
       unsupported = !payload.board;
     });
@@ -47,6 +51,12 @@
   const sameTurn = (a: MapTurn, b: MapTurn) => a.round === b.round && a.or === b.or && a.company === b.company;
 
   let game = $derived($gameState);
+  let gameName = $derived(game?.gameName ?? wanted);
+  let dashboard = $derived.by(() => {
+    const query = new URLSearchParams(page.url.searchParams);
+    if (gameName) query.set('game', gameName);
+    return `/?${query}`;
+  });
   let online = $derived($connectionStatus === 'connected');
   const isCurrentOR = (t: MapTurn) =>
     game?.round === 'OR' && t.round === game.roundNumber && t.or === (game.orNumber ?? 0);
@@ -117,7 +127,7 @@
 
 <div class="screen">
   <header>
-    <a href={`/${page.url.search}`} aria-label="Back to the dashboard">←</a>
+    <a href={dashboard} aria-label="Back to the dashboard">←</a>
     <strong>{gameName || 'Map'}</strong>
     {#if turn}
       <span class="turn" data-testid="turn">{turnName(turn)}{turn.entered ? ' ✓' : ''}</span>
@@ -141,9 +151,7 @@
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-  {#if !gameName}
-    <p class="note">Open the map from a game's dashboard.</p>
-  {:else if unsupported}
+  {#if unsupported}
     <p class="note">This game has no map yet. Only 1889 does.</p>
   {:else if def && board}
     <div class="map">

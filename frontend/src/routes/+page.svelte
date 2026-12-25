@@ -3,9 +3,12 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { GameWebSocketClient } from '../lib/websocket';
+  import { backendOf } from '../lib/endpoint';
+  import { joinInfo } from '../lib/stores';
   import { settings } from '../lib/stores/settings';
   import GameSelector from '../lib/components/GameSelector.svelte';
   import GameDashboard from '../lib/components/GameDashboard.svelte';
+  import JoinPanel from '../lib/components/JoinPanel.svelte';
   import SettingsPanel from '../lib/components/SettingsPanel.svelte';
 
   import '../app.css';
@@ -14,15 +17,13 @@
   // $effect below would re-trigger that effect (it reads gameName etc.).
   let wsClient: GameWebSocketClient | null = null;
   let showSettings = $state(false);
+  let showJoin = $state(false);
 
   // Get game name from URL path or query param
   let gameName = $derived(page.params.game ?? page.url.searchParams.get('game') ?? '');
-  let wsHost = $derived((page.url.searchParams.get('host') ?? page.url.hostname) || 'localhost');
-  let wsPort = $derived.by(() => {
-    const parsed = parseInt(page.url.searchParams.get('port') ?? '8080', 10);
-    // Empty or malformed ?port= values parse to NaN — fall back to the default.
-    return Number.isNaN(parsed) ? 8080 : parsed;
-  });
+  let backend = $derived(backendOf(page.url));
+  let wsHost = $derived(backend.host);
+  let wsPort = $derived(backend.port);
   let hasGameParam = $derived(!!gameName);
 
   async function connectToGame(name: string) {
@@ -36,6 +37,12 @@
 
   function refreshConnection() {
     wsClient?.forceReconnect();
+  }
+
+  function openJoin() {
+    joinInfo.set(null);
+    showJoin = true;
+    wsClient?.send(JSON.stringify({ type: 'join' }));
   }
 
   onMount(() => {
@@ -72,9 +79,14 @@
   <GameDashboard
     {gameName}
     mapHref={`/map${page.url.search}`}
+    onJoin={openJoin}
     onRefresh={refreshConnection}
     onShowSettings={() => showSettings = true}
   />
+
+  {#if showJoin}
+    <JoinPanel info={$joinInfo} onClose={() => (showJoin = false)} />
+  {/if}
 
   {#if showSettings}
     <SettingsPanel 

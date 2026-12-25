@@ -13,8 +13,8 @@ import (
 	"18sh-backend/internal/infrastructure/websocket"
 )
 
-// Serve registers the /ws endpoint (plus any caller-supplied routes) on a
-// fresh mux and starts serving on the port in a background goroutine.
+// Serve registers the /ws endpoint and the web pages on a fresh mux and
+// starts serving on hub.Port in a background goroutine.
 //
 // A fresh mux per call removes the DefaultServeMux hazard where registering
 // /ws twice panics — relevant for long-lived hosts that may restart their
@@ -23,16 +23,14 @@ import (
 // The returned *http.Server is already listening (or about to; callers that
 // care should treat ErrServerClosed as the only failure signal). Shut it
 // down with Shutdown for a clean close; the TUI lets process exit clean up.
-func Serve(hub *websocket.Hub, port int, extraRoutes func(mux *http.ServeMux)) *http.Server {
+func Serve(hub *websocket.Hub) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", hub.ServeWs)
-	if extraRoutes != nil {
-		extraRoutes(mux)
-	}
+	mux.Handle("/", pages(hub))
 
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: mux}
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", hub.Port), Handler: mux}
 	go func() {
-		logger.Printf("[HTTP] Starting WebSocket server on port %d", port)
+		logger.Printf("[HTTP] Starting WebSocket server on port %d", hub.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Printf("[HTTP] WebSocket server error: %v", err)
 		}

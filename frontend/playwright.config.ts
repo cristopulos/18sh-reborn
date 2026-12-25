@@ -62,7 +62,7 @@ export default defineConfig({
   webServer: [
     // Start backend WebSocket server first (headless server binary)
     {
-      command: `cd "${backendDir}" && mkdir -p bin && go build -o bin/server ./cmd/server/main.go && ./bin/server -p 9998 -data-dir "${dataDir}"`,
+      command: `npm run build && cd "${backendDir}" && mkdir -p bin && go build -o bin/server ./cmd/server/main.go && ./bin/server -p 9998 -data-dir "${dataDir}"`,
       url: 'http://localhost:9998',
       reuseExistingServer: !process.env.CI,
       stdout: 'pipe',

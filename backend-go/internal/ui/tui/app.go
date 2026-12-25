@@ -103,7 +103,7 @@ func (a *App) RunWithGameSelector() error {
 // panic on a duplicate /ws registration). No-op without a hub or port.
 func (a *App) startWebSocketServer() {
 	if a.hub != nil && a.wsPort > 0 {
-		serverboot.Serve(a.hub, a.wsPort, nil)
+		serverboot.Serve(a.hub)
 	}
 }
 
@@ -570,6 +570,11 @@ func (a *App) handleCommand(input string) {
 	case "colors", "c":
 		a.showColorsModal()
 		return
+	case "qr":
+		if len(parts) == 1 {
+			a.showJoinModal()
+			return
+		}
 	case "variant", "v":
 		// Bare "variant" opens the selector; "variant 18USA" falls through to
 		// the parser so the documented direct form works from the TUI too.
@@ -740,6 +745,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]↑[-]/[yellow]↓[-] arrow keys           Recall command history (last 50)\n" +
 		"  [yellow]F1[-] or [yellow]?[-] or [aqua]help[-]              Show/hide help\n" +
 		"  [yellow]ESC[-]                         Close help\n" +
+		"  [aqua]qr[-]                          QR code to open the game on a phone\n" +
 		"  [aqua]colors[-] or [aqua]c[-]                  Show company colors\n" +
 		"  [aqua]variant[-] [[yellow]NAME[-]]              Change variant (e.g. 18USA; [aqua]v[-] = picker)\n" +
 		"  [yellow]exit[-]                        Return to game selector\n" +

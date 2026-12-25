@@ -39,7 +39,7 @@ func (c *Client) handleMap(raw json.RawMessage, editing bool) {
 
 	state, err := h.repo.Load(c.gameName)
 	if err != nil {
-		reply("map_error", "This game has not been saved yet")
+		reply("map_error", "Waiting for the first command of a game in the TUI")
 		return
 	}
 	def := board.For(state.GameVariant)

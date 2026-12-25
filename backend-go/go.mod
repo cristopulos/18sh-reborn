@@ -6,6 +6,7 @@ require (
 	github.com/gdamore/tcell/v2 v2.13.8
 	github.com/gorilla/websocket v1.5.3
 	github.com/rivo/tview v0.42.0
+	rsc.io/qr v0.2.0
 )
 
 require (

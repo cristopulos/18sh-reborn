@@ -1,7 +1,7 @@
 // websocket.ts - WebSocket client for connecting to backend
 
-import { gameState, connectionStatus, errorMessage } from './stores';
-import type { WebSocketMessage, GameState, MapPayload } from './types';
+import { gameState, connectionStatus, errorMessage, joinInfo } from './stores';
+import type { WebSocketMessage, GameState, JoinInfo, MapPayload } from './types';
 
 export class GameWebSocketClient {
   private ws: WebSocket | null = null;
@@ -10,15 +10,18 @@ export class GameWebSocketClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private messageQueue: string[] = [];
   private disposed: boolean = false;
+  private mapOpen: boolean = false;
 
-  /** With `onMap` the client also opens the game's map, on every (re)connect. */
+  /**
+   * An empty game name follows whichever game is open in the TUI. With `onMap` the client also opens the game's map, on every (re)connect.
+   */
   constructor(
     host: string = 'localhost',
     port: number = 8080,
     gameName: string = 'default',
     private onMap?: (payload: MapPayload | null, error: string) => void
   ) {
-    this.url = `ws://${host}:${port}/ws?game=${encodeURIComponent(gameName)}`;
+    this.url = `ws://${host}:${port}/ws${gameName ? `?game=${encodeURIComponent(gameName)}` : ''}`;
   }
 
   connect(): void {
@@ -51,6 +54,7 @@ export class GameWebSocketClient {
         console.debug('WebSocket connected');
         connectionStatus.set('connected');
         errorMessage.set('');
+        this.mapOpen = false;
         if (this.onMap) this.send(JSON.stringify({ type: 'map_open' }));
         // Process any queued messages
         while (this.messageQueue.length > 0) {
@@ -94,12 +98,18 @@ export class GameWebSocketClient {
     switch (message.type) {
       case 'state':
         gameState.set(message.payload as GameState);
+        // The map could not be opened before the game was first saved.
+        if (this.onMap && !this.mapOpen) this.send(JSON.stringify({ type: 'map_open' }));
         break;
       case 'map':
+        if ((message.payload as MapPayload).def) this.mapOpen = true;
         this.onMap?.(message.payload as MapPayload, '');
         break;
       case 'map_error':
         this.onMap?.(null, message.payload as string);
+        break;
+      case 'join':
+        joinInfo.set(message.payload as JoinInfo);
         break;
       case 'connected':
         console.log('Server:', message.payload);

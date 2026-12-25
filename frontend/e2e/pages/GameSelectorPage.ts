@@ -30,7 +30,7 @@ export class GameSelectorPage {
     this.noGamesMessage = page.locator('.no-games');
     this.loadingMessage = page.locator('.loading');
     this.errorMessage = page.locator('.error');
-    this.hint = page.locator('.hint');
+    this.hint = page.locator('div.hint');
   }
 
   /**

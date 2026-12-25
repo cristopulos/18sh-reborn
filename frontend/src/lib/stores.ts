@@ -1,11 +1,13 @@
 // stores.ts - Svelte stores for game state
 
 import { writable, derived } from 'svelte/store';
-import type { GameState, LogEntry } from './types';
+import type { GameState, JoinInfo, LogEntry } from './types';
 
 export const gameState = writable<GameState | null>(null);
 export const connectionStatus = writable<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
 export const errorMessage = writable<string>('');
+/** Set by the backend's answer to a `join` request. */
+export const joinInfo = writable<JoinInfo | null>(null);
 
 // Event log — fed by the WebSocket state handler via gameState (newest last from backend).
 export const logEntries = derived(gameState, ($state) => ($state?.log ?? []) as LogEntry[]);

@@ -56,7 +56,7 @@ A modern 18xx game tracking application with a Go TUI backend and SvelteKit web 
 ./start.sh MyGame
 ```
 
-The TUI will start with the frontend automatically launching on http://localhost:5173.
+The TUI also serves the web pages, on http://localhost:8080.
 
 ## Installation
 
@@ -336,6 +336,7 @@ IPO or escrow owner buckets.
 | `buy [NAME]` | Record a private purchase at face value | `buy P15` |
 | `closeprivates` (`closeprivs`) | Close all closable privates | `closeprivates` |
 | `undo` (`u`) | Undo last command | `undo` |
+| `qr` | Show a QR code to open the game on a phone (TUI) | `qr` |
 | `end_game` (`endgame`) | Finish and score the game | `end_game` |
 | `banksize AMOUNT` | Set bank size | `banksize 12000` |
 | `rounding METHOD` | Set rounding | `rounding 1837` |
@@ -421,9 +422,15 @@ board to keep up to date while you play on the physical one.
 Nothing in the game waits for the map. It is saved as `<name>.map.json` beside
 the game and is not affected by the TUI's `undo`.
 
-To use it from phones on the same network, start the frontend with
-`npm run dev -- --host` and open the "Network" address it prints. Port 8080 must
-be reachable too. Anyone on that network can then view the game and edit the map.
+### Joining by phone
+
+Press **Join** on the dashboard or type `qr` in the TUI, then scan the code. It
+opens the map, or the dashboard for games without one. The plain `/map` address
+always shows the game open in the TUI, so it can be bookmarked and reused.
+
+Phones must be on the same Wi-Fi, port 8080 must be allowed by the firewall, and
+the web pages must be built (`start.sh` does that). Anyone on that network can
+view the game and edit the map.
 
 ## WebSocket Protocol
 
@@ -498,7 +505,7 @@ npm run test:e2e  # Playwright e2e tests
 
 ### Frontend can't connect
 - Ensure backend is running
-- Check game name matches in URL: `http://localhost:5173/?game=MyGame`
+- Check game name matches in URL: `http://localhost:8080/?game=MyGame`
 - Verify WebSocket URL: `ws://localhost:8080/ws?game=MyGame`
 
 ### Undo not working
