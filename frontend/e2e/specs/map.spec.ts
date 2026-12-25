@@ -119,6 +119,43 @@ test('offers only legal tiles', async ({ page }) => {
   expect(offer('D7', { D3: { tile: '7', rot: 0 }, D5: { tile: '7', rot: 0 } })).not.toHaveProperty('7');
 });
 
+async function layTurned(page: Page, name: string, tile: string, rot: number) {
+  await hex(page, name).click();
+  const button = page.getByRole('button', { name: `Tile ${tile}`, exact: true });
+  await expect(async () => {
+    if ((await hex(page, name).getAttribute('data-tile')) !== `${tile}/${rot}`) await button.click();
+    await expect(hex(page, name)).toHaveAttribute('data-tile', `${tile}/${rot}`, { timeout: 300 });
+  }).toPass();
+}
+
+test('draws the best routes and follows changes', async ({ page }) => {
+  await page.goto(url);
+  await layTurned(page, 'E2 Matsuyama', '5', 4);
+
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  const panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'Add 3-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total ¥50');
+  await expect(page.getByTestId('route')).toHaveCount(1);
+
+  // Another tile while the routes stay on the map.
+  await layTurned(page, 'F3 Saijou', '57', 2);
+  const total = page.getByRole('button', { name: /^IR ¥/ });
+  await expect(total).toHaveText('IR ¥70');
+  await page.screenshot({ path: 'test-results/routes-hex.png' });
+  await total.click();
+
+  await panel.getByRole('button', { name: 'Add D-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total ¥140');
+  await panel.getByRole('button', { name: 'Add D-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total ¥160');
+  await expect(page.getByTestId('route')).toHaveCount(2);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: 'test-results/routes.png' });
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('route')).toHaveCount(0);
+});
+
 test('built pages join by QR on one port', async ({ page }) => {
   // The backend itself serves these, without ?host or ?port.
   await page.goto('http://localhost:9998/?game=maptest');

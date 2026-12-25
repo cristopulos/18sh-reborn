@@ -291,6 +291,14 @@ export interface MapDef {
   tiles: Tile[];
   hexes: MapHex[];
   homes: Record<string, string>;
+  trains: Train[];
+}
+
+/** A kind of train, listed from the first to the last. */
+export interface Train {
+  name: string;
+  /** The train whose first purchase removes this one. */
+  rusts?: string;
 }
 
 export interface Placed {
@@ -302,6 +310,26 @@ export interface Board {
   tiles: Record<string, Placed>;
   tokens: Record<string, string[]>;
   turns: MapTurn[];
+  /** Company → trains, rusted ones included. */
+  trains: Record<string, string[]>;
+  /** Latest train bought by anyone; '' before the first. */
+  newest: string;
+}
+
+/** One train's run. `from` and `to` are edges, or -1 for the hex's stop. */
+export interface Route {
+  train: string;
+  value: number;
+  stops: string[];
+  track: { hex: string; from: number; to: number }[];
+}
+
+export interface Routes {
+  company: string;
+  total: number;
+  /** False when time ran out before the best combination was certain. */
+  proven: boolean;
+  routes: Route[];
 }
 
 /** `def` comes only when the map is opened; no `board` means no map for the variant. */
@@ -319,7 +347,8 @@ export interface JoinInfo {
 }
 
 export interface MapEdit {
-  op: 'tile' | 'token' | 'turn';
+  op: 'tile' | 'token' | 'train' | 'newest' | 'turn';
+  train?: string;
   hex?: string;
   tile?: string;
   rot?: number;
@@ -329,6 +358,6 @@ export interface MapEdit {
 }
 
 export interface WebSocketMessage {
-  type: 'state' | 'error' | 'connected' | 'games_list' | 'map' | 'map_error' | 'join';
-  payload: GameState | MapPayload | JoinInfo | string | string[];
+  type: 'state' | 'error' | 'connected' | 'games_list' | 'map' | 'map_error' | 'routes' | 'join';
+  payload: GameState | MapPayload | Routes | JoinInfo | string | string[];
 }

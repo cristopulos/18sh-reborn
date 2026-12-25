@@ -25,6 +25,8 @@ type Board struct {
 	Tiles  map[string]Placed   `json:"tiles"`
 	Tokens map[string][]string `json:"tokens"`
 	Turns  []Turn              `json:"turns"`
+	Trains map[string][]string `json:"trains"` // company → trains, rusted ones included
+	Newest string              `json:"newest"` // latest train bought in the game; "" before the first
 }
 
 // New returns an empty board.
@@ -41,6 +43,9 @@ func (b *Board) fill() {
 	if b.Tokens == nil {
 		b.Tokens = map[string][]string{}
 	}
+	if b.Trains == nil {
+		b.Trains = map[string][]string{}
+	}
 	if b.Turns == nil {
 		b.Turns = []Turn{}
 	}
@@ -55,8 +60,8 @@ func For(variant string) *Def {
 }
 
 // Edit is one change to the board. Op is "tile" (an empty Tile restores the
-// printed hex), "token" (On adds, otherwise removes) or "turn". A Turn sent
-// along is marked as given.
+// printed hex), "token" or "train" (On adds, otherwise removes), "newest" (the
+// latest Train bought) or "turn". A Turn sent along is marked as given.
 type Edit struct {
 	Op      string `json:"op"`
 	Hex     string `json:"hex"`
@@ -64,6 +69,7 @@ type Edit struct {
 	Rot     int    `json:"rot"`
 	Company string `json:"company"`
 	On      bool   `json:"on"`
+	Train   string `json:"train"`
 	Turn    *Turn  `json:"turn"`
 }
 
@@ -72,7 +78,7 @@ type Edit struct {
 func (b *Board) Apply(def *Def, e Edit) error {
 	b.fill()
 	hex := def.Hex(e.Hex)
-	if hex == nil && e.Op != "turn" {
+	if hex == nil && (e.Op == "tile" || e.Op == "token") {
 		return fmt.Errorf("no hex %q on this map", e.Hex)
 	}
 	switch e.Op {
@@ -96,6 +102,15 @@ func (b *Board) Apply(def *Def, e Edit) error {
 		if err := b.setToken(def, hex, e.Company, e.On); err != nil {
 			return err
 		}
+	case "train":
+		if err := b.setTrain(def, e.Company, e.Train, e.On); err != nil {
+			return err
+		}
+	case "newest":
+		if def.train(e.Train) < 0 {
+			return fmt.Errorf("no train %q in this game", e.Train)
+		}
+		b.Newest = e.Train
 	case "turn":
 		if e.Turn == nil {
 			return fmt.Errorf("no turn given")

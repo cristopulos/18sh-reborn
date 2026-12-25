@@ -4,6 +4,7 @@ import (
 	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/infrastructure/logger"
 	"18sh-backend/internal/infrastructure/persistence"
+	"context"
 	"encoding/json"
 	"net/http"
 	"sync"
@@ -73,6 +74,8 @@ type Client struct {
 	gameName string
 	// following is set when the page named no game.
 	following bool
+	// stopRoutes cancels the route search in progress. Only readPump uses it.
+	stopRoutes context.CancelFunc
 }
 
 var upgrader = websocket.Upgrader{
@@ -385,6 +388,9 @@ func (c *Client) readPump() {
 	logger.Printf("[READ] Starting readPump for game: %s", c.gameName)
 	defer func() {
 		logger.Printf("[READ] readPump ending for game: %s, sending unregister", c.gameName)
+		if c.stopRoutes != nil {
+			c.stopRoutes()
+		}
 		c.hub.unregister <- c
 		c.conn.Close()
 	}()
@@ -428,6 +434,8 @@ func (c *Client) readPump() {
 			c.handleMap(nil, false)
 		case "map_edit":
 			c.handleMap(msg.Payload, true)
+		case "routes":
+			c.handleRoutes(msg.Payload)
 		}
 	}
 }

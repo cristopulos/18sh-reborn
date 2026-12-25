@@ -417,6 +417,11 @@ board to keep up to date while you play on the physical one.
 - Tap a city to add or remove stations. Home stations are shown automatically.
 - The page follows the operating company and lists the turns with no tile
   entered. Pick one to fill it in, or press **No tile laid**.
+- **Best routes** shows the most a company can earn with its trains and draws each
+  route. Tap **+** to add a train, or a train to remove it. The routes follow every
+  change, so you can try out a tile or a train and take it back.
+- A new train rusts older ones and raises the red areas' values. Set **Newest
+  train bought** if you do not enter every company's trains.
 - **Show all tiles** allows any fitting tile in any rotation, for corrections.
 
 Nothing in the game waits for the map. It is saved as `<name>.map.json` beside

@@ -32,9 +32,10 @@ type Hex struct {
 
 // Def is the unchanging part of a game's map.
 type Def struct {
-	Tiles []Tile            `json:"tiles"`
-	Hexes []Hex             `json:"hexes"`
-	Homes map[string]string `json:"homes"` // company → home hex
+	Tiles  []Tile            `json:"tiles"`
+	Hexes  []Hex             `json:"hexes"`
+	Homes  map[string]string `json:"homes"` // company → home hex
+	Trains []Train           `json:"trains"`
 }
 
 // Hex returns the space at coord, or nil.

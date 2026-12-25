@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"18sh-backend/internal/domain/board"
+	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
 
 	"github.com/gorilla/websocket"
@@ -101,5 +102,39 @@ func TestVariantWithoutMap(t *testing.T) {
 	}
 	if b, _ := hub.repo.LoadBoard("g"); b != nil {
 		t.Error("no map file expected")
+	}
+}
+
+func TestRoutesAreSentToThePageThatAsked(t *testing.T) {
+	hub, dial := startHub(t)
+	state := game.NewState("g", "1889 Shikkoku")
+	ir := entity.NewCompany("IR", 0, 10)
+	ir.Floated = true
+	state.Companies["IR"] = ir
+	if err := hub.repo.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	conn := dial("g")
+	for _, edit := range []string{
+		`{"op":"tile","hex":"E2","tile":"5","rot":4}`,
+		`{"op":"train","company":"IR","train":"5","on":true}`,
+	} {
+		send(t, conn, `{"type":"map_edit","payload":`+edit+`}`)
+		readMap(t, conn)
+	}
+	send(t, conn, `{"type":"routes","payload":{"company":"IR"}}`)
+	for {
+		env := readEnvelope(t, conn, 2*time.Second)
+		if env.Type != "routes" {
+			continue
+		}
+		var got board.Routes
+		if err := json.Unmarshal(env.Payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Company != "IR" || got.Total != 80 || !got.Proven { // Imabari 60 + Matsuyama 20
+			t.Errorf("got %+v", got)
+		}
+		return
 	}
 }

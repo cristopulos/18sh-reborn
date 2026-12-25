@@ -1,7 +1,7 @@
 // websocket.ts - WebSocket client for connecting to backend
 
 import { gameState, connectionStatus, errorMessage, joinInfo } from './stores';
-import type { WebSocketMessage, GameState, JoinInfo, MapPayload } from './types';
+import type { WebSocketMessage, GameState, JoinInfo, MapPayload, Routes } from './types';
 
 export class GameWebSocketClient {
   private ws: WebSocket | null = null;
@@ -19,7 +19,8 @@ export class GameWebSocketClient {
     host: string = 'localhost',
     port: number = 8080,
     gameName: string = 'default',
-    private onMap?: (payload: MapPayload | null, error: string) => void
+    private onMap?: (payload: MapPayload | null, error: string) => void,
+    private onRoutes?: (routes: Routes) => void
   ) {
     this.url = `ws://${host}:${port}/ws${gameName ? `?game=${encodeURIComponent(gameName)}` : ''}`;
   }
@@ -107,6 +108,9 @@ export class GameWebSocketClient {
         break;
       case 'map_error':
         this.onMap?.(null, message.payload as string);
+        break;
+      case 'routes':
+        this.onRoutes?.(message.payload as Routes);
         break;
       case 'join':
         joinInfo.set(message.payload as JoinInfo);

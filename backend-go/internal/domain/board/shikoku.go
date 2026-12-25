@@ -100,6 +100,14 @@ var shikoku = &Def{
 		{Coord: "K8", Name: "Tokushima", Tile: Tile{Color: "white", Kind: "city", Slots: 1}},
 		{Coord: "L7", Name: "Naruto & Awaji", Tile: Tile{Color: "red", Kind: "offboard", Revenue: "20/40/80", Edges: []int{1, 2}}},
 	},
+	Trains: []Train{
+		{Name: "2", Stops: 2, Rusts: "4"},
+		{Name: "3", Stops: 3, Rusts: "6"},
+		{Name: "4", Stops: 4, Rusts: "D"},
+		{Name: "5", Stops: 5, Step: 1},
+		{Name: "6", Stops: 6, Step: 1},
+		{Name: "D", Step: 2},
+	},
 	Homes: map[string]string{
 		"AR": "K8",
 		"IR": "E2",

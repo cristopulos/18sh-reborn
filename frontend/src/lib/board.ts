@@ -110,3 +110,17 @@ export function candidates(
   }
   return result.sort((a, b) => b.score - a.score);
 }
+
+/** Colours of the first, second, … train's route. */
+export const routeColors = ['#e6007e', '#0057ff', '#ff6a00', '#7a1fd1', '#00a3a3', '#5b3a1e'];
+
+/** Route track on one hex as an SVG path; it stops short of the stop's circle. */
+export function segmentPath(from: number, to: number): string {
+  if (from >= 0 && to >= 0) {
+    const a = edgePoint(from);
+    const b = edgePoint(to);
+    return `M${a.x} ${a.y}Q0 0 ${b.x} ${b.y}`;
+  }
+  const at = edgePoint(Math.max(from, to));
+  return `M${at.x} ${at.y}L${at.x * 0.3} ${at.y * 0.3}`;
+}

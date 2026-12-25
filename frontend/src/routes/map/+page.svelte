@@ -4,9 +4,10 @@
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
   import { resolveCompanyColors } from '$lib/companyColors';
-  import { SIDE, HALF, candidates, center, tileOn, type Candidate } from '$lib/board';
+  import { SIDE, HALF, candidates, center, routeColors, segmentPath, tileOn, type Candidate } from '$lib/board';
   import TileArt from '$lib/components/TileArt.svelte';
-  import type { Board, MapDef, MapEdit, MapHex, MapTurn, Placed } from '$lib/types';
+  import RoutesPanel from '$lib/components/RoutesPanel.svelte';
+  import type { Board, MapDef, MapEdit, MapHex, MapTurn, Placed, Routes } from '$lib/types';
   import '../../app.css';
 
   // Without ?game= the page follows the game open in the TUI.
@@ -25,8 +26,19 @@
   let showAll = $state(false);
   let picked = $state.raw<MapTurn | null>(null);
 
+  /** The company whose best routes are drawn; '' when none has floated. */
+  let routing = $state<string | null>(null);
+  let routes = $state.raw<Routes | null>(null);
+
+  // Asks again after every change to the map, so tiles and trains can be tried out.
+  $effect(() => {
+    if (board && routing) client?.send(JSON.stringify({ type: 'routes', payload: { company: routing } }));
+  });
+
   $effect(() => {
     def = null;
+    routing = null;
+    routes = null;
     board = null;
     open = null;
     gameState.set(null);
@@ -39,6 +51,8 @@
       }
       board = payload.board ?? null;
       unsupported = !payload.board;
+    }, (found) => {
+      if (found.company === routing) routes = found;
     });
     client = connection;
     connection.connect();
@@ -91,6 +105,19 @@
     client?.send(JSON.stringify({ type: 'map_edit', payload: edit }));
   }
 
+  const money = (value: number) => `${game?.currency ?? '¥'}${value.toLocaleString()}`;
+  let floated = $derived(
+    Object.keys(def?.homes ?? {})
+      .filter((name) => game?.companies[name]?.floated)
+      .map((name) => ({ name, ...colors(name) }))
+  );
+
+  function showRoutes(company: string) {
+    if (company !== routing) routes = null;
+    routing = company;
+    open = null;
+  }
+
   function openHex(hex: MapHex) {
     if (hex.tile.color === 'red' || (hex.tile.color === 'gray' && hex.tile.kind !== 'city')) return;
     showAll = false;
@@ -135,6 +162,12 @@
         <button disabled={!online} onclick={() => send({ op: 'turn', turn: { ...turn!, entered: true } })}>No tile laid</button>
       {/if}
     {/if}
+    {#if def && board}
+      <button
+        class="routes"
+        onclick={() => showRoutes(routing || (floated.find((c) => c.name === turn?.company) ?? floated[0])?.name || '')}
+      >{routing && routes ? `${routing} ${money(routes.total)}` : 'Best routes'}</button>
+    {/if}
     {#if !online}<span class="offline">Offline, reconnecting…</span>{/if}
   </header>
 
@@ -176,10 +209,30 @@
             {/if}
           </g>
         {/each}
+        {#if routing && routes}
+          {#each routes.routes as route, i (i)}
+            <g class="route" data-testid="route" stroke={routeColors[i % routeColors.length]}>
+              {#each route.track as s, k (k)}
+                {@const at = center(s.hex)}
+                <path d={segmentPath(s.from, s.to)} transform={`translate(${at.x} ${at.y})`} />
+              {/each}
+            </g>
+          {/each}
+        {/if}
       </svg>
     </div>
   {:else}
     <p class="note">Loading map…</p>
+  {/if}
+
+  {#if routing !== null && !open && def && board}
+    <RoutesPanel
+      {def} {board} {routes} {money} {online} {send}
+      companies={floated}
+      company={routing}
+      onpick={showRoutes}
+      onclose={() => { routing = null; routes = null; }}
+    />
   {/if}
 
   {#if open && def && board}
@@ -268,6 +321,8 @@
   .map svg { display: block; width: 100%; min-width: 720px; max-height: 100%; min-height: 560px; }
   .map g { cursor: pointer; outline: none; }
   .map text { text-anchor: middle; font-size: 9px; font-weight: 600; pointer-events: none; }
+  .map .route { fill: none; stroke-width: 6; stroke-linecap: round; pointer-events: none; }
+  .routes { margin-left: auto; }
   .name { fill: #20262d; stroke: rgba(255, 255, 255, 0.85); stroke-width: 2.5px; paint-order: stroke; }
   .cost { fill: #6b4f2a; }
   .sheet {
