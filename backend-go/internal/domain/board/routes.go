@@ -38,7 +38,8 @@ type Routes struct {
 
 // BestRoutes finds the most valuable runs for a company's trains. Every route
 // joins two or more different stops and includes one of the company's
-// stations; routes share no track, which means no hex side is crossed twice.
+// stations. A route uses each hex once; different routes may share a hex but
+// no track, which means no hex side is crossed twice.
 // Cities full of other companies' stations can only be the end of a route.
 // Companies outside floated have no home station yet.
 func (b *Board) BestRoutes(ctx context.Context, def *Def, company string, floated map[string]bool) Routes {
@@ -81,15 +82,20 @@ func (s sides) or(o sides) sides    { return sides{s[0] | o[0], s[1] | o[1]} }
 func (s sides) meets(o sides) bool  { return s[0]&o[0]|s[1]&o[1] != 0 }
 func (s sides) inside(o sides) bool { return s[0]&^o[0]|s[1]&^o[1] == 0 }
 
+// hexes is a set of positions in Def.Hexes, at most 64.
+type hexes uint64
+
 // link is track joining two stops without passing another.
 type link struct {
 	to    int
 	used  sides
+	hexes hexes // all but the one it starts from
 	track []Segment
 }
 
 type stop struct {
 	hex     string
+	bit     hexes
 	value   int
 	through bool // trains of the company may pass
 	links   []link
@@ -144,15 +150,17 @@ func (b *Board) network(def *Def, company string, floated map[string]bool) *netw
 	n := &network{}
 	tiles := map[string]Tile{}
 	at := map[string]int{} // hex → stop
+	bits := map[string]hexes{}
 	for i := range def.Hexes {
 		hex := &def.Hexes[i]
 		tile := b.tileOn(def, hex)
 		tiles[hex.Coord] = tile
+		bits[hex.Coord] = 1 << i
 		if tile.Kind == "" || len(tile.Edges) == 0 {
 			continue
 		}
 		at[hex.Coord] = len(n.stops)
-		s := stop{hex: hex.Coord, value: b.value(def, tile), through: tile.Kind != "offboard"}
+		s := stop{hex: hex.Coord, bit: bits[hex.Coord], value: b.value(def, tile), through: tile.Kind != "offboard"}
 		if tile.Kind == "city" {
 			stations := slices.Clone(b.Tokens[hex.Coord])
 			for name, home := range def.Homes {
@@ -182,36 +190,34 @@ func (b *Board) network(def *Def, company string, floated map[string]bool) *netw
 	}
 
 	for from := range n.stops {
-		var follow func(coord string, edge int, used sides, track []Segment)
+		var follow func(coord string, edge int, used sides, seen hexes, track []Segment)
 		// follow leaves coord over edge and goes on to every stop in reach.
-		follow = func(coord string, edge int, used sides, track []Segment) {
+		follow = func(coord string, edge int, used sides, seen hexes, track []Segment) {
 			next := neighbor(coord, edge)
 			tile, ok := tiles[next]
 			in := (edge + 3) % 6
 			if !ok || !slices.Contains(tile.Edges, in) && !slices.ContainsFunc(tile.Paths, func(p [2]int) bool { return p[0] == in || p[1] == in }) {
 				return
 			}
-			crossed := sides{}.with(side(coord, edge))
-			if crossed.meets(used) {
+			if seen&bits[next] != 0 {
 				return
 			}
-			used = used.or(crossed)
+			seen |= bits[next]
+			used = used.or(sides{}.with(side(coord, edge)))
 			if slices.Contains(tile.Edges, in) {
-				if to := at[next]; to != from {
-					n.stops[from].add(link{to, used, append(slices.Clone(track), Segment{next, in, Stop})})
-				}
+				n.stops[from].add(link{at[next], used, seen &^ n.stops[from].bit, append(slices.Clone(track), Segment{next, in, Stop})})
 			}
 			for _, p := range tile.Paths {
 				for i, a := range p {
 					if a == in {
-						follow(next, p[1-i], used, append(slices.Clone(track), Segment{next, in, p[1-i]}))
+						follow(next, p[1-i], used, seen, append(slices.Clone(track), Segment{next, in, p[1-i]}))
 					}
 				}
 			}
 		}
 		coord := n.stops[from].hex
 		for _, edge := range tiles[coord].Edges {
-			follow(coord, edge, sides{}, []Segment{{coord, Stop, edge}})
+			follow(coord, edge, sides{}, n.stops[from].bit, []Segment{{coord, Stop, edge}})
 		}
 	}
 	return n
@@ -273,12 +279,12 @@ func (s *search) enumerate() {
 // route once, the second arm starts with an earlier link than the first, and
 // stations already dealt with are left out.
 func (s *search) walk(allowed sides, visit func(r run, first, second []link)) {
-	var visited uint64
+	var visited hexes
 	for _, station := range s.stations {
-		visited |= 1 << station
+		visited |= s.stops[station].bit
 		var first, second []link
-		var extend func(at int, r run, visited uint64, arm *[]link, below int)
-		extend = func(at int, r run, visited uint64, arm *[]link, below int) {
+		var extend func(at int, r run, visited hexes, arm *[]link, below int)
+		extend = func(at int, r run, visited hexes, arm *[]link, below int) {
 			if s.timeUp() || r.stops == s.limit {
 				return
 			}
@@ -289,18 +295,18 @@ func (s *search) walk(allowed sides, visit func(r run, first, second []link)) {
 				if len(*arm) == 0 && i >= below {
 					break
 				}
-				if visited&(1<<l.to) != 0 || l.used.meets(r.used) || !l.used.inside(allowed) {
+				if visited&l.hexes != 0 || !l.used.inside(allowed) {
 					continue
 				}
 				next := run{r.used.or(l.used), r.value + s.stops[l.to].value, r.stops + 1}
 				*arm = append(*arm, l)
 				visit(next, first, second)
-				extend(l.to, next, visited|1<<l.to, arm, 0)
+				extend(l.to, next, visited|l.hexes, arm, 0)
 				if arm == &first {
 					start := slices.IndexFunc(s.stops[station].links, func(x link) bool {
 						return x.to == first[0].to && x.used == first[0].used
 					})
-					extend(station, next, visited|1<<l.to, &second, start)
+					extend(station, next, visited|l.hexes, &second, start)
 				}
 				*arm = (*arm)[:len(*arm)-1]
 			}

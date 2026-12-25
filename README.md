@@ -420,6 +420,7 @@ board to keep up to date while you play on the physical one.
 - **Best routes** shows the most a company can earn with its trains and draws each
   route. Tap **+** to add a train, or a train to remove it. The routes follow every
   change, so you can try out a tile or a train and take it back.
+- A train uses each hex only once, even on separate track.
 - A new train rusts older ones and raises the red areas' values. Set **Newest
   train bought** if you do not enter every company's trains.
 - **Show all tiles** allows any fitting tile in any rotation, for corrections.

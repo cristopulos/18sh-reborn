@@ -179,32 +179,33 @@ func bruteForce(b *Board, def *Def, company string) int {
 		if w.stops > 1 && (tile.Kind == "offboard" || tile.Kind == "city" && !mine && len(stations) >= tile.Slots) {
 			return
 		}
-		var move func(at string, edge int, sides map[string]bool)
-		move = func(at string, edge int, sides map[string]bool) {
+		var move func(at string, edge int, sides map[string]bool, visited []string)
+		move = func(at string, edge int, sides map[string]bool, visited []string) {
 			next, in, key := neighbor(at, edge), (edge+3)%6, side(at, edge)
 			hex := def.Hex(next)
-			if hex == nil || sides[key] {
+			if hex == nil || slices.Contains(visited, next) {
 				return
 			}
+			visited = append(slices.Clone(visited), next)
 			crossed := map[string]bool{key: true}
 			for k := range sides {
 				crossed[k] = true
 			}
 			there := b.tileOn(def, hex)
-			if slices.Contains(there.Edges, in) && !slices.Contains(visited, next) {
-				from(next, walk{crossed, w.value, w.stops}, append(slices.Clone(visited), next), own)
+			if slices.Contains(there.Edges, in) {
+				from(next, walk{crossed, w.value, w.stops}, visited, own)
 			}
 			for _, p := range there.Paths {
 				if p[0] == in {
-					move(next, p[1], crossed)
+					move(next, p[1], crossed, visited)
 				}
 				if p[1] == in {
-					move(next, p[0], crossed)
+					move(next, p[0], crossed, visited)
 				}
 			}
 		}
 		for _, edge := range tile.Edges {
-			move(coord, edge, w.sides)
+			move(coord, edge, w.sides, visited)
 		}
 	}
 	for _, hex := range def.Hexes {
@@ -284,8 +285,17 @@ func checkRoutes(t *testing.T, b *Board, def *Def, got Routes) {
 			t.Errorf("%v is worth %d, not %d", route.Stops, value, route.Value)
 		}
 		ends := 0
+		times := map[string]int{}
 		for _, s := range route.Track {
 			tile := b.tileOn(def, def.Hex(s.Hex))
+			if s.From != Stop && s.To != Stop {
+				times[s.Hex] += 2
+			} else {
+				times[s.Hex]++
+			}
+			if times[s.Hex] > 2 {
+				t.Errorf("%v uses %s twice", route.Stops, s.Hex)
+			}
 			if s.From == Stop || s.To == Stop {
 				ends++
 				if !slices.Contains(tile.Edges, max(s.From, s.To)) {
@@ -333,5 +343,30 @@ func TestRoutesOnWorstMap(t *testing.T) {
 			}
 			checkRoutes(t, b, &def, got)
 		}
+	}
+}
+
+// TestRouteUsesEachHexOnce: the only way on from Matsuyama to Niihama crosses
+// F5 twice, on separate track.
+func TestRouteUsesEachHexOnce(t *testing.T) {
+	def := &Def{
+		Hexes: []Hex{
+			{Coord: "F3", Tile: Tile{Kind: "city", Revenue: "20", Slots: 1, Edges: []int{0}}},
+			{Coord: "F5", Tile: Tile{Paths: [][2]int{{3, 0}, {5, 4}}}},
+			{Coord: "F7", Tile: Tile{Paths: [][2]int{{3, 4}}}},
+			{Coord: "G6", Tile: Tile{Paths: [][2]int{{1, 2}}}},
+			{Coord: "G4", Tile: Tile{Kind: "city", Revenue: "20", Slots: 1, Edges: []int{1}}},
+		},
+		Homes:  map[string]string{"IR": "F3"},
+		Trains: For("1889 Shikkoku").Trains,
+	}
+	b := New()
+	b.Trains["IR"], b.Newest = []string{"D"}, "D"
+	if got := b.BestRoutes(context.Background(), def, "IR", everyone); got.Total != 0 {
+		t.Errorf("got %+v, want no route", got)
+	}
+	def.Hexes[1].Tile.Paths = [][2]int{{3, 4}} // straight across once
+	if got := b.BestRoutes(context.Background(), def, "IR", everyone); got.Total != 40 {
+		t.Errorf("got %+v, want 40", got)
 	}
 }
