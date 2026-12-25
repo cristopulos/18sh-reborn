@@ -1,7 +1,7 @@
 // websocket.ts - WebSocket client for connecting to backend
 
 import { gameState, connectionStatus, errorMessage } from './stores';
-import type { WebSocketMessage, GameState } from './types';
+import type { WebSocketMessage, GameState, MapPayload } from './types';
 
 export class GameWebSocketClient {
   private ws: WebSocket | null = null;
@@ -11,7 +11,13 @@ export class GameWebSocketClient {
   private messageQueue: string[] = [];
   private disposed: boolean = false;
 
-  constructor(host: string = 'localhost', port: number = 8080, gameName: string = 'default') {
+  /** With `onMap` the client also opens the game's map, on every (re)connect. */
+  constructor(
+    host: string = 'localhost',
+    port: number = 8080,
+    gameName: string = 'default',
+    private onMap?: (payload: MapPayload | null, error: string) => void
+  ) {
     this.url = `ws://${host}:${port}/ws?game=${encodeURIComponent(gameName)}`;
   }
 
@@ -45,6 +51,7 @@ export class GameWebSocketClient {
         console.debug('WebSocket connected');
         connectionStatus.set('connected');
         errorMessage.set('');
+        if (this.onMap) this.send(JSON.stringify({ type: 'map_open' }));
         // Process any queued messages
         while (this.messageQueue.length > 0) {
           const msg = this.messageQueue.shift();
@@ -87,6 +94,12 @@ export class GameWebSocketClient {
     switch (message.type) {
       case 'state':
         gameState.set(message.payload as GameState);
+        break;
+      case 'map':
+        this.onMap?.(message.payload as MapPayload, '');
+        break;
+      case 'map_error':
+        this.onMap?.(null, message.payload as string);
         break;
       case 'connected':
         console.log('Server:', message.payload);

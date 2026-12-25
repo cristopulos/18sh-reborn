@@ -406,6 +406,25 @@ go test ./... -v
 └── README.md          # This file
 ```
 
+## Map page (1889)
+
+The **Map** link on an 1889 dashboard opens `/map?game=<name>`, a copy of the
+board to keep up to date while you play on the physical one.
+
+- Tap a hex, then a tile. Only legal tiles are offered, already turned to join
+  existing track. Tap the tile again, or **Rotate**, for the next legal rotation.
+- Tap a city to add or remove stations. Home stations are shown automatically.
+- The page follows the operating company and lists the turns with no tile
+  entered. Pick one to fill it in, or press **No tile laid**.
+- **Show all tiles** allows any fitting tile in any rotation, for corrections.
+
+Nothing in the game waits for the map. It is saved as `<name>.map.json` beside
+the game and is not affected by the TUI's `undo`.
+
+To use it from phones on the same network, start the frontend with
+`npm run dev -- --host` and open the "Network" address it prints. Port 8080 must
+be reachable too. Anyone on that network can then view the game and edit the map.
+
 ## WebSocket Protocol
 
 The backend broadcasts game state via WebSocket at `ws://localhost:8080/ws?game=<name>`.

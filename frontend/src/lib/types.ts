@@ -255,7 +255,72 @@ export interface GameState {
   srPasses?: number;
 }
 
+/** One company's turn in an operating round, as tracked for the map. */
+export interface MapTurn {
+  round: number;
+  or: number;
+  company: string;
+  /** Track recorded, or confirmed that none was laid. */
+  entered: boolean;
+}
+
+export interface Tile {
+  id?: string;
+  color: string;
+  count?: number;
+  kind?: 'city' | 'town' | 'offboard';
+  revenue?: string;
+  slots?: number;
+  label?: string;
+  /** Edges joined to the stop: 0 is the bottom side, then clockwise. */
+  edges?: number[];
+  /** Edges joined to each other. */
+  paths?: [number, number][];
+  port?: boolean;
+}
+
+export interface MapHex {
+  coord: string;
+  name?: string;
+  cost?: number;
+  port?: boolean;
+  tile: Tile;
+}
+
+export interface MapDef {
+  tiles: Tile[];
+  hexes: MapHex[];
+  homes: Record<string, string>;
+}
+
+export interface Placed {
+  tile: string;
+  rot: number;
+}
+
+export interface Board {
+  tiles: Record<string, Placed>;
+  tokens: Record<string, string[]>;
+  turns: MapTurn[];
+}
+
+/** `def` comes only when the map is opened; no `board` means no map for the variant. */
+export interface MapPayload {
+  def?: MapDef;
+  board?: Board;
+}
+
+export interface MapEdit {
+  op: 'tile' | 'token' | 'turn';
+  hex?: string;
+  tile?: string;
+  rot?: number;
+  company?: string;
+  on?: boolean;
+  turn?: MapTurn;
+}
+
 export interface WebSocketMessage {
-  type: 'state' | 'error' | 'connected' | 'games_list';
-  payload: GameState | string | string[];
+  type: 'state' | 'error' | 'connected' | 'games_list' | 'map' | 'map_error';
+  payload: GameState | MapPayload | string | string[];
 }

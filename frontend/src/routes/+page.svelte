@@ -17,7 +17,7 @@
 
   // Get game name from URL path or query param
   let gameName = $derived(page.params.game ?? page.url.searchParams.get('game') ?? '');
-  let wsHost = $derived(page.url.searchParams.get('host') ?? 'localhost');
+  let wsHost = $derived((page.url.searchParams.get('host') ?? page.url.hostname) || 'localhost');
   let wsPort = $derived.by(() => {
     const parsed = parseInt(page.url.searchParams.get('port') ?? '8080', 10);
     // Empty or malformed ?port= values parse to NaN — fall back to the default.
@@ -71,6 +71,7 @@
 {:else}
   <GameDashboard
     {gameName}
+    mapHref={`/map${page.url.search}`}
     onRefresh={refreshConnection}
     onShowSettings={() => showSettings = true}
   />

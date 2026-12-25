@@ -34,11 +34,12 @@
 
   interface Props {
     gameName: string;
+    mapHref: string;
     onRefresh: () => void;
     onShowSettings: () => void;
   }
 
-  let { gameName, onRefresh, onShowSettings }: Props = $props();
+  let { gameName, mapHref, onRefresh, onShowSettings }: Props = $props();
 
   function getStatusColor(status: string): string {
     switch (status) {
@@ -291,6 +292,9 @@
     </div>
 
     <div class="header-right">
+      {#if $gameState?.rulesProfile?.variant === '1889 Shikkoku'}
+        <a class="map-link" href={mapHref}>Map</a>
+      {/if}
       <button class="icon-btn" onclick={onRefresh} title="Refresh connection" aria-label="Refresh connection">
         <span class="refresh-icon">↻</span>
       </button>
@@ -655,6 +659,15 @@
   .icon-btn:hover {
     background: rgba(255, 255, 255, 0.28);
     transform: scale(1.05);
+  }
+
+  .map-link {
+    padding: 0.35rem 0.7rem;
+    color: #fff;
+    font-weight: 600;
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
   }
 
   .icon-btn:active {

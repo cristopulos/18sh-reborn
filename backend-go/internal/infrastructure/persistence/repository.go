@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"18sh-backend/internal/domain/board"
 	"18sh-backend/internal/domain/game"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -71,12 +73,17 @@ func (r *Repository) Save(state *game.State) error {
 		return err
 	}
 
-	data, err := json.MarshalIndent(state, "", "  ")
+	return writeJSON(filename, state)
+}
+
+// writeJSON replaces a file atomically.
+func writeJSON(filename string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	tmpFile, err := os.CreateTemp(r.dataDir, filepath.Base(filename)+".*.tmp")
+	tmpFile, err := os.CreateTemp(filepath.Dir(filename), filepath.Base(filename)+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -183,7 +190,7 @@ func (r *Repository) ModTime(gameName string) (time.Time, bool) {
 	return info.ModTime(), true
 }
 
-// Delete removes a saved game
+// Delete removes a saved game and its map
 func (r *Repository) Delete(gameName string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -192,5 +199,52 @@ func (r *Repository) Delete(gameName string) error {
 	if err != nil {
 		return err
 	}
-	return os.Remove(filename)
+	if err := os.Remove(filename); err != nil {
+		return err
+	}
+	if err := os.Remove(boardFile(filename)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// boardFile names the map kept beside a save. The extra dot keeps it out of
+// the games list.
+func boardFile(gameFile string) string {
+	return strings.TrimSuffix(gameFile, ".json") + ".map.json"
+}
+
+// LoadBoard returns a game's map, or nil when it has none yet.
+func (r *Repository) LoadBoard(gameName string) (*board.Board, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	filename, err := r.fileNameFor(gameName)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(boardFile(filename))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	b := board.New()
+	if err := json.Unmarshal(data, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// SaveBoard stores a game's map.
+func (r *Repository) SaveBoard(gameName string, b *board.Board) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	filename, err := r.fileNameFor(gameName)
+	if err != nil {
+		return err
+	}
+	return writeJSON(boardFile(filename), b)
 }

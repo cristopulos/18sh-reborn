@@ -20,8 +20,10 @@ type Message struct {
 
 // broadcastMsg is a message queued for the hub's broadcast loop. gameName
 // scopes delivery: only clients registered for that game receive it. An
-// empty gameName means "fan out to every client" (e.g. the games list).
+// empty gameName means "fan out to every client" (e.g. the games list). A
+// message with a client goes to that client only.
 type broadcastMsg struct {
+	client   *Client
 	gameName string
 	data     []byte
 }
@@ -52,6 +54,8 @@ type Hub struct {
 	gameStates map[string]*cachedState
 	repo       *persistence.Repository
 	mu         sync.RWMutex
+	// boardMu serializes load-change-save cycles on map files.
+	boardMu sync.Mutex
 }
 
 // Client represents a single WebSocket connection
@@ -208,6 +212,9 @@ func (h *Hub) deliver(message broadcastMsg) {
 	sentCount := 0
 	for client := range h.clients {
 		// Per-game filter: empty gameName fans out to everyone.
+		if message.client != nil && message.client != client {
+			continue
+		}
 		if message.gameName != "" && message.gameName != client.gameName {
 			continue
 		}
@@ -298,6 +305,7 @@ func (h *Hub) BroadcastState(gameName string, state *game.State) {
 	logger.Printf("[BROADCAST] Broadcasting to %d clients", clientCount)
 
 	h.enqueue(broadcastMsg{gameName: gameName, data: data})
+	h.refreshTurns(gameName, state)
 }
 
 // BroadcastGamesList sends the games list to all connected clients
@@ -343,17 +351,16 @@ func (h *Hub) ServeWs(w http.ResponseWriter, r *http.Request) {
 		gameName: gameName,
 	}
 
-	// Start pump goroutines BEFORE registering. The read/write pumps only
-	// need to exist before the register send so an immediate reply is
-	// consumed; the register path queues the snapshot on the buffered (256)
+	// Start the write pump before registering and the read pump after it, so
+	// no request is answered before the client is known. The register path queues the snapshot on the buffered (256)
 	// send channel, so no settling delay is needed — writePump may start
 	// draining at any time without losing the message.
 	go client.writePump()
-	go client.readPump()
-	logger.Printf("[SERVE] Pump goroutines started for game: %s", gameName)
+	logger.Printf("[SERVE] Write pump started for game: %s", gameName)
 
 	// Now register the client - this will trigger initial state send
 	client.hub.register <- client
+	go client.readPump()
 	logger.Printf("[SERVE] Client registration sent for game: %s", gameName)
 }
 
@@ -368,6 +375,7 @@ func (c *Client) readPump() {
 	// Keepalive: the client must answer the protocol-level pings sent by
 	// writePump (browsers do this natively). Silence for pongWait tears the
 	// connection down, which frees the hub entry for a dead peer.
+	c.conn.SetReadLimit(4096)
 	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error {
 		return c.conn.SetReadDeadline(time.Now().Add(pongWait))
@@ -385,7 +393,10 @@ func (c *Client) readPump() {
 		}
 
 		// Handle incoming messages
-		var msg Message
+		var msg struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
 		if err := json.Unmarshal(message, &msg); err != nil {
 			logger.Printf("Error parsing message: %v", err)
 			continue
@@ -394,6 +405,10 @@ func (c *Client) readPump() {
 		switch msg.Type {
 		case "list_games":
 			c.handleListGames()
+		case "map_open":
+			c.handleMap(nil, false)
+		case "map_edit":
+			c.handleMap(msg.Payload, true)
 		}
 	}
 }
