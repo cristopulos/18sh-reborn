@@ -313,6 +313,7 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		a.Loans = 0
 	}
 
+	gs.state.Takeovers = append(gs.state.Takeovers, game.Takeover{Company: absorbed, By: survivor})
 	b.ShareSize = newSize
 	effects = append(effects, gs.netPositions(survivor)...)
 	// The survivor's share count must match its new size: any missing share

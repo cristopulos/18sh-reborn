@@ -4,10 +4,11 @@
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
   import { resolveCompanyColors } from '$lib/companyColors';
-  import { SIDE, HALF, candidates, center, routeColors, segmentPath, tileOn, type Candidate } from '$lib/board';
+  import { SIDE, HALF, candidates, center, redAreas, areaOf, routeColors, segmentPath, tileOn, type Candidate } from '$lib/board';
   import TileArt from '$lib/components/TileArt.svelte';
   import RoutesPanel from '$lib/components/RoutesPanel.svelte';
-  import type { Board, MapDef, MapEdit, MapHex, MapTurn, Placed, Routes } from '$lib/types';
+  import SetupPanel from '$lib/components/SetupPanel.svelte';
+  import type { Board, MapDef, MapEdit, MapHex, MapTurn, Placed, Routes, Tile } from '$lib/types';
   import '../../app.css';
 
   // Without ?game= the page follows the game open in the TUI.
@@ -24,6 +25,9 @@
   /** The hex being edited, with what lay there and whose turn it was on opening. */
   let open = $state.raw<{ hex: MapHex; base: Placed | undefined; turn: MapTurn | null; wasEntered: boolean } | null>(null);
   let showAll = $state(false);
+  let setup = $state(false);
+  /** Who earns a bonus added next; '' for everyone. */
+  let bonusFor = $state('');
   let picked = $state.raw<MapTurn | null>(null);
 
   /** The company whose best routes are drawn; '' when none has floated. */
@@ -85,11 +89,12 @@
 
   let view = $derived.by(() => {
     if (!def) return '0 0 1 1';
-    const points = def.hexes.map((h) => center(h.coord));
-    const left = Math.min(...points.map((p) => p.x)) - SIDE - 4;
-    const top = Math.min(...points.map((p) => p.y)) - HALF - 4;
-    const right = Math.max(...points.map((p) => p.x)) + SIDE + 4;
-    const bottom = Math.max(...points.map((p) => p.y)) + HALF + 4;
+    const points = def.hexes.map((h) => center(h.coord, def!.pointy));
+    const [wide, high] = def.pointy ? [HALF, SIDE] : [SIDE, HALF];
+    const left = Math.min(...points.map((p) => p.x)) - wide - 4;
+    const top = Math.min(...points.map((p) => p.y)) - high - 4;
+    const right = Math.max(...points.map((p) => p.x)) + wide + 4;
+    const bottom = Math.max(...points.map((p) => p.y)) + high + 4;
     return `${left} ${top} ${right - left} ${bottom - top}`;
   });
 
@@ -106,21 +111,32 @@
   }
 
   const money = (value: number) => `${game?.currency ?? '¥'}${value.toLocaleString()}`;
-  let floated = $derived(
-    Object.keys(def?.homes ?? {})
-      .filter((name) => game?.companies[name]?.floated)
-      .map((name) => ({ name, ...colors(name) }))
+  let companies = $derived(
+    Object.keys(def?.homes ?? {}).length
+      ? Object.keys(def!.homes)
+      : Object.keys(game?.companies ?? {}).filter((name) => game!.companies[name].status !== 'LIQUIDATED').sort()
   );
+  let floated = $derived(
+    companies.filter((name) => game?.companies[name]?.floated).map((name) => ({ name, ...colors(name) }))
+  );
+  let privates = $derived(
+    Object.values(game?.privates ?? {}).filter((p) => p.owner === routing && !p.closed).map((p) => p.name)
+  );
+  let unvalued = $derived(def?.values && board ? redAreas(def).filter((h) => !board!.values[areaOf(h)]).length : 0);
+  let openTile = $derived(def && board && open ? tileOn(def, open.hex, lying, board.values) : null);
 
   function showRoutes(company: string) {
     if (company !== routing) routes = null;
     routing = company;
     open = null;
+    setup = false;
   }
 
   function openHex(hex: MapHex) {
-    if (hex.tile.color === 'red' || (hex.tile.color === 'gray' && hex.tile.kind !== 'city')) return;
+    if ((hex.tile.color === 'red' && !def?.values) || (hex.tile.color === 'gray' && hex.tile.kind !== 'city')) return;
     showAll = false;
+    setup = false;
+    bonusFor = '';
     open = { hex, base: board?.tiles[hex.coord], turn, wasEntered: turn?.entered ?? false };
   }
 
@@ -138,12 +154,15 @@
   const colors = (company: string) =>
     resolveCompanyColors(game?.rulesProfile?.variant ?? '1889 Shikkoku', company, game?.companies[company]);
 
-  function stations(coord: string) {
+  /** Stations in the first or second city of a hex; all in the first once the two are joined. */
+  function stations(coord: string, tile: Tile, second = false) {
     if (!def || !board) return [];
+    const other = board.tokens[`${coord}/2`] ?? [];
+    if (second) return other.map((name) => ({ name, ...colors(name) }));
     const homes = Object.keys(def.homes).filter((company) => def!.homes[company] === coord);
     return [
       ...homes.map((name) => ({ name, ...colors(name), faded: !game?.companies[name]?.floated })),
-      ...(board.tokens[coord] ?? []).map((name) => ({ name, ...colors(name) })),
+      ...[...(board.tokens[coord] ?? []), ...(tile.second?.length ? [] : other)].map((name) => ({ name, ...colors(name) })),
     ];
   }
 
@@ -162,9 +181,12 @@
         <button disabled={!online} onclick={() => send({ op: 'turn', turn: { ...turn!, entered: true } })}>No tile laid</button>
       {/if}
     {/if}
+    {#if def?.values}
+      <button class="right" onclick={() => { setup = !setup; open = null; routing = null; routes = null; }}>Setup</button>
+    {/if}
     {#if def && board}
       <button
-        class="routes"
+        class:right={!def.values}
         onclick={() => showRoutes(routing || (floated.find((c) => c.name === turn?.company) ?? floated[0])?.name || '')}
       >{routing && routes ? `${routing} ${money(routes.total)}` : 'Best routes'}</button>
     {/if}
@@ -182,16 +204,22 @@
       {/each}
     </div>
   {/if}
+  {#if unvalued && !setup}
+    <div class="missed">
+      <span>{unvalued} red {unvalued === 1 ? 'area has' : 'areas have'} no value yet. Enter them under Setup.</span>
+    </div>
+  {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if unsupported}
-    <p class="note">This game has no map yet. Only 1889 does.</p>
+    <p class="note">This game has no map yet. Only 1889 and 18USA do.</p>
   {:else if def && board}
     <div class="map">
-      <svg viewBox={view} role="group" aria-label="Map">
+      <svg viewBox={view} style={`min-width:${Math.round(Number(view.split(' ')[2]) * 0.77)}px`} role="group" aria-label="Map">
         {#each def.hexes as hex (hex.coord)}
-          {@const at = center(hex.coord)}
+          {@const at = center(hex.coord, def.pointy)}
           {@const placed = board.tiles[hex.coord]}
+          {@const tile = tileOn(def, hex, placed, board.values)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <g
             transform={`translate(${at.x} ${at.y})`}
@@ -201,9 +229,16 @@
             data-tile={placed ? `${placed.tile}/${placed.rot}` : ''}
             onclick={() => openHex(hex)}
           >
-            <TileArt tile={tileOn(def, hex, placed)} stations={stations(hex.coord)} />
-            {#if !placed && hex.cost}<text class="cost" x="20" y="-31">▲{hex.cost}</text>{/if}
-            <text class="name" y="37">{hex.name ?? hex.coord}</text>
+            <TileArt {tile} pointy={def.pointy} stations={stations(hex.coord, tile)} second={stations(hex.coord, tile, true)} />
+            {#if !placed && hex.cost}<text class="cost" x={def.pointy ? 0 : 20} y={def.pointy ? -33 : -31}>▲{hex.cost}</text>{/if}
+            {#each board.bonuses[hex.coord] ?? [] as bonus, i (i)}
+              {@const c = bonus.company ? colors(bonus.company) : { background: '#fff8d6', text: '#20262d' }}
+              <g class="bonus" transform={`translate(27 ${-9 + 13 * i})`}>
+                <rect x="-14" y="-6" width="28" height="12" rx="3" fill={c.background} stroke="#20262d" />
+                <text y="3.5" fill={c.text}>+{bonus.value}</text>
+              </g>
+            {/each}
+            <text class="name" y={def.pointy ? 30 : 37}>{hex.name ?? (hex.group ? '' : hex.coord)}</text>
             {#if open?.hex.coord === hex.coord}
               <circle r={HALF - 3} fill="none" stroke="#d6336c" stroke-width="4" />
             {/if}
@@ -213,8 +248,9 @@
           {#each routes.routes as route, i (i)}
             <g class="route" data-testid="route" stroke={routeColors[i % routeColors.length]}>
               {#each route.track as s, k (k)}
-                {@const at = center(s.hex)}
-                <path d={segmentPath(s.from, s.to)} transform={`translate(${at.x} ${at.y})`} />
+                {@const at = center(s.hex, def.pointy)}
+                {@const hex = def.hexes.find((h) => h.coord === s.hex)!}
+                <path d={segmentPath(s.from, s.to, tileOn(def, hex, board.tiles[s.hex]), def.pointy)} transform={`translate(${at.x} ${at.y})`} />
               {/each}
             </g>
           {/each}
@@ -225,9 +261,13 @@
     <p class="note">Loading map…</p>
   {/if}
 
+  {#if setup && !open && def && board}
+    <SetupPanel {def} {board} {online} {send} onclose={() => (setup = false)} />
+  {/if}
+
   {#if routing !== null && !open && def && board}
     <RoutesPanel
-      {def} {board} {routes} {money} {online} {send}
+      {def} {board} {routes} {privates} {money} {online} {send}
       companies={floated}
       company={routing}
       onpick={showRoutes}
@@ -251,7 +291,7 @@
         <button class="done" onclick={() => (open = null)}>Close</button>
       </div>
 
-      {#if open.hex.tile.color !== 'gray'}
+      {#if open.hex.tile.color !== 'gray' && open.hex.tile.color !== 'red'}
         <div class="tiles">
           {#each choices as choice (choice.tile.id)}
             {@const isLying = lying?.tile === choice.tile.id}
@@ -263,38 +303,81 @@
               aria-label={`Tile ${choice.tile.id}`}
               onclick={() => lay({ tile: choice.tile.id!, rot: isLying ? nextRotation(choice, rot) : rot })}
             >
-              <svg viewBox={`${-SIDE - 2} ${-HALF - 2} ${2 * SIDE + 4} ${2 * HALF + 4}`}>
-                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} />
+              <svg viewBox={`${-SIDE - 2} ${-SIDE - 2} ${2 * SIDE + 4} ${2 * SIDE + 4}`}>
+                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} />
               </svg>
-              <small>#{choice.tile.id} · {choice.left - (isLying ? 1 : 0)} left</small>
+              <small>#{choice.tile.id} {Number.isFinite(choice.left) ? ` · ${choice.left - (isLying ? 1 : 0)} left` : ''}</small>
             </button>
           {:else}
             <p>No tile can be laid here now.</p>
           {/each}
         </div>
         <div class="row">
-          <label><input type="checkbox" bind:checked={showAll} /> Show all tiles (corrections)</label>
+          <label><input type="checkbox" bind:checked={showAll} /> Show all tiles ({def.values ? 'special tiles, corrections' : 'corrections'})</label>
           {#if lying}
             <button disabled={!online} onclick={() => lay(undefined, open!.wasEntered)}>Remove tile</button>
           {/if}
         </div>
       {/if}
 
-      {#if open.hex.tile.kind === 'city'}
+      {#if openTile?.kind === 'city'}
+        {#each openTile.second?.length ? [false, true] : [false] as second (second)}
+          <div class="row">
+            <span>{openTile.second?.length ? (second ? 'Left city:' : 'Right city:') : 'Stations:'}</span>
+            {#each companies.filter((c) => def!.homes[c] !== open!.hex.coord) as company (company)}
+              {@const on = stations(open.hex.coord, openTile, second).some((s) => s.name === company)}
+              {@const c = colors(company)}
+              <button
+                class="company"
+                class:acting={company === open.turn?.company}
+                aria-pressed={on}
+                disabled={!online}
+                style={on ? `background:${c.background};color:${c.text}` : `border-color:${c.background}`}
+                onclick={() => send({ op: 'token', hex: open!.hex.coord, company, on: !on, second })}
+              >{company}</button>
+            {/each}
+          </div>
+        {/each}
+      {/if}
+
+      {#if def.values && open.hex.tile.color === 'red'}
+        <label class="row">
+          Value:
+          <select
+            disabled={!online}
+            value={board.values[areaOf(open.hex)] ?? ''}
+            onchange={(e) => send({ op: 'value', hex: open!.hex.coord, value: e.currentTarget.value })}
+          >
+            <option value="">not set</option>
+            {#each def.values as value (value)}<option>{value}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if def.values}
         <div class="row">
-          <span>Stations:</span>
-          {#each Object.keys(def.homes).filter((c) => def!.homes[c] !== open!.hex.coord) as company (company)}
-            {@const on = (board.tokens[open.hex.coord] ?? []).includes(company)}
-            {@const c = colors(company)}
+          <span>Bonus:</span>
+          {#each board.bonuses[open.hex.coord] ?? [] as bonus, i (i)}
             <button
-              class="company"
-              class:acting={company === open.turn?.company}
-              aria-pressed={on}
+              class="placed"
               disabled={!online}
-              style={on ? `background:${c.background};color:${c.text}` : `border-color:${c.background}`}
-              onclick={() => send({ op: 'token', hex: open!.hex.coord, company, on: !on })}
-            >{company}</button>
+              aria-label={`Remove +${bonus.value}`}
+              onclick={() => send({ op: 'bonus', hex: open!.hex.coord, value: bonus.value, company: bonus.company, on: false })}
+            >+{bonus.value} {bonus.company ?? ''} ✕</button>
           {/each}
+          {#each ['10', '20', '10/20'] as value (value)}
+            <button
+              disabled={!online}
+              aria-label={`Add +${value}`}
+              onclick={() => send({ op: 'bonus', hex: open!.hex.coord, value, company: bonusFor, on: true })}
+            >+{value}</button>
+          {/each}
+          <label>
+            for
+            <select bind:value={bonusFor}>
+              <option value="">everyone</option>
+              {#each companies as company (company)}<option>{company}</option>{/each}
+            </select>
+          </label>
         </div>
       {/if}
     </section>
@@ -315,14 +398,17 @@
     min-height: 2.5rem; padding: 0 0.75rem; border: 2px solid #aeb8c2; border-radius: var(--border-radius);
     background: #fff; color: #333; font: inherit; cursor: pointer; touch-action: manipulation;
   }
+  select { min-height: 2.5rem; font: inherit; }
+  .placed { background: #fff8d6; }
   button:disabled { opacity: 0.5; cursor: default; }
   button.selected { border-color: #d6336c; }
   .map { flex: 1; min-height: 0; overflow: auto; }
-  .map svg { display: block; width: 100%; min-width: 720px; max-height: 100%; min-height: 560px; }
+  .map svg { display: block; width: 100%; max-height: 100%; min-height: 560px; }
   .map g { cursor: pointer; outline: none; }
   .map text { text-anchor: middle; font-size: 9px; font-weight: 600; pointer-events: none; }
   .map .route { fill: none; stroke-width: 6; stroke-linecap: round; pointer-events: none; }
-  .routes { margin-left: auto; }
+  .right { margin-left: auto; }
+  .map .bonus text { font-size: 8.5px; }
   .name { fill: #20262d; stroke: rgba(255, 255, 255, 0.85); stroke-width: 2.5px; paint-order: stroke; }
   .cost { fill: #6b4f2a; }
   .sheet {

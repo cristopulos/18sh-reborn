@@ -14,6 +14,10 @@ type Train struct {
 	Rusts string `json:"rusts,omitempty"`
 	// Step selects the offboard value once this train is on the table.
 	Step int `json:"step,omitempty"`
+	// Lingers: the train runs once more after rusting. The players remove it.
+	Lingers bool `json:"lingers,omitempty"`
+	// Car marks the Pullman car, which adds to the run of another train.
+	Car bool `json:"car,omitempty"`
 }
 
 func (t Train) reach() int {
@@ -41,7 +45,10 @@ func (b *Board) Running(def *Def, company string) []Train {
 			continue
 		}
 		train := def.Trains[i]
-		if train.Rusts == "" || b.newest(def) < def.train(train.Rusts) {
+		if train.Car {
+			continue
+		}
+		if train.Rusts == "" || train.Lingers || b.newest(def) < def.train(train.Rusts) {
 			running = append(running, train)
 		}
 	}
@@ -51,7 +58,7 @@ func (b *Board) Running(def *Def, company string) []Train {
 // setTrain adds or removes one train. Rusted trains stay listed, so lowering
 // Newest after a mistake brings them back.
 func (b *Board) setTrain(def *Def, company, name string, on bool) error {
-	if _, known := def.Homes[company]; !known {
+	if !def.known(company) {
 		return fmt.Errorf("no company %q on this map", company)
 	}
 	i := def.train(name)
@@ -64,14 +71,17 @@ func (b *Board) setTrain(def *Def, company, name string, on bool) error {
 		}
 		return nil
 	}
-	if rusts := def.Trains[i].Rusts; rusts != "" && b.newest(def) >= def.train(rusts) {
+	if rusts := def.Trains[i].Rusts; rusts != "" && !def.Trains[i].Lingers && b.newest(def) >= def.train(rusts) {
 		return fmt.Errorf("%s-trains have rusted", name)
+	}
+	if def.Trains[i].Car && slices.Contains(b.Trains[company], name) {
+		return fmt.Errorf("%s already has a Pullman car", company)
 	}
 	if len(b.Running(def, company)) >= 6 {
 		return fmt.Errorf("%s has too many trains", company)
 	}
 	b.Trains[company] = append(b.Trains[company], name)
-	if i > b.newest(def) {
+	if i > b.newest(def) && !def.Trains[i].Car {
 		b.Newest = name
 	}
 	return nil

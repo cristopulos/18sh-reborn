@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SIDE, HALF, edgePoint } from '../board';
+  import { SIDE, HALF, edgePoint, stopPoint } from '../board';
   import type { Tile } from '../types';
 
   interface Station {
@@ -9,7 +9,7 @@
     /** Reserved for a company that has not started yet. */
     faded?: boolean;
   }
-  let { tile, stations = [] }: { tile: Tile; stations?: Station[] } = $props();
+  let { tile, stations = [], second = [], pointy = false }: { tile: Tile; stations?: Station[]; second?: Station[]; pointy?: boolean } = $props();
 
   const fills: Record<string, string> = {
     white: '#e3ecd2',
@@ -19,28 +19,37 @@
     gray: '#b9bec4',
     red: '#e08a7d',
   };
-  const outline = [
-    [SIDE, 0], [SIDE / 2, HALF], [-SIDE / 2, HALF], [-SIDE, 0], [-SIDE / 2, -HALF], [SIDE / 2, -HALF],
-  ].join(' ');
+  const corners = [[SIDE, 0], [SIDE / 2, HALF], [-SIDE / 2, HALF], [-SIDE, 0], [-SIDE / 2, -HALF], [SIDE / 2, -HALF]];
+  let outline = $derived(corners.map(([x, y]) => (pointy ? [y, x] : [x, y])).join(' '));
   const slotSpots: Record<number, [number, number][]> = {
     1: [[0, 0]],
     2: [[-13, 0], [13, 0]],
     3: [[-13, 7], [13, 7], [0, -15]],
+    4: [[-13, -13], [13, -13], [-13, 13], [13, 13]],
   };
 
   let tracks = $derived([
     ...(tile.paths ?? []).map(([a, b]) => {
-      const from = edgePoint(a);
-      const to = edgePoint(b);
+      const from = edgePoint(a, pointy);
+      const to = edgePoint(b, pointy);
       return `M${from.x} ${from.y}Q0 0 ${to.x} ${to.y}`;
     }),
-    ...(tile.edges ?? []).map((edge) => {
-      const at = edgePoint(edge);
-      return `M${at.x} ${at.y}L0 0`;
-    }),
+    ...[tile.edges ?? [], tile.second ?? []].flatMap((edges, i) =>
+      edges.map((edge) => {
+        const at = edgePoint(edge, pointy);
+        const stop = stopPoint(tile, i === 1, pointy);
+        return `M${at.x} ${at.y}L${stop.x} ${stop.y}`;
+      })
+    ),
   ]);
   // More stations than slots only happens while the map needs correcting.
-  let spots = $derived(slotSpots[Math.min(3, Math.max(tile.slots ?? 1, stations.length))]);
+  let first = $derived(stopPoint(tile, false, pointy));
+  let other = $derived(stopPoint(tile, true, pointy));
+  let slots = $derived([
+    ...slotSpots[Math.min(4, Math.max(tile.slots ?? 1, stations.length))]
+      .map(([x, y], i) => ({ x: x + first.x, y: y + first.y, station: stations[i] as Station | undefined })),
+    ...(tile.second?.length ? [{ ...other, station: second[0] as Station | undefined }] : []),
+  ]);
 </script>
 
 <polygon points={outline} fill={fills[tile.color]} stroke="#5b6470" stroke-width="1.5" />
@@ -51,8 +60,7 @@
   <path {d} fill="none" stroke="#20262d" stroke-width="7" />
 {/each}
 {#if tile.kind === 'city'}
-  {#each spots as [x, y], i (i)}
-    {@const station = stations[i]}
+  {#each slots as { x, y, station }, i (i)}
     <circle
       cx={x} cy={y} r="12.5"
       fill={station && !station.faded ? station.background : '#fff'}
@@ -72,7 +80,7 @@
   <text y="-25" class="value">{tile.revenue}</text>
 {/if}
 {#if tile.label}
-  <text x="-33" y="5" class="label">{tile.label}</text>
+  <text x={pointy ? -27 : -33} y={pointy ? -14 : 5} class="label">{tile.label}</text>
 {/if}
 
 <style>

@@ -3,6 +3,7 @@ package game
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -100,6 +101,9 @@ type State struct {
 	// SRPasses counts the consecutive passes since the last stock-round action.
 	// While it is zero, PriorityDeal and NextSRPlayer name the same seat.
 	SRPasses int `json:"srPasses,omitempty"`
+	// Takeovers lists the 18USA companies that merged, were sold or were
+	// liquidated, oldest first. The map moves their stations and trains.
+	Takeovers []Takeover `json:"takeovers,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -107,6 +111,13 @@ type State struct {
 	// loading an old save. Migrate moves its companies into Privates and clears
 	// it; the field is unexported so it is never written back.
 	legacyAuction *legacyAuctionState
+}
+
+// Takeover is a company that left the game. By took over its stations and
+// trains; it is empty when nobody did.
+type Takeover struct {
+	Company string `json:"company"`
+	By      string `json:"by,omitempty"`
 }
 
 // UnmarshalJSON decodes a State and captures the retired "auction" save block
@@ -800,6 +811,7 @@ func (s *State) Clone() *State {
 	}
 	clone.GameOver = s.GameOver
 	clone.ActiveCompany = s.ActiveCompany
+	clone.Takeovers = slices.Clone(s.Takeovers)
 	clone.NextSRPlayer = s.NextSRPlayer
 	clone.SRPasses = s.SRPasses
 	clone.MarketClock = s.MarketClock

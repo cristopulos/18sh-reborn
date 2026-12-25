@@ -1,7 +1,6 @@
 # 18USA map and best routes: plan
 
-Status: planned, nothing built yet. It extends the 1889 map page and route
-solver (`backend-go/internal/domain/board/`, `frontend/src/routes/map/`).
+Status: built
 
 The page stays a companion to the physical board: little to enter, and any
 mistake can be corrected directly.
@@ -46,6 +45,11 @@ plain track is unlimited, and 7- and 8-trains can run on dense gray track.
 - Time it on random dense late-game maps with the largest fleets.
 - Target: a proven answer within the 5-second limit on realistic maps. If it
   misses, change the search method before going on.
+
+Result: met, after changing the search to skip routes that cannot be part of a
+better total. Random mixed-colour boards with up to 65 tiles laid are always
+proven. With 75 to 85 tiles, 4 of 120 runs were not. Maps covered in only brown
+and gray track often run out of time; the page then says so.
 
 ### 2. Map and tiles
 

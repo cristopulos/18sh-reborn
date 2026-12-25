@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"18sh-backend/internal/domain/board"
@@ -43,11 +44,18 @@ func (c *Client) handleRoutes(raw json.RawMessage) {
 		floated[name] = company.Floated
 	}
 
+	powers := slices.Clone(b.Powers[request.Company])
+	for _, name := range def.Powers {
+		if p := state.GetPrivate(name); p != nil && !p.Closed && p.Owner == request.Company {
+			powers = append(powers, name)
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), routesTimeout)
 	c.stopRoutes = cancel
 	go func() {
 		defer cancel()
-		routes := b.BestRoutes(ctx, def, request.Company, floated)
+		routes := b.BestRoutes(ctx, def, request.Company, floated, powers...)
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			h.enqueue(broadcastMsg{client: c, data: encode("routes", routes)})
 		}

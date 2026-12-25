@@ -337,4 +337,11 @@ func TestMergerBuysNoTokens(t *testing.T) {
 	tc.Execute("next MA")
 	tc.Execute("merge SP UP")
 	tc.Assert().CompanyCash("UP", 400).CompanyShareSize("UP", 5)
+	if got := tc.State().Takeovers; !reflect.DeepEqual(got, []game.Takeover{{Company: "SP", By: "UP"}}) {
+		t.Errorf("takeovers %v", got)
+	}
+	tc.Execute("undo")
+	if got := tc.Service().GetState().Takeovers; len(got) != 0 {
+		t.Errorf("undo must remove the takeover, got %v", got)
+	}
 }

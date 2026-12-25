@@ -321,7 +321,7 @@ func (h *Hub) BroadcastState(gameName string, state *game.State) {
 	logger.Printf("[BROADCAST] Broadcasting to %d clients", clientCount)
 
 	h.enqueue(broadcastMsg{gameName: gameName, data: data})
-	h.refreshTurns(gameName, state)
+	h.refreshBoard(gameName, state)
 }
 
 // BroadcastGamesList sends the games list to all connected clients

@@ -34,7 +34,7 @@ func randomBoard(r *rand.Rand, def *Def, colors []string, stations int) *Board {
 					joined := 0
 					probe := &Board{Tiles: map[string]Placed{hex.Coord: {tile.ID, rot}}}
 					for e := range 6 {
-						next := def.Hex(neighbor(hex.Coord, e))
+						next := def.Hex(def.neighbor(hex.Coord, e))
 						if hasExit(probe.tileOn(def, hex), e) && next != nil {
 							joined++
 							if hasExit(b.tileOn(def, next), (e+3)%6) {
@@ -60,14 +60,14 @@ func randomBoard(r *rand.Rand, def *Def, colors []string, stations int) *Board {
 	for range stations {
 		hex := &def.Hexes[r.Intn(len(def.Hexes))]
 		if hex.Tile.Kind == "city" {
-			_ = b.setToken(def, hex, companies[r.Intn(7)], true)
+			_ = b.setToken(def, hex, companies[r.Intn(7)], true, false)
 		}
 	}
 	return b
 }
 
 func hasExit(tile Tile, edge int) bool {
-	return slices.Contains(tile.Edges, edge) || slices.ContainsFunc(tile.Paths, func(p [2]int) bool { return p[0] == edge || p[1] == edge })
+	return slices.Contains(tile.Edges, edge) || slices.Contains(tile.Second, edge) || slices.ContainsFunc(tile.Paths, func(p [2]int) bool { return p[0] == edge || p[1] == edge })
 }
 
 // TestRoutesOnSmallMap checks totals worked out by hand on the line
@@ -148,85 +148,159 @@ func TestTrainEdits(t *testing.T) {
 	}
 }
 
+// place lists the hexes that count as the same place as hex.
+func place(def *Def, hex *Hex) []string {
+	all := []string{hex.Coord}
+	for _, h := range def.Hexes {
+		if hex.Group != "" && h.Group == hex.Group {
+			all = append(all, h.Coord)
+		}
+	}
+	return all
+}
+
 // bruteForce tries every combination of every route, walking hex by hex
-// without the solver's shortcuts.
-func bruteForce(b *Board, def *Def, company string) int {
+// without the solver's shortcuts. All companies are taken to have their homes.
+func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 	type walk struct {
-		sides map[string]bool
-		value int
-		stops int
+		sides   map[string]bool
+		value   int
+		stops   int
+		places  []string // hexes that count, not a skipped one
+		skipped bool
 	}
 	side := func(coord string, edge int) string {
-		return min(coord+" "+neighbor(coord, edge), neighbor(coord, edge)+" "+coord)
+		return min(coord+" "+def.neighbor(coord, edge), def.neighbor(coord, edge)+" "+coord)
 	}
+	tokens := func(coord string) (sum int) {
+		for _, bonus := range b.Bonuses[coord] {
+			if bonus.Company == "" || bonus.Company == company {
+				sum += map[string]int{"10": 10, "20": 20, "10/20": 10}[bonus.Value]
+				if bonus.Value == "10/20" && slices.Contains([]string{"5", "6", "7", "8"}, b.Newest) {
+					sum += 10
+				}
+			}
+		}
+		return sum
+	}
+	canSkip := slices.Contains(powers, UnionSwitch)
+
 	var all []walk
-	var from func(coord string, w walk, visited []string, own bool)
-	from = func(coord string, w walk, visited []string, own bool) {
+	var from func(coord string, second bool, w walk, visited []string, own bool)
+	var move func(at string, edge int, w walk, visited []string, own bool)
+	from = func(coord string, second bool, w walk, visited []string, own bool) {
 		tile := b.tileOn(def, def.Hex(coord))
-		stations := slices.Clone(b.Tokens[coord])
+		edges, slots, stations := tile.Edges, tile.Slots, slices.Clone(b.Tokens[coord])
+		if second {
+			edges, slots, stations = tile.Second, 1, b.Tokens[coord+"/2"]
+		} else if len(tile.Second) == 0 {
+			stations = append(stations, b.Tokens[coord+"/2"]...)
+		}
 		for name, home := range def.Homes {
 			if home == coord {
 				stations = append(stations, name)
 			}
 		}
 		mine := tile.Kind == "city" && slices.Contains(stations, company)
-		w.value += b.value(def, tile)
+		w.value += b.value(def, tile) + tokens(coord)
+		if tile.Label == "C.T." && !mine {
+			w.value -= 10
+		}
 		w.stops++
+		w.places = append(slices.Clone(w.places), coord)
 		own = own || mine
 		if w.stops > 1 && own {
 			all = append(all, w)
 		}
-		if w.stops > 1 && (tile.Kind == "offboard" || tile.Kind == "city" && !mine && len(stations) >= tile.Slots) {
+		if w.stops > 1 && (tile.Kind == "offboard" || tile.Kind == "city" && !mine && len(stations) >= slots) {
 			return
 		}
-		var move func(at string, edge int, sides map[string]bool, visited []string)
-		move = func(at string, edge int, sides map[string]bool, visited []string) {
-			next, in, key := neighbor(at, edge), (edge+3)%6, side(at, edge)
-			hex := def.Hex(next)
-			if hex == nil || slices.Contains(visited, next) {
-				return
+		for _, edge := range edges {
+			move(coord, edge, w, visited, own)
+		}
+	}
+	move = func(at string, edge int, w walk, visited []string, own bool) {
+		next, in, key := def.neighbor(at, edge), (edge+3)%6, side(at, edge)
+		hex := def.Hex(next)
+		if hex == nil || slices.Contains(visited, next) {
+			return
+		}
+		visited = append(slices.Clone(visited), place(def, hex)...)
+		crossed := map[string]bool{key: true}
+		for k := range w.sides {
+			crossed[k] = true
+		}
+		w.sides = crossed
+		there := b.tileOn(def, hex)
+		for i, edges := range [][]int{there.Edges, there.Second} {
+			if !slices.Contains(edges, in) {
+				continue
 			}
-			visited = append(slices.Clone(visited), next)
-			crossed := map[string]bool{key: true}
-			for k := range sides {
-				crossed[k] = true
-			}
-			there := b.tileOn(def, hex)
-			if slices.Contains(there.Edges, in) {
-				from(next, walk{crossed, w.value, w.stops}, visited, own)
-			}
-			for _, p := range there.Paths {
-				if p[0] == in {
-					move(next, p[1], crossed, visited)
-				}
-				if p[1] == in {
-					move(next, p[0], crossed, visited)
+			from(next, i == 1, w, visited, own)
+			if canSkip && !w.skipped && there.Kind != "offboard" {
+				past := w
+				past.skipped = true
+				for _, out := range edges {
+					if out != in {
+						move(next, out, past, visited, own)
+					}
 				}
 			}
 		}
-		for _, edge := range tile.Edges {
-			move(coord, edge, w.sides, visited)
+		w.places = append(slices.Clone(w.places), next)
+		w.value += tokens(next)
+		if there.Label == "R.J." {
+			w.value += 10
+		}
+		for _, p := range there.Paths {
+			if p[0] == in {
+				move(next, p[1], w, visited, own)
+			}
+			if p[1] == in {
+				move(next, p[0], w, visited, own)
+			}
 		}
 	}
 	for _, hex := range def.Hexes {
-		if len(b.tileOn(def, &hex).Edges) > 0 {
-			from(hex.Coord, walk{}, []string{hex.Coord}, false)
+		tile := b.tileOn(def, &hex)
+		if len(tile.Edges) > 0 {
+			from(hex.Coord, false, walk{}, place(def, &hex), false)
+		}
+		if len(tile.Second) > 0 {
+			from(hex.Coord, true, walk{}, place(def, &hex), false)
 		}
 	}
 
 	trains := b.Running(def, company)
 	best := 0
-	var assign func(i int, used map[string]bool, total int)
-	assign = func(i int, used map[string]bool, total int) {
+	// helps left: Pullman, Union Switch, Great Northern, Double Heading
+	var assign func(i int, used map[string]bool, total, south int, left [4]bool)
+	assign = func(i int, used map[string]bool, total, south int, left [4]bool) {
 		best = max(best, total)
 		if i == len(trains) {
 			return
 		}
-		assign(i+1, used, total)
+		assign(i+1, used, total, south, left)
 	next:
 		for _, w := range all {
+			after := left
+			if w.skipped {
+				if !left[1] {
+					continue
+				}
+				after[1] = false
+			}
 			if w.stops > trains[i].reach() {
-				continue
+				if !left[3] || trains[i].Rusts == "" || w.stops > trains[i].reach()+1 {
+					continue
+				}
+				after[3] = false
+			}
+			ends := south
+			if slices.ContainsFunc(w.places, func(c string) bool { return def.Hex(c).Group == "Mexico" }) {
+				if ends++; ends > 2 {
+					continue
+				}
 			}
 			together := map[string]bool{}
 			for k := range used {
@@ -238,10 +312,34 @@ func bruteForce(b *Board, def *Def, company string) int {
 				}
 				together[k] = true
 			}
-			assign(i+1, together, total+w.value)
+			has := func(c string) bool { return slices.Contains(w.places, c) }
+			north := 0
+			if has("B14") && has("B8") {
+				north = 30
+				if has("B2") && has("D20") {
+					north = 60
+				}
+			}
+			for _, pullman := range []bool{false, true} {
+				for _, line := range []bool{false, true} {
+					if pullman && !left[0] || line && (!left[2] || north == 0) {
+						continue
+					}
+					value, rest := w.value, after
+					if pullman {
+						value += 20 * w.stops
+						rest[0] = false
+					}
+					if line {
+						value += north
+						rest[2] = false
+					}
+					assign(i+1, together, total+value, ends, rest)
+				}
+			}
 		}
 	}
-	assign(0, nil, 0)
+	assign(0, nil, 0, 0, [4]bool{slices.Contains(b.Trains[company], "P"), canSkip, slices.Contains(powers, GreatNorthern), slices.Contains(powers, DoubleHeading)})
 	return best
 }
 
@@ -281,7 +379,8 @@ func checkRoutes(t *testing.T, b *Board, def *Def, got Routes) {
 		for _, coord := range route.Stops {
 			value += b.value(def, b.tileOn(def, def.Hex(coord)))
 		}
-		if value != route.Value {
+		helped := route.Pullman || route.Skips != "" || len(b.Bonuses)+len(b.Powers) > 0
+		if value != route.Value && !helped {
 			t.Errorf("%v is worth %d, not %d", route.Stops, value, route.Value)
 		}
 		ends := 0
@@ -298,15 +397,15 @@ func checkRoutes(t *testing.T, b *Board, def *Def, got Routes) {
 			}
 			if s.From == Stop || s.To == Stop {
 				ends++
-				if !slices.Contains(tile.Edges, max(s.From, s.To)) {
+				if !slices.Contains(slices.Concat(tile.Edges, tile.Second), max(s.From, s.To)) {
 					t.Errorf("no track for %+v", s)
 				}
-			} else if !slices.Contains(tile.Paths, [2]int{s.From, s.To}) && !slices.Contains(tile.Paths, [2]int{s.To, s.From}) {
+			} else if s.Hex != route.Skips && !slices.Contains(tile.Paths, [2]int{s.From, s.To}) && !slices.Contains(tile.Paths, [2]int{s.To, s.From}) {
 				t.Errorf("no track for %+v", s)
 			}
 			for _, e := range []int{s.From, s.To} {
 				if e != Stop {
-					crossed[min(s.Hex+neighbor(s.Hex, e), neighbor(s.Hex, e)+s.Hex)]++
+					crossed[min(s.Hex+def.neighbor(s.Hex, e), def.neighbor(s.Hex, e)+s.Hex)]++
 				}
 			}
 		}

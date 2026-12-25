@@ -2,12 +2,14 @@
   import { routeColors } from '../board';
   import type { Board, MapDef, MapEdit, Routes } from '../types';
 
-  let { def, board, companies, company, routes, money, online, send, onpick, onclose }: {
+  let { def, board, companies, company, routes, privates, money, online, send, onpick, onclose }: {
     def: MapDef;
     board: Board;
     companies: { name: string; background: string; text: string }[];
     company: string;
     routes: Routes | null;
+    /** Private companies the company owns in the tracker. */
+    privates: string[];
     money: (value: number) => string;
     online: boolean;
     send: (edit: MapEdit) => void;
@@ -17,9 +19,17 @@
 
   let newest = $derived(def.trains.findIndex((t) => t.name === board.newest));
   let usable = $derived(
-    def.trains.filter((t) => !t.rusts || newest < def.trains.findIndex((o) => o.name === t.rusts))
+    def.trains.filter((t) => !t.car && (!t.rusts || newest < def.trains.findIndex((o) => o.name === t.rusts)))
   );
-  let owned = $derived((board.trains[company] ?? []).filter((name) => usable.some((t) => t.name === name)));
+  const kind = (name: string) => def.trains.find((t) => t.name === name);
+  const isUsable = (name: string) => usable.some((t) => t.name === name);
+  let owned = $derived(
+    (board.trains[company] ?? []).filter((name) => isUsable(name) || kind(name)?.lingers || kind(name)?.car)
+  );
+  let cars = $derived(def.trains.filter((t) => t.car && !owned.includes(t.name)));
+  const powerNames: Record<string, string> = {
+    P17: 'Great Northern', P19: 'Union Switch', P30: 'Double Heading',
+  };
   const place = (coord: string) => def.hexes.find((h) => h.coord === coord)?.name ?? coord;
 </script>
 
@@ -46,7 +56,7 @@
           disabled={!online}
           aria-label={`Remove ${name}-train`}
           onclick={() => send({ op: 'train', company, train: name, on: false })}
-        >{name} ✕</button>
+        >{kind(name)?.car ? 'Pullman' : name}{isUsable(name) || kind(name)?.car ? '' : ' (last run)'} ✕</button>
       {/each}
       <span>Add:</span>
       {#each usable as train (train.name)}
@@ -56,7 +66,24 @@
           onclick={() => send({ op: 'train', company, train: train.name, on: true })}
         >+{train.name}</button>
       {/each}
+      {#each cars as car (car.name)}
+        <button disabled={!online} onclick={() => send({ op: 'train', company, train: car.name, on: true })}>+Pullman</button>
+      {/each}
     </div>
+    {#if def.powers}
+      <div class="row">
+        <span>Private companies:</span>
+        {#each def.powers as power (power)}
+          {@const on = privates.includes(power) || (board.powers[company] ?? []).includes(power)}
+          <button
+            class:owned={on}
+            aria-pressed={on}
+            disabled={!online || privates.includes(power)}
+            onclick={() => send({ op: 'power', company, value: power, on: !on })}
+          >{power} {powerNames[power]}</button>
+        {/each}
+      </div>
+    {/if}
 
     {#if routes && owned.length}
       <ol>
@@ -67,6 +94,9 @@
             {#if route.stops.length}
               <strong>{money(route.value)}</strong>
               <span>{route.stops.map(place).join(' – ')}</span>
+              {#if route.pullman}<em>with Pullman</em>{/if}
+              {#if route.skips}<em>skips {place(route.skips)}</em>{/if}
+              {#if route.extra}<em>one extra stop</em>{/if}
             {:else}
               <span>no route</span>
             {/if}
@@ -85,7 +115,7 @@
       value={newest < 0 ? def.trains[0].name : board.newest}
       onchange={(e) => send({ op: 'newest', train: e.currentTarget.value })}
     >
-      {#each def.trains as train (train.name)}<option>{train.name}</option>{/each}
+      {#each def.trains.filter((t) => !t.car) as train (train.name)}<option>{train.name}</option>{/each}
     </select>
   </label>
 </section>

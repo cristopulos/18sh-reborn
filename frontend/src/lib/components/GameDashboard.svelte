@@ -293,7 +293,7 @@
     </div>
 
     <div class="header-right">
-      {#if $gameState?.rulesProfile?.variant === '1889 Shikkoku'}
+      {#if ['1889 Shikkoku', '18USA'].includes($gameState?.rulesProfile?.variant ?? '')}
         <a class="map-link" href={mapHref}>Map</a>
       {/if}
       <button class="map-link" onclick={onJoin}>Join</button>

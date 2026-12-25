@@ -407,9 +407,9 @@ go test ./... -v
 └── README.md          # This file
 ```
 
-## Map page (1889)
+## Map page (1889 and 18USA)
 
-The **Map** link on an 1889 dashboard opens `/map?game=<name>`, a copy of the
+The **Map** link on an 1889 or 18USA dashboard opens `/map?game=<name>`, a copy of the
 board to keep up to date while you play on the physical one.
 
 - Tap a hex, then a tile. Only legal tiles are offered, already turned to join
@@ -427,6 +427,25 @@ board to keep up to date while you play on the physical one.
 
 Nothing in the game waits for the map. It is saved as `<name>.map.json` beside
 the game and is not affected by the TUI's `undo`.
+
+### 18USA
+
+- **Setup**: pick the three metropolises and each red area's value token.
+- **Home stations** are not fixed. Tap the city where a company starts, then the
+  company. New York has two cities until its brown tile.
+- **Bonus** in a hex's panel adds +10, +20 or +10/20 (20 from phase 5) for every
+  train through that hex. Use it for coal, oil, ore, bridges and city subsidies. For
+  Express Freight (P8), choose the company under **for** and put +10 on the red area.
+- **Show all tiles** also offers Rural Junction (P26), Company Town (P27) and
+  Regional Headquarters (P16).
+- **Best routes** has the Pullman car and switches for P17, P19 and P30. Those a
+  company owns in the tracker are already on. "+" trains stay after rusting,
+  marked "last run": remove them after that run.
+- Mergers, acquisitions and liquidations entered in the TUI move or remove the
+  company's stations and trains. Undoing one also takes back later station, train
+  and bonus changes on the map.
+- The search stops after five seconds and says so if a better total may exist.
+  That happens mostly with Union Switch (P19) on crowded late maps.
 
 ### Joining by phone
 

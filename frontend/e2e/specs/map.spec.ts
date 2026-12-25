@@ -156,6 +156,57 @@ test('draws the best routes and follows changes', async ({ page }) => {
   await expect(page.getByTestId('route')).toHaveCount(0);
 });
 
+test('plays 18USA with its setup, bonuses and private companies', async ({ page }) => {
+  createTestGame('usatest', {
+    gameVariant: '18USA', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { PRR: company('PRR'), UP: company('UP') }, orQueue: ['PRR', 'UP'], activeCompany: 'PRR',
+  } as never);
+  await page.goto('/map?game=usatest&host=localhost&port=9998');
+  await expect(page.getByText('7 red areas have no value yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Setup' }).click();
+  const setup = page.getByLabel('Setup', { exact: true });
+  await setup.getByRole('button', { name: 'Denver' }).click();
+  await expect(hex(page, 'E11 Denver')).toHaveAttribute('data-tile', 'X04/0');
+  await setup.getByLabel('Mexico').selectOption('30/40/50/60');
+  await setup.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText('6 red areas have no value yet')).toBeVisible();
+
+  await layTurned(page, 'B8 Helena', '57', 1);
+  await page.getByRole('button', { name: 'PRR', exact: true }).click();
+  await layTurned(page, 'B10', '9', 1);
+  await layTurned(page, 'B12', '9', 1);
+  await page.getByRole('button', { name: 'Add +10', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Remove +10' })).toBeVisible();
+  await layTurned(page, 'B14 Fargo', '57', 1);
+
+  // New York has two cities with a slot each.
+  await hex(page, 'D28 New York City').click();
+  const cities = page.getByRole('button', { name: 'UP', exact: true });
+  await expect(cities).toHaveCount(2);
+  await cities.nth(1).click();
+  await expect(cities.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(cities.nth(0)).toHaveAttribute('aria-pressed', 'false');
+
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  const panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'PRR' }).click();
+  await panel.getByRole('button', { name: 'Add 5-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $50');
+  await panel.getByRole('button', { name: '+Pullman' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $90');
+  await panel.getByRole('button', { name: /Great Northern/ }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $120');
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: 'test-results/usa.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: 'test-results/usa-phone.png' });
+
+  // From phase 5 an empty city starts green.
+  await hex(page, 'C17 Minneapolis').click();
+  await expect(page.getByRole('button', { name: 'Tile 57' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Tile 14' })).toBeVisible();
+});
+
 test('built pages join by QR on one port', async ({ page }) => {
   // The backend itself serves these, without ?host or ?port.
   await page.goto('http://localhost:9998/?game=maptest');

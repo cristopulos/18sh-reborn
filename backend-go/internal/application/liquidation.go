@@ -239,6 +239,7 @@ func (gs *GameService) liquidateCompany(params map[string]interface{}) *game.Res
 		effects = append(effects, settled...)
 	}
 
+	gs.state.Takeovers = append(gs.state.Takeovers, game.Takeover{Company: company, By: acquirerName})
 	effects = append(effects, gs.resetCorporation(company)...)
 	effects = append(effects, gs.resolveCashCrises(president, shorters)...)
 
@@ -390,6 +391,7 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 	effects = append(effects, settled...)
 
 	// 6. Reset the target shell.
+	gs.state.Takeovers = append(gs.state.Takeovers, game.Takeover{Company: company, By: acquirer.Name})
 	effects = append(effects, gs.resetCorporation(company)...)
 	effects = append(effects, gs.resolveCashCrises(president, shorters)...)
 

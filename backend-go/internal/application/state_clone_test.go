@@ -60,6 +60,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.ActiveCompany = "PRR"
 	s.NextSRPlayer = "BOB"
 	s.SRPasses = 1
+	s.Takeovers = []game.Takeover{{Company: "SP", By: "UP"}}
 	s.ORQueue = []string{"PRR", "B&O"}
 	s.MarketClock = 77
 

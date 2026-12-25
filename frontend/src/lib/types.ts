@@ -170,6 +170,7 @@ export interface Share {
  */
 export interface PrivateCompany {
   name: string;
+  closed?: boolean;
   faceValue: number;
   revenue: number;
   owner: string;   // "" if unsold
@@ -253,6 +254,8 @@ export interface GameState {
   nextSRPlayer?: string;
   /** Consecutive stock-round passes. Optional — absent when zero. */
   srPasses?: number;
+  /** 18USA companies that merged, were sold or were liquidated. */
+  takeovers?: { company: string; by?: string }[];
 }
 
 /** One company's turn in an operating round, as tracked for the map. */
@@ -272,8 +275,14 @@ export interface Tile {
   revenue?: string;
   slots?: number;
   label?: string;
-  /** Edges joined to the stop: 0 is the bottom side, then clockwise. */
+  /** Edges joined to the stop, clockwise from the bottom side (lower left when the map is pointy). */
   edges?: number[];
+  /** Edges joined to a second, separate city (New York). */
+  second?: number[];
+  /** Only for this hex, where it replaces the ordinary tiles. */
+  hex?: string;
+  /** Special tile: 'city' replaces a city, 'any' goes on any empty space. */
+  fits?: 'city' | 'any';
   /** Edges joined to each other. */
   paths?: [number, number][];
   port?: boolean;
@@ -284,14 +293,25 @@ export interface MapHex {
   name?: string;
   cost?: number;
   port?: boolean;
+  /** Hexes with the same group are one place (Mexico). */
+  group?: string;
   tile: Tile;
 }
 
 export interface MapDef {
+  /** Hexes have a corner on top. */
+  pointy?: boolean;
   tiles: Tile[];
   hexes: MapHex[];
+  /** Company → home hex; empty when homes are chosen during the game. */
   homes: Record<string, string>;
   trains: Train[];
+  /** Value tokens for the red areas. */
+  values?: string[];
+  /** Starting tiles of the possible metropolises. */
+  metros?: Record<string, Placed>;
+  /** Private companies that change how trains run. */
+  powers?: string[];
 }
 
 /** A kind of train, listed from the first to the last. */
@@ -299,6 +319,11 @@ export interface Train {
   name: string;
   /** The train whose first purchase removes this one. */
   rusts?: string;
+  step?: number;
+  /** Runs once more after rusting. */
+  lingers?: boolean;
+  /** The Pullman car. */
+  car?: boolean;
 }
 
 export interface Placed {
@@ -314,6 +339,17 @@ export interface Board {
   trains: Record<string, string[]>;
   /** Latest train bought by anyone; '' before the first. */
   newest: string;
+  /** Red area → its value token. */
+  values: Record<string, string>;
+  bonuses: Record<string, Bonus[]>;
+  /** Company → private companies switched on by hand. */
+  powers: Record<string, string[]>;
+}
+
+/** A token that adds to every train through its hex, or only to one company's. */
+export interface Bonus {
+  value: string;
+  company?: string;
 }
 
 /** One train's run. `from` and `to` are edges, or -1 for the hex's stop. */
@@ -322,6 +358,11 @@ export interface Route {
   value: number;
   stops: string[];
   track: { hex: string; from: number; to: number }[];
+  pullman?: boolean;
+  /** City passed without stopping. */
+  skips?: string;
+  /** Made one stop more than the train's number. */
+  extra?: boolean;
 }
 
 export interface Routes {
@@ -347,7 +388,10 @@ export interface JoinInfo {
 }
 
 export interface MapEdit {
-  op: 'tile' | 'token' | 'train' | 'newest' | 'turn';
+  op: 'tile' | 'token' | 'train' | 'newest' | 'value' | 'bonus' | 'power' | 'turn';
+  value?: string;
+  /** Station in the hex's second city. */
+  second?: boolean;
   train?: string;
   hex?: string;
   tile?: string;
