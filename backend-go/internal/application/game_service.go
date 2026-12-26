@@ -412,6 +412,9 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		if getBool(cmd.Params, "norun") {
 			return game.NewResult(false, "The norun keyword is only available in 1862", false)
 		}
+		if len(getOptionChoices(cmd.Params)) > 0 {
+			return game.NewResult(false, "Option choices are only available in 1862", false)
+		}
 		return gs.mergeCompanies(cmd.Params)
 	case game.CmdTransferShares:
 		return gs.transferShares(cmd.Params)

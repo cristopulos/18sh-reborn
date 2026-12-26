@@ -484,8 +484,8 @@ and `end_game` are typed as the table plays.
 | `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `WNR revenue 150 keep` |
 | `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
 | `CO trainless` | Toggle half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
-| `CO refinance` | Half-return exchange; the bank pays 10 × original par | `ESR refinance` |
-| `merge NON + SURV [norun] [by PLAYER]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. A merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge ECR + ESR by ALICE` |
+| `CO refinance [sell HOLDER...] [redeem HOLDER...]` | Half-return exchange; the bank pays 10 × original par. Optional `sell`/`redeem` lists name option holders (each keyword takes one or more holders; a redeem must be affordable from player cash or the company treasury) | `ESR refinance redeem ALICE` |
+| `merge NON + SURV [norun] [by PLAYER] [sell HOLDER...] [redeem HOLDER...]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it; `sell`/`redeem` lists choose option outcomes in any position after the companies (each keyword takes one or more holders; name the surviving company for its own option). A named holder with no option or an unaffordable redeem is refused before anything changes. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. A merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge WSTI + NE sell LINDA redeem RICHARD EMMA NE` |
 | `lner` | Record LNER formation at the end of the OR set where the first H train is bought; entered during an OR set, the next SR and a full three-OR set follow | `lner` |
 | `CO bankrupt` / `close CO` | Pay holders and restart the company, or delete it for a fresh par | `WNR bankrupt` |
 
@@ -520,9 +520,13 @@ step left; a receivership company must withhold. `hudson` pays the treasury
 delta, pays holders revenue + delta and moves the price on that total.
 `refinance` and `merge` perform the exchange, price, par, presidency and asset
 moves; the director who initiated a merger starts the option order and wins
-director ties ahead of the clockwise seats (5.2.4/5.2.5). Option-share lines
-name the exact `sells ... flat total` or `cash -` command; the certificate's
-shares and total value are printed, so the copied command runs as shown.
+director ties ahead of the clockwise seats (5.2.4/5.2.5). Option choices in the
+command resolve holders in seat order before the state changes; unnamed holders
+keep their option lines, and an effects hint reminds you to `undo` and name the
+choices if a later holder needed an earlier declined share in the pool.
+Option-share lines name the exact `sells ... flat total` or `cash -` command;
+the certificate's shares and total value are printed, so the copied command
+runs as shown.
 Redeemed or merged company treasury shares count as the company's own stock in
 share walks, mergers/refinancing, LNER and closing, never as a player.
 The 0c cell bankrupts a company automatically, `1000e` ends the game on the next

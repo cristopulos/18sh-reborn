@@ -80,6 +80,50 @@ func (p *argParser) reject(token, why string) {
 	}
 }
 
+// addOptionChoice records one holder's option decision for a 1862 merger or
+// refinance. Holder names are compared case-insensitively, so naming one twice
+// (in the same list or under both keywords) is refused.
+func addOptionChoice(choices map[string]string, holder, choice string) string {
+	name := strings.ToUpper(holder)
+	if _, exists := choices[name]; exists {
+		return strconv.Quote(holder) + " is named twice in the option choices"
+	}
+	choices[name] = choice
+	return ""
+}
+
+// parseRefinanceChoices parses the optional sell/redeem lists after
+// `<company> refinance`. Each keyword takes one or more holder names.
+func (p *argParser) parseRefinanceChoices(tokens []string) (map[string]string, string) {
+	choices := make(map[string]string)
+	mode := ""
+	hasName := false
+	for _, token := range tokens {
+		lower := strings.ToLower(token)
+		if mode == "" {
+			if lower != "sell" && lower != "redeem" {
+				return nil, strconv.Quote(token) + " is not an option choice — use sell <holder...> or redeem <holder...>"
+			}
+			mode = lower
+			hasName = false
+			continue
+		}
+		if hasName && (lower == "sell" || lower == "redeem") {
+			mode = lower
+			hasName = false
+			continue
+		}
+		if err := addOptionChoice(choices, token, mode); err != "" {
+			return nil, err
+		}
+		hasName = true
+	}
+	if mode != "" && !hasName {
+		return nil, mode + " needs at least one holder name"
+	}
+	return choices, ""
+}
+
 func (p *argParser) parse(parts []string) *Command {
 	if len(parts) == 0 {
 		return nil
@@ -117,15 +161,55 @@ func (p *argParser) parse(parts []string) *Command {
 			}
 		}
 	case "merge":
-		// merge <A> + <B> [norun] [by <player>] or merge <A> <B> [...]
-		// 1862 adds `norun` (an acquisition at the END of the survivor's turn)
-		// and `by <player>` (the director who initiated the merger).
+		// merge <A> + <B> [norun] [by <player>] [sell|redeem <holder>...] or merge <A> <B> [...]
+		// 1862 adds `norun` (an acquisition at the END of the survivor's turn),
+		// `by <player>` (the director who initiated the merger) and option
+		// choices (`sell`/`redeem` followed by one or more holder names, any
+		// position after the companies). A holder/keyword name works as the
+		// first name after a keyword, just as `by <player>` takes its next token.
 		args := parts[1:]
 		norun := false
 		initiator := ""
 		rest := make([]string, 0, len(args))
+		choices := make(map[string]string)
+		mode := ""
+		hasName := false
 		for i := 0; i < len(args); i++ {
-			switch strings.ToLower(args[i]) {
+			token := args[i]
+			lower := strings.ToLower(token)
+			if mode != "" && !hasName {
+				if err := addOptionChoice(choices, token, mode); err != "" {
+					return &Command{Type: CmdInvalid, Params: map[string]interface{}{"error": err}}
+				}
+				hasName = true
+				continue
+			}
+			if mode != "" && hasName {
+				switch lower {
+				case "sell", "redeem":
+					mode = lower
+					hasName = false
+					continue
+				case "norun":
+					norun = true
+					mode = ""
+					continue
+				case "by":
+					if i+1 >= len(args) {
+						return nil
+					}
+					initiator = args[i+1]
+					i++
+					mode = ""
+					continue
+				default:
+					if err := addOptionChoice(choices, token, mode); err != "" {
+						return &Command{Type: CmdInvalid, Params: map[string]interface{}{"error": err}}
+					}
+					continue
+				}
+			}
+			switch lower {
 			case "norun":
 				norun = true
 			case "by":
@@ -134,9 +218,15 @@ func (p *argParser) parse(parts []string) *Command {
 				}
 				initiator = args[i+1]
 				i++
+			case "sell", "redeem":
+				mode = lower
+				hasName = false
 			default:
-				rest = append(rest, args[i])
+				rest = append(rest, token)
 			}
+		}
+		if mode != "" && !hasName {
+			return &Command{Type: CmdInvalid, Params: map[string]interface{}{"error": mode + " needs at least one holder name"}}
 		}
 		var absorbed, survivor string
 		switch len(rest) {
@@ -162,6 +252,9 @@ func (p *argParser) parse(parts []string) *Command {
 		}
 		if initiator != "" {
 			cmd.Params["initiator"] = initiator
+		}
+		if len(choices) > 0 {
+			cmd.Params["optionChoices"] = choices
 		}
 		return cmd
 	case "lner":
@@ -702,13 +795,17 @@ func (p *argParser) parse(parts []string) *Command {
 				}
 			}
 		case "refinance":
-			// <company> refinance — 1862: the half-return exchange.
-			return &Command{
-				Type: CmdRefinance,
-				Params: map[string]interface{}{
-					"company": entity,
-				},
+			// <company> refinance [sell|redeem <holder>...] — 1862: the
+			// half-return exchange, with optional holder option choices.
+			params := map[string]interface{}{"company": entity}
+			choices, err := p.parseRefinanceChoices(parts[2:])
+			if err != "" {
+				return &Command{Type: CmdInvalid, Params: map[string]interface{}{"error": err}}
 			}
+			if len(choices) > 0 {
+				params["optionChoices"] = choices
+			}
+			return &Command{Type: CmdRefinance, Params: params}
 		case "liquidate":
 			// <company> liquidate <bid> [<acquirer>] — record a 0l sale directly
 			if len(parts) >= 3 {

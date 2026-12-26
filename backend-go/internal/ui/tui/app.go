@@ -759,8 +759,8 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]trainless[-]                 Toggle half-value shares (obligations/scores)\n" +
 		"  [yellow]NAME[-] [aqua]hudson[-] [yellow]REVENUE[-]        G Hudson Manoeuvre (revenue + treasury delta)\n" +
 		"  [yellow]NAME[-] [aqua]sells[-] [yellow]n CORP @PRICE flat[-]  Off-market sale (no price move)\n" +
-		"  [yellow]NAME[-] [aqua]refinance[-]                 Refinance exchange (half shares back, 10×original par)\n" +
-		"  [aqua]merge[-] [yellow]A + B [norun][-]           Merge into B; norun = acquisition, B is done\n" +
+		"  [yellow]NAME[-] [aqua]refinance[-] [yellow][sell|redeem H...][-]   Refinance exchange (half shares back, 10×original par)\n" +
+		"  [aqua]merge[-] [yellow]A + B [norun] [by P] [sell|redeem H...][-]  Merge into B; norun = acquisition, B is done; option choices in seat order\n" +
 		"  [aqua]lner[-]                         Form the LNER (IPO→pool, cert limit, final OR set)\n" +
 		"  [yellow]NAME[-] [aqua]bankrupt[-] / [aqua]close[-] [yellow]NAME[-]   Pay holders and restart / delete company\n" +
 		"  [aqua]next[-] [yellow]SR|OR[-]                   Stock round / operating round transition\n\n" +

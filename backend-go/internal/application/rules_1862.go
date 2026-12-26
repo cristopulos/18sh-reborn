@@ -1367,6 +1367,49 @@ func playerSet1862(players map[string]*entity.Player) map[string]bool {
 	return set
 }
 
+// getOptionChoices reads the parser's option choices (holder -> sell/redeem)
+// and normalizes both sides to the state's uppercase/lowercase form.
+func getOptionChoices(params map[string]interface{}) map[string]string {
+	raw, ok := params["optionChoices"].(map[string]string)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	choices := make(map[string]string, len(raw))
+	for holder, choice := range raw {
+		choices[strings.ToUpper(strings.TrimSpace(holder))] = strings.ToLower(strings.TrimSpace(choice))
+	}
+	return choices
+}
+
+// optionHolderError1862 rejects an option choice naming something that is not
+// a player or corporation in the game, or a known entity that takes no part in
+// this exchange. The exchange itself rejects holders that have no option.
+func (gs *GameService) optionHolderError1862(choices map[string]string, holders []string) string {
+	if len(choices) == 0 {
+		return ""
+	}
+	inExchange := make(map[string]bool, len(holders))
+	for _, holder := range holders {
+		inExchange[holder] = true
+	}
+	names := make([]string, 0, len(choices))
+	for holder := range choices {
+		names = append(names, holder)
+	}
+	sort.Strings(names)
+	for _, holder := range names {
+		if _, isPlayer := gs.state.Players[holder]; !isPlayer {
+			if _, isCompany := gs.state.Companies[holder]; !isCompany {
+				return fmt.Sprintf("Unknown holder %s in the option choices", holder)
+			}
+		}
+		if !inExchange[holder] {
+			return fmt.Sprintf("%s is not a holder in this exchange", holder)
+		}
+	}
+	return ""
+}
+
 func optionLine1862(opt game.MergerOption1862) string {
 	shares := opt.Shares
 	if shares <= 0 {
@@ -1462,13 +1505,30 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 
 	party := gs.party1862(comp)
 	holders := gs.mergeHolders1862(comp.President, company, company)
+	choices := getOptionChoices(params)
+	if msg := gs.optionHolderError1862(choices, holders); msg != "" {
+		return game.NewResult(false, msg, false)
+	}
+	var availableCash map[string]int
+	if len(choices) > 0 {
+		availableCash = make(map[string]int, len(holders))
+		for _, holder := range holders {
+			if p := gs.state.Players[holder]; p != nil {
+				availableCash[holder] = p.Cash
+			} else if c := gs.state.Companies[holder]; c != nil {
+				availableCash[holder] = c.Cash
+			}
+		}
+	}
 	input := game.MergerInput1862{
-		Type:       "refinance",
-		Originator: company,
-		Survivor:   party,
-		Holders:    holders,
-		NewPrice:   comp.Value,
-		Players:    playerSet1862(gs.state.Players),
+		Type:          "refinance",
+		Originator:    company,
+		Survivor:      party,
+		Holders:       holders,
+		NewPrice:      comp.Value,
+		Players:       playerSet1862(gs.state.Players),
+		OptionChoices: choices,
+		AvailableCash: availableCash,
 	}
 	exchange, msg := game.ExchangeMerger1862(input)
 	if msg != "" {
@@ -1640,7 +1700,7 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s is in receivership — it cannot merge", non), false)
 	}
 	norun := getBool(params, "norun")
-	initiator, originatorCompany, initErr := gs.resolveInitiator1862(sc, nc, params)
+	initiator, _, initErr := gs.resolveInitiator1862(sc, nc, params)
 	if initErr != "" {
 		return game.NewResult(false, initErr, false)
 	}
@@ -1652,19 +1712,41 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 
 	partySurv := gs.party1862(sc)
 	partyNon := gs.party1862(nc)
-	holders := gs.mergeHolders1862(initiator, originatorCompany, surv, non)
+	// The combined company holder is the resulting (surviving) corporation,
+	// which is also the name used for its option choice.
+	holders := gs.mergeHolders1862(initiator, surv, surv, non)
+	choices := getOptionChoices(params)
+	if msg := gs.optionHolderError1862(choices, holders); msg != "" {
+		return game.NewResult(false, msg, false)
+	}
+	var availableCash map[string]int
+	if len(choices) > 0 {
+		availableCash = make(map[string]int, len(holders))
+		for _, holder := range holders {
+			if p := s.Players[holder]; p != nil {
+				availableCash[holder] = p.Cash
+			} else if holder == surv {
+				// A redeeming treasury pays from both treasuries combined.
+				availableCash[holder] = sc.Cash + nc.Cash
+			} else if c := s.Companies[holder]; c != nil {
+				availableCash[holder] = c.Cash
+			}
+		}
+	}
 	mergeType := "merge"
 	if norun {
 		mergeType = "acquisition"
 	}
 	input := game.MergerInput1862{
-		Type:        mergeType,
-		Originator:  originatorCompany,
-		Survivor:    partySurv,
-		Nonsurvivor: partyNon,
-		Holders:     holders,
-		NewPrice:    newPrice,
-		Players:     playerSet1862(s.Players),
+		Type:          mergeType,
+		Originator:    surv,
+		Survivor:      partySurv,
+		Nonsurvivor:   partyNon,
+		Holders:       holders,
+		NewPrice:      newPrice,
+		Players:       playerSet1862(s.Players),
+		OptionChoices: choices,
+		AvailableCash: availableCash,
 	}
 	exchange, msg := game.ExchangeMerger1862(input)
 	if msg != "" {
@@ -1733,6 +1815,9 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	effects = append(effects, gs.adjustPresident1862(sc, holders)...)
 	for _, opt := range exchange.Options {
 		effects = append(effects, optionLine1862(opt))
+	}
+	if len(exchange.Options) > 0 {
+		effects = append(effects, "options are settled in seat order; to have a declined share available to later holders, `undo` and name the choices in the merge command.")
 	}
 	// 7.14: an acquisition always ends the survivor's turn. 7.5/5.1.1: a
 	// merger also ends it when either constituent already operated in this OR.
