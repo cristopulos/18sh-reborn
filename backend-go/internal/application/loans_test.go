@@ -154,15 +154,109 @@ func TestInterestAtORStart(t *testing.T) {
 		t.Fatal("paying interest twice must fail")
 	}
 
-	// Drawing more loans during the OR accrues the frozen $5 rate immediately
-	// (a loan taken this round is not free) …
-	tc.Execute("PRR loan 1") // 6 total → live $10 bracket
-	tc.Assert().CompanyInterestDue("PRR", 5)
-	// … and the next OR start freezes the new bracket; the unpaid $5 stays due.
+	// A loan taken in the OR after the interest step was paid does not accrue
+	// interest for this OR (§9 forbids borrowing only between paying interest
+	// and repaying loans; §12.8 charges interest at the interest step).
+	// Drawing more loans after paying accrues nothing now …
+	tc.Execute("PRR loan 1") // 6 total → live $10 bracket, but already paid
+	tc.Assert().CompanyInterestDue("PRR", 0)
+	// … and the next OR start freezes the new bracket on all 6 loans ($60).
 	tc.Execute("next OR")
 	tc.Assert().
 		InterestRate(10).
-		CompanyInterestDue("PRR", 65) // 6 loans × $10 + $5 unpaid
+		CompanyInterestDue("PRR", 60) // 6 loans × $10
+}
+
+// TestLoanBeforeInterestStillAccrues pins the other side of §12.8: a loan
+// taken before the interest step owes this OR's frozen rate immediately.
+func TestLoanBeforeInterestStillAccrues(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("player Bob 10000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 10")
+
+	tc.Execute("PRR loan 5") // 5 loans → $5 rate
+	tc.Execute("next OR")    // freezes $5, owes $25
+	tc.Execute("PRR loan 1") // before the interest step: +$5 at the frozen rate
+	tc.Assert().CompanyInterestDue("PRR", 30)
+
+	// Auto-loans drawn to settle the debt still pay interest themselves: the
+	// treasury is short, so one more loan raises the frozen-rate debt by $5.
+	tc.Execute("PRR cash -600") // cash $600 → $0
+	tc.Execute("PRR interest")  // one auto-loan: +$100, debt $30 + $5 = $35
+	tc.Assert().
+		CompanyLoans("PRR", 7).
+		CompanyInterestDue("PRR", 0).
+		CompanyCash("PRR", 65) // $100 − $35
+}
+
+// TestZeroLoanCompanyTakingLoanBeforeInterestStep pins the ambiguity guard: a
+// company with no loans at OR start has nothing due (so `interest` is
+// rejected) and has not paid its interest step. A loan it takes in its turn
+// still owes interest for this OR.
+func TestZeroLoanCompanyTakingLoanBeforeInterestStep(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("player Bob 10000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 10")
+
+	tc.Execute("next OR") // freezes $5, PRR has 0 loans
+	tc.Assert().CompanyInterestDue("PRR", 0)
+	if tc.ExecuteSilent("PRR interest") {
+		t.Fatal("a company with no loans has no interest to pay")
+	}
+
+	tc.Execute("PRR loan 1") // still before the interest step: owes $5
+	tc.Assert().CompanyInterestDue("PRR", 5)
+}
+
+// TestUnpaidInterestCarriesOver verifies that genuinely unpaid interest (an OR
+// skipped without paying) stays due on top of the next OR's charge.
+func TestUnpaidInterestCarriesOver(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("player Bob 10000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 10")
+
+	tc.Execute("PRR loan 5") // 5 loans → $5 rate
+	tc.Execute("next OR")    // owes $25
+	tc.Execute("next OR")    // $25 unpaid + 5 × $5 = $50
+	tc.Assert().CompanyInterestDue("PRR", 50)
+}
+
+// TestInterestPaidMarkerRestoredByUndo verifies the paid-interest marker lives
+// in the saved/undoable state: undoing the payment makes a later loan accrue
+// again.
+func TestInterestPaidMarkerRestoredByUndo(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 18USA")
+	tc.Execute("banksize 500000")
+	tc.Execute("player Alice 10000")
+	tc.Execute("player Bob 10000")
+	tc.Execute("PRR par 100")
+	tc.Execute("PRR float 0 10")
+
+	tc.Execute("PRR loan 5")
+	tc.Execute("next OR") // owes $25
+	tc.Execute("PRR interest")
+	tc.Assert().CompanyInterestDue("PRR", 0)
+
+	tc.Execute("undo") // back to before the interest payment
+	tc.Assert().
+		CompanyInterestDue("PRR", 25).
+		CompanyCash("PRR", 500)
+
+	tc.Execute("PRR loan 1") // interest unpaid → accrues $5
+	tc.Assert().CompanyInterestDue("PRR", 30)
 }
 
 // TestUnpaidInterestForcesLiquidation verifies Path A: an interest charge that

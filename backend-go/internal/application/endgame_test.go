@@ -19,7 +19,8 @@ func TestScoringWithShortsAndPrivates(t *testing.T) {
 
 	tc.Execute("Alice buys 5 PRR @100 from PRR") // 4500 + 5 shares
 	tc.Execute("PRR revenue 0 keep")             // operated; withheld → 1 left ($95)
-	tc.Execute("Bob short 2 PRR @95")            // 5190 − 2 × 95 liability
+	tc.Execute("next SR")
+	tc.Execute("Bob short 2 PRR @95") // 5190 − 2 × 95 liability
 
 	// 18USA privates are worth nothing at the end (§16); P1 costs $30.
 	tc.Execute("buy")

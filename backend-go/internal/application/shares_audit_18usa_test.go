@@ -53,6 +53,7 @@ func TestSoldOutCountsPositivePlayerHoldingsOnly(t *testing.T) {
 	tc.Execute("Alice buys 6 PRR @100 from PRR")
 	tc.Execute("Bob buys 4 PRR @100 from PRR") // 100% player-held
 	tc.State().Companies["PRR"].Operated = true
+	tc.Execute("next SR")
 
 	// A net-short player is excluded from the sold-out sum (select positive).
 	// Carol's short also mints 2 borrowed pool shares (engine g_1817#short),
@@ -145,6 +146,7 @@ func TestShortCoverOnBuy(t *testing.T) {
 
 	tc.Execute("PRR par 100")
 	tc.State().Companies["PRR"].Operated = true
+	tc.Execute("next SR")
 
 	tc.Execute("Alice short 2 PRR @100")
 	tc.Assert().PlayerShorts("ALICE", "PRR", 2)
@@ -182,6 +184,7 @@ func TestShortMintsBorrowedPoolShare(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.State().Companies["PRR"].Operated = true
 	tc.State().Companies["PRR"].Floated = true
+	tc.Execute("next SR")
 
 	// Short: the borrowed share lands in the bank pool; the company is not
 	// involved (no treasury sale, no capitalization).
@@ -251,6 +254,7 @@ func TestBankShortsCloseAtStockRoundStart(t *testing.T) {
 
 	tc.Execute("PRR par 100")
 	tc.State().Companies["PRR"].Operated = true
+	tc.Execute("next SR")
 	tc.Execute("Carol short 2 PRR @100")
 
 	// Alice buys the borrowed shares, so the shorts have no match in the

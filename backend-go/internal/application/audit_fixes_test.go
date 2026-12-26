@@ -124,6 +124,7 @@ func TestBankruptcyKeepsShortLedgerBalanced(t *testing.T) {
 	tc.Execute("Bob buys 6 B&O @100 from B&O")
 	tc.Execute("Carol buys 4 B&O @100 from B&O")
 	tc.State().Companies["B&O"].Operated = true
+	tc.Execute("next SR")
 	tc.Execute("Alice short 2 B&O @100") // +$200
 
 	// Same bankruptcy cascade as TestLiquidationBankruptcy, with Alice's cash
@@ -173,6 +174,7 @@ func TestMergeConvertsAbsorbedShorts(t *testing.T) {
 
 	// Carol shorts the absorbed corporation.
 	tc.State().Companies["PRR"].Operated = true
+	tc.Execute("next SR")
 	tc.Execute("Carol short 1 PRR @100")
 
 	tc.Execute("next MA")
@@ -214,6 +216,7 @@ func TestCoverFromMintedPoolShares(t *testing.T) {
 	tc.Execute("Alice buys 6 PRR @100 from PRR")
 	tc.Execute("Bob buys 4 PRR @100 from PRR")
 	tc.State().Companies["PRR"].Operated = true
+	tc.Execute("next SR")
 	tc.Execute("Carol short 2 PRR @100")
 
 	// F17 (§11.2): a short counts as a sale, so the cover must wait for the

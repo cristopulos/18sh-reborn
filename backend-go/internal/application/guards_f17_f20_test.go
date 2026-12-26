@@ -79,6 +79,7 @@ func TestShortCapEqualsShareSize(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 5")
 	tc.Execute("PRR revenue 10 keep")
+	tc.Execute("next SR")
 
 	// 18USA §11.2: "no more than five … shares may be sold short" for a
 	// 5-share company.
@@ -113,6 +114,7 @@ func TestShortBlocksPurchaseUntilNextSR(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
 	tc.Execute("PRR revenue 10 keep")
+	tc.Execute("next SR")
 
 	tc.Execute("Carol short 1 PRR @100")
 	tc.Assert().PlayerShorts("CAROL", "PRR", 1)

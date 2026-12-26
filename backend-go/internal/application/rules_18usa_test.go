@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,6 +105,27 @@ func TestSeatsAndORNumbersSurviveMARounds(t *testing.T) {
 	tc.Assert().TurnOrder("A", "B", "C")
 }
 
+// TestShortFormedThisStockRoundRule pins §11.2: a 5- or 10-share company
+// formed in the current stock round cannot be shorted, while one formed in an
+// earlier stock round is shortable even if it has never operated.
+func TestShortFormedThisStockRoundRule(t *testing.T) {
+	for _, size := range []int{5, 10} {
+		t.Run(fmt.Sprintf("%d-share", size), func(t *testing.T) {
+			tc := newUSA(t, "A", "B", "C")
+			tc.Execute(fmt.Sprintf("UP par 100 %d A", size))
+
+			reject(t, tc, "C short 1 UP", "formed this stock round")
+
+			tc.Execute("next SR")
+			if tc.State().Companies["UP"].Operated {
+				t.Fatal("setup: UP must not have operated yet")
+			}
+			tc.Execute("C short 1 UP")
+			tc.Assert().PlayerShorts("C", "UP", 1)
+		})
+	}
+}
+
 func TestShortsPayTheBank(t *testing.T) {
 	tc := newUSA(t, "A", "B", "C")
 	openUP(t, tc)
@@ -198,8 +220,10 @@ func TestLoanRepaymentRules(t *testing.T) {
 	reject(t, tc, "UP repay 1", "interest before repaying")
 	tc.Execute("UP interest")
 	tc.Execute("UP repay 1")
-	tc.Execute("UP loan 1")
-	tc.Execute("UP interest")
+	tc.Execute("UP loan 1") // taken after the interest step → nothing due this OR
+	if tc.ExecuteSilent("UP interest") {
+		t.Fatal("a loan taken after the interest step must not owe interest this OR")
+	}
 	reject(t, tc, "UP repay 1", "took a loan this operating round")
 	tc.Execute("next MA")
 	tc.Execute("next OR")
