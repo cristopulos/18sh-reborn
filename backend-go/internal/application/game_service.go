@@ -1041,11 +1041,13 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 	}
 
 	// A loan drawn during the operating round accrues the frozen OR rate right
-	// away: 18xx charges the OR-start rate on the loans outstanding at the end
-	// of the corporation's turn, so waiting for the next OR would make the loan
-	// free for this round (g_1817/game.rb#interest_owed).
+	// away: 18xx charges the OR-start rate on the loans outstanding at the
+	// end of the corporation's turn, so waiting for the next OR would make the
+	// loan free for this round (g_1817/game.rb#interest_owed). Only loans taken
+	// BEFORE the interest step accrue — once the corporation has paid interest
+	// this OR (§12.8), later loans are charged from the next OR.
 	accrued := 0
-	if gs.state.Round == game.RoundOR {
+	if gs.state.Round == game.RoundOR && !gs.interestPaidThisOR(company) {
 		accrued = gs.state.FrozenInterestRate() * count
 	}
 
@@ -1148,12 +1150,14 @@ func (gs *GameService) settleInterestDue(comp *entity.Company) (effects []string
 	if comp.Cash >= due {
 		comp.AdjustCash(-due)
 		comp.InterestDue = 0
+		gs.noteInterestPaid(comp.Name)
 		return effects, true, due
 	}
 
 	// Interest failure (T2): force RED, hand the treasury to the president and
 	// charge the full amount to them personally.
 	comp.InterestDue = 0
+	gs.noteInterestPaid(comp.Name)
 	effects = append(effects, gs.forceLiquidation(comp)...)
 
 	if president := gs.state.Players[comp.President]; president != nil && comp.Cash > 0 {

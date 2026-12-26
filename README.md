@@ -153,8 +153,9 @@ share has been sold.
   certificate only if another player holds two shares and can take over.
 - In the tracker variants (18Mex, 1849, 1862) an unprefixed `buys` takes the
   company's own stock first, then the pool.
-- `short` needs a 5- or 10-share company that has already operated; total open
-  shorts cannot exceed the share size.
+- `short` needs a 5- or 10-share company. In 18USA it cannot be one formed in
+  the same stock round; in the tracker variants it must have operated. Total
+  open shorts cannot exceed the share size.
 - `transfer`, `convert` and `merge` need the M&A round (`next MA`).
 
 ### Revenue and income

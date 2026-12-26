@@ -44,6 +44,7 @@ func TestShortValidationBranches(t *testing.T) {
 		tc.Execute("PRR par 100")
 		tc.Execute("PRR float 0 10")
 		tc.Execute("PRR revenue 10 keep")
+		tc.Execute("next SR") // past the company's formation stock round
 
 		// 10-share company: at most 10 open shorts (18USA §11.2 manual cap).
 		tc.Execute("Alice short 4 PRR @100")
@@ -67,6 +68,7 @@ func TestShortValidationBranches(t *testing.T) {
 		tc.Execute("PRR par 100")
 		tc.Execute("PRR float 0 5")
 		tc.Execute("PRR revenue 10 keep")
+		tc.Execute("next SR") // past the company's formation stock round
 
 		tc.Execute("Alice short 2 PRR @100")
 		tc.Execute("Bob short 2 PRR @100")
@@ -225,6 +227,7 @@ func TestShortsGatedByVariant(t *testing.T) {
 		tc.Execute("PRR par 100")
 		tc.Execute("PRR float 0 10")
 		tc.Execute("PRR revenue 10 keep")
+		tc.Execute("next SR") // past the company's formation stock round
 		tc.Execute("Alice short 1 PRR @100")
 		tc.Assert().
 			PlayerShorts("ALICE", "PRR", 1).

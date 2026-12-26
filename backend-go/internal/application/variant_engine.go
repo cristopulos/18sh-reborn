@@ -393,6 +393,25 @@ func (gs *GameService) setToken() string {
 
 func loanKey(company string) string { return "loan|" + company }
 
+// interestPaidKey marks a corporation that has already paid its interest step
+// in the current operating round. A loan taken afterwards (e.g. to buy shares
+// later in the same turn) owes no interest until the next OR (§9, §12.8).
+func interestPaidKey(company string) string { return "interestpaid|" + company }
+
+// noteInterestPaid records the completed interest step for this OR.
+func (gs *GameService) noteInterestPaid(company string) {
+	if gs.state.Round == game.RoundOR {
+		gs.state.SaleBundles[interestPaidKey(company)] = gs.setToken()
+	}
+}
+
+// interestPaidThisOR reports whether the corporation already paid its interest
+// step in the current operating round.
+func (gs *GameService) interestPaidThisOR(company string) bool {
+	return gs.state.Round == game.RoundOR &&
+		gs.state.SaleBundles[interestPaidKey(company)] == gs.setToken()
+}
+
 // noteLoanTaken remembers a loan drawn during an operating round: it bars the
 // company from repaying loans in that round (§12.9).
 func (gs *GameService) noteLoanTaken(company string) {

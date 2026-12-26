@@ -481,8 +481,15 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Only 5- or 10-share companies can be shorted (%s has %d)", company, comp.ShareSize), false)
 	}
 
-	// 18USA rules: the company must have operated at least once.
-	if !comp.Operated {
+	// 18USA §11.2: "A company may not be "shorted" if: … The company was
+	// formed in the same stock round." A company formed in an earlier stock
+	// round is shortable even if it has not operated yet. Tracker variants keep
+	// their existing operated-company gate.
+	if gs.rules().Market.Active() {
+		if gs.formedThisRound(company) {
+			return game.NewResult(false, fmt.Sprintf("%s was formed this stock round — shorts wait for the next stock round", company), false)
+		}
+	} else if !comp.Operated {
 		return game.NewResult(false, fmt.Sprintf("%s has not operated yet — shorts require an operated company", company), false)
 	}
 
