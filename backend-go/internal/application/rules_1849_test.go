@@ -2273,17 +2273,17 @@ func Test1849BuyPrivateTrailingPriceCompatibility(t *testing.T) {
 	}
 	mustRefuse(t, tc, "ALICE buy SIGI 0", "at least")
 
-	// D2 regression: `ALICE buy SC 60` (player + trailing price) keeps the old
-	// face-value behavior in 1830/1846/1889/18USA.
+	// A typed price records the auction result in every variant with privates:
+	// `ALICE buy SC 60` (player + trailing price) pays $60 in 1830/1846/1889/18USA
+	// too (1849's minimum $1 is unchanged; the others accept $0).
 	cases := []struct {
 		variant string
 		private string
-		face    int
 	}{
-		{"1830", "SVN", 20},
-		{"1846", "MS", 140},
-		{"1889 Shikkoku", "MF", 30},
-		{"18USA", "P1", 30},
+		{"1830", "SVN"},
+		{"1846", "MS"},
+		{"1889 Shikkoku", "MF"},
+		{"18USA", "P1"},
 	}
 	for _, c := range cases {
 		t.Run(c.variant, func(t *testing.T) {
@@ -2292,11 +2292,11 @@ func Test1849BuyPrivateTrailingPriceCompatibility(t *testing.T) {
 			other.Execute("player Alice 1000")
 			mustSucceed(t, other, "Alice buy "+c.private+" 60")
 			priv := other.State().GetPrivate(c.private)
-			if priv == nil || priv.Owner != "ALICE" || priv.SoldFor != c.face {
-				t.Fatalf("%s player purchase: %+v (want face %d)", c.variant, priv, c.face)
+			if priv == nil || priv.Owner != "ALICE" || priv.SoldFor != 60 {
+				t.Fatalf("%s player purchase: %+v (want price 60)", c.variant, priv)
 			}
-			if got := other.State().Players["ALICE"].Cash; got != 1000-c.face {
-				t.Errorf("%s cash: want %d, got %d", c.variant, 1000-c.face, got)
+			if got := other.State().Players["ALICE"].Cash; got != 940 {
+				t.Errorf("%s cash: want 940, got %d", c.variant, got)
 			}
 		})
 	}

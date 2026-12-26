@@ -75,10 +75,67 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		return game.NewResult(false, msg, false)
 	}
 
-	var effects []string
-	originalSize := comp.ShareSize
+	loansTyped := false
+	requestedLoans := 0
+	if raw, ok := params["loans"]; ok && raw != nil {
+		loansTyped = true
+		requestedLoans = getInt(params, "loans")
+		if requestedLoans < 0 {
+			return game.NewResult(false, "Loan count cannot be negative", false)
+		}
+	}
 
-	switch comp.ShareSize {
+	originalSize := comp.ShareSize
+	newSize := 0
+	switch originalSize {
+	case 2:
+		newSize = 5
+	case 5:
+		newSize = 10
+	default:
+		return game.NewResult(false, fmt.Sprintf("%s has %d shares — only 2- and 5-share corporations can convert", company, comp.ShareSize), false)
+	}
+
+	tokenCost, tokens := 0, 0
+	switch originalSize {
+	case 2:
+		tokenCost, tokens = 50, 1
+	case 5:
+		tokenCost, tokens = 100, 2
+	}
+
+	// Loan capacity after the size change (§14.1.1/§9).
+	maxLoans := newSize
+	if id := gs.rules().LoanPrivateID; id != "" {
+		if private := gs.state.GetPrivate(id); private != nil && private.Owner == company {
+			maxLoans++
+		}
+	}
+	available := maxLoans - comp.Loans
+	if poolLeft := gs.state.LoanPoolSize() - gs.state.LoansTaken; available > poolLeft {
+		available = poolLeft
+	}
+	if available < 0 {
+		available = 0
+	}
+
+	if loansTyped {
+		if requestedLoans > available {
+			return game.NewResult(false, fmt.Sprintf("%s can take at most %d %s under its new %d-share size (%d already held, pool has %d left)",
+				company, available, plural(available, "loan", "loans"), newSize, comp.Loans,
+				gs.state.LoanPoolSize()-gs.state.LoansTaken), false)
+		}
+	} else if comp.Cash < tokenCost {
+		needed := (tokenCost - comp.Cash + game.LoanValue - 1) / game.LoanValue
+		if needed <= available {
+			return game.NewResult(false, fmt.Sprintf(
+				"%s needs %d %s to afford the $%d station-token purchase — use `%s convert loans %d`, or `%s convert loans 0` to go into liquidation",
+				company, needed, plural(needed, "loan", "loans"), tokenCost, company, needed, company), false)
+		}
+	}
+
+	var effects []string
+	switch originalSize {
 	case 2:
 		// 2 → 5 (g_1817#convert, `when 2`): the president's certificate
 		// becomes the 40% certificate of the new size — 2 of the 5 shares —
@@ -105,9 +162,16 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 		effects = append(effects,
 			fmt.Sprintf("%s converts 5→10 shares (holdings re-denominated 20%%→10%%, 5 × 10%% shares to the %s treasury, price unchanged)",
 				company, company))
+	}
 
-	default:
-		return game.NewResult(false, fmt.Sprintf("%s has %d shares — only 2- and 5-share corporations can convert", company, comp.ShareSize), false)
+	// §14.1.1: take any desired loans under the new size before paying tokens.
+	if loansTyped && requestedLoans > 0 {
+		loanRes := gs.takeLoan(map[string]interface{}{"company": company, "count": requestedLoans})
+		if !loanRes.Success {
+			return loanRes
+		}
+		effects = append(effects, loanRes.Message)
+		effects = append(effects, loanRes.Effects...)
 	}
 
 	gs.state.SaleBundles[restructureKey(company)] = gs.setToken()
@@ -116,13 +180,6 @@ func (gs *GameService) convertCompany(params map[string]interface{}) *game.Resul
 	// §14.1.1: the mandatory station-token purchase. The conversion stands
 	// either way; a company short of cash is liquidated (price token to the
 	// red liquidation area) instead of paying.
-	tokenCost, tokens := 0, 0
-	switch originalSize {
-	case 2:
-		tokenCost, tokens = 50, 1
-	case 5:
-		tokenCost, tokens = 100, 2
-	}
 	if tokenCost > 0 {
 		if comp.Cash >= tokenCost {
 			comp.AdjustCash(-tokenCost)
@@ -188,11 +245,29 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		}
 	}
 
+	// §14.1.2: `by PLAYER` names the president of the initiating company.
+	// Without it the survivor's president initiates, as before.
+	initiator := strings.ToUpper(getString(params, "initiator"))
+	if initiator != "" {
+		if initiator != a.President && initiator != b.President {
+			return game.NewResult(false, fmt.Sprintf(
+				"%s is not the president of %s or %s — the initiating player must be one of their presidents",
+				initiator, absorbed, survivor), false)
+		}
+	} else {
+		initiator = b.President
+	}
+	otherPresident := a.President
+	if initiator == a.President {
+		otherPresident = b.President
+	}
+
 	// Cross-owner 2+2 merger (engine g_1817/conversion.rb:121-129): when the two
-	// 2-share corporations have different presidents, the SURVIVOR's president
-	// forms the merged president certificate and pays the new share price into
-	// the survivor's treasury. Validate the payment here, before any mutation,
-	// so a president who cannot afford it leaves the whole merge untouched.
+	// 2-share corporations have different presidents, the initiating company's
+	// president forms the merged president certificate and pays the new share
+	// price into the survivor's treasury. Validate the payment here, before any
+	// mutation, so a president who cannot afford it leaves the whole merge
+	// untouched.
 	crossOwner := a.ShareSize == 2 && a.President != b.President
 	presidentPrice := 0
 	if crossOwner {
@@ -200,9 +275,9 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		if ops := gs.rules().Ops(); ops.Valid() {
 			_, presidentPrice = ops.SnapDown(a.Value + b.Value)
 		}
-		if payer, ok := gs.state.Players[b.President]; !ok || payer.Cash < presidentPrice {
+		if payer, ok := gs.state.Players[initiator]; !ok || payer.Cash < presidentPrice {
 			return game.NewResult(false, fmt.Sprintf("%s cannot afford the $%d presidency payment for %s",
-				b.President, presidentPrice, survivor), false)
+				initiator, presidentPrice, survivor), false)
 		}
 	}
 
@@ -270,14 +345,14 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		effects = append(effects, fmt.Sprintf("Price $%d + $%d → $%d", priceA, priceB, price))
 
 		gs.state.ClearCompanyShares(survivor)
-		gs.state.AddShares(b.President, survivor, 2)
+		gs.state.AddShares(initiator, survivor, 2)
 		if crossOwner {
-			gs.state.Players[b.President].AdjustCash(-price)
+			gs.state.Players[initiator].AdjustCash(-price)
 			b.AdjustCash(price)
-			gs.state.AddShares(a.President, survivor, 1)
+			gs.state.AddShares(otherPresident, survivor, 1)
 			effects = append(effects,
-				fmt.Sprintf("%s pays $%d for the %s presidency", b.President, price, survivor),
-				fmt.Sprintf("%s receives 1 %s share for the %s certificate", a.President, survivor, absorbed))
+				fmt.Sprintf("%s pays $%d for the %s presidency", initiator, price, survivor),
+				fmt.Sprintf("%s receives 1 %s share for the %s certificate", otherPresident, survivor, absorbed))
 		}
 	} else {
 		// 5+5→10: price = average snapped DOWN; 1-for-1 exchange.
@@ -343,16 +418,21 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	// when closed shorts leave nobody with two.
 	incumbent := b.President
 	if crossOwner {
-		// The survivor's president bought the president certificate in the
-		// cross-owner 2+2 branch; the absorbed president's free share leaves
-		// both at 2 shares, so the largest-holder pick must not take the seat.
-		b.President = incumbent
+		// The initiating president bought the president certificate in the
+		// cross-owner 2+2 branch and takes the seat.
+		b.President = initiator
 	} else {
 		// 14.1.2: "The player with the most shares is the president of the
-		// new company." Ties keep the incumbent survivor president.
+		// new company." A tie goes to the former president of the initiating
+		// company.
 		bestName, bestHolding := incumbent, gs.state.GetSharesHeld(incumbent, survivor)
+		if initiator != "" && initiator != incumbent {
+			if held := gs.state.GetSharesHeld(initiator, survivor); held >= bestHolding {
+				bestName, bestHolding = initiator, held
+			}
+		}
 		for _, name := range gs.state.ClockwiseFrom(incumbent) {
-			if name == incumbent {
+			if name == incumbent || name == initiator {
 				continue
 			}
 			if held := gs.state.GetSharesHeld(name, survivor); held > bestHolding {

@@ -420,10 +420,23 @@ func (t *tableReader) choices() []choice {
 	case game.RoundMA:
 		add(12, func() string { return t.nextRound() })
 		add(16, func() string {
-			if c := t.pick(t.companies(func(c *entity.Company) bool { return c.Floated && c.ShareSize < 10 && c.MarketPos > 3 })); c != "" {
+			c := t.pick(t.companies(func(c *entity.Company) bool { return c.Floated && c.ShareSize < 10 && c.MarketPos > 3 }))
+			if c == "" {
+				return ""
+			}
+			if t.r.Intn(2) == 0 {
 				return c + " convert"
 			}
-			return ""
+			comp := t.st.Companies[c]
+			newSize := 5
+			if comp.ShareSize == 5 {
+				newSize = 10
+			}
+			most := min(newSize-comp.Loans, t.st.LoanPoolSize()-t.st.LoansTaken)
+			if most < 0 {
+				most = 0
+			}
+			return fmt.Sprintf("%s convert loans %d", c, t.r.Intn(most+1))
 		})
 		add(60, func() string { return t.merge18USA() })
 		add(10, func() string {
@@ -647,10 +660,11 @@ func (t *tableReader) addOperating(add func(int, func() string)) {
 				}
 				return fmt.Sprintf("%s liquidate %d %s", c, 10*t.r.Intn(12), buyer)
 			}
+			repay := t.acquireRepay(comp)
 			if comp.MarketPos > 3 {
-				return fmt.Sprintf("%s acquire %s %d friendly", c, buyer, (comp.Value*comp.ShareSize+9)/10*10)
+				return fmt.Sprintf("%s acquire %s %d friendly%s", c, buyer, (comp.Value*comp.ShareSize+9)/10*10, repay)
 			}
-			return fmt.Sprintf("%s acquire %s %d", c, buyer, 10*(1+t.r.Intn(12)))
+			return fmt.Sprintf("%s acquire %s %d%s", c, buyer, 10*(1+t.r.Intn(12)), repay)
 		})
 	case "1849":
 		can := func(verb string, want func(c *entity.Company) bool) func() string {
@@ -919,7 +933,7 @@ func (t *tableReader) buyPrivate() string {
 		return ""
 	}
 	who := t.player()
-	switch t.r.Intn(6) {
+	switch t.r.Intn(7) {
 	case 0:
 		return "buy"
 	case 1:
@@ -927,9 +941,25 @@ func (t *tableReader) buyPrivate() string {
 	case 2:
 		return who + " buy"
 	case 3:
-		return fmt.Sprintf("%s buy %s %d", who, id, 20+5*t.r.Intn(30))
+		cmd := fmt.Sprintf("%s buy %s %d", who, id, 20+5*t.r.Intn(30))
+		if t.r.Intn(2) == 0 {
+			cmd += " by " + t.player()
+		}
+		return cmd
+	case 4:
+		return who + " buy " + id + " by " + t.player()
+	case 5:
+		return fmt.Sprintf("buy %s %s by %s", id, who, t.player())
 	}
 	return who + " buy " + id
+}
+
+// acquireRepay sometimes adds `repay N` to an acquisition.
+func (t *tableReader) acquireRepay(comp *entity.Company) string {
+	if comp.Loans <= 0 || t.r.Intn(3) != 0 {
+		return ""
+	}
+	return fmt.Sprintf(" repay %d", t.r.Intn(comp.Loans+1))
 }
 
 // companyPrivate: a company buys a private from a player.
@@ -1001,5 +1031,12 @@ func (t *tableReader) merge18USA() string {
 	}
 	i := t.r.Intn(len(pair))
 	j := (i + 1 + t.r.Intn(len(pair)-1)) % len(pair)
-	return fmt.Sprintf("merge %s + %s", pair[i], pair[j])
+	cmd := fmt.Sprintf("merge %s + %s", pair[i], pair[j])
+	if t.r.Intn(3) == 0 {
+		pres := []string{t.st.Companies[pair[i]].President, t.st.Companies[pair[j]].President}
+		if p := t.pick(pres); p != "" {
+			cmd += " by " + p
+		}
+	}
+	return cmd
 }

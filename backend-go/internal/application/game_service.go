@@ -1114,7 +1114,7 @@ func (gs *GameService) newCorporationPurchaseBlock(player, company string, idx, 
 	}
 	rules := gs.rules()
 	if rules.Market.NoRebuySameSR {
-		if gs.state.SaleBundles[saleKey(player, company)] == gs.roundToken() {
+		if gs.state.SaleBundles[saleKey(player, company)] == gs.saleToken() {
 			return fmt.Sprintf("%s sold %s this stock round and cannot buy it back until the next stock round", player, company)
 		}
 	}
@@ -1475,12 +1475,15 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 	if !ops.Valid() || comp.MarketPos == game.NotOnMarket || spaces == 0 {
 		return "", false
 	}
-	old := comp.Value
+	newPos := ops.Left(comp.MarketPos, -spaces)
 	if spaces > 0 {
-		gs.setMarketPos(comp, ops.Right(comp.MarketPos, spaces))
-	} else {
-		gs.setMarketPos(comp, ops.Left(comp.MarketPos, -spaces))
+		newPos = ops.Right(comp.MarketPos, spaces)
 	}
+	if newPos == comp.MarketPos {
+		return "", false
+	}
+	old := comp.Value
+	gs.setMarketPos(comp, newPos)
 	comp.Value = ops.Price(comp.MarketPos)
 	if comp.Value == old {
 		return "", false

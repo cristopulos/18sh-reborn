@@ -520,7 +520,7 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	}
 	if gs.rules().Market.Active() {
 		// Remember the sale for the per-SR restrictions.
-		gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
+		gs.state.SaleBundles[saleKey(seller, company)] = gs.saleToken()
 	}
 
 	// Presidency can change hands when the president drops below the
@@ -650,7 +650,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	// Written only for market variants — like sellShares — so tracker-mode
 	// short/cover bookkeeping is untouched.
 	if gs.rules().Market.Active() {
-		gs.state.SaleBundles[shortSaleKey(player, company)] = gs.roundToken()
+		gs.state.SaleBundles[shortSaleKey(player, company)] = gs.saleToken()
 	}
 
 	// The manual rules that a short sale causes NO price movement — no market

@@ -451,14 +451,40 @@ func (p *argParser) parse(parts []string) *Command {
 			Params: map[string]interface{}{},
 		}
 	case "buy":
-		// buy [private] [player] - Buy a named private (or the cheapest unsold
-		// one at face value), optionally naming the buying player.
+		// buy [private] [player] [price] [by starter] - Buy a named private (or
+		// the cheapest unsold one at face value), optionally naming the buying
+		// player, the price paid and the player who started the auction.
 		params := map[string]interface{}{}
-		if len(parts) >= 2 {
-			params["company"] = parts[1]
+		rest := make([]string, 0, len(parts)-1)
+		for i := 1; i < len(parts); i++ {
+			if strings.EqualFold(parts[i], "by") && i+1 < len(parts) {
+				params["starter"] = parts[i+1]
+				i++
+				continue
+			}
+			rest = append(rest, parts[i])
 		}
-		if len(parts) >= 3 {
-			params["player"] = parts[2]
+		if len(rest) >= 1 {
+			params["company"] = rest[0]
+		}
+		var afterCompany []string
+		if len(rest) > 1 {
+			afterCompany = rest[1:]
+		}
+		for _, token := range afterCompany {
+			if n, ok := p.probeNumber(token); ok {
+				if _, hasPrice := params["price"]; hasPrice {
+					p.reject(token, "is not recognised here (only one price can follow the private)")
+					break
+				}
+				params["price"] = n
+				continue
+			}
+			if _, hasPlayer := params["player"]; hasPlayer {
+				p.reject(token, "is not recognised here (only one player can follow the private)")
+				break
+			}
+			params["player"] = token
 		}
 		return &Command{
 			Type:   CmdBuyPrivate,
@@ -509,11 +535,35 @@ func (p *argParser) parse(parts []string) *Command {
 					"fromEntity": true,
 				},
 			}
-			if len(parts) >= 3 {
-				c.Params["company"] = parts[2]
+			rest := make([]string, 0, len(parts)-2)
+			for i := 2; i < len(parts); i++ {
+				if strings.EqualFold(parts[i], "by") && i+1 < len(parts) {
+					c.Params["starter"] = parts[i+1]
+					i++
+					continue
+				}
+				rest = append(rest, parts[i])
 			}
-			if len(parts) >= 4 {
-				c.Params["price"] = p.num(parts[3])
+			if len(rest) >= 1 && rest[0] != "" {
+				if n, ok := p.probeNumber(rest[0]); ok {
+					c.Params["price"] = n
+					rest = rest[1:]
+				} else {
+					c.Params["company"] = rest[0]
+					rest = rest[1:]
+				}
+			}
+			for _, token := range rest {
+				if n, ok := p.probeNumber(token); ok {
+					if _, hasPrice := c.Params["price"]; hasPrice {
+						p.reject(token, "is not recognised here (only one price can follow the private)")
+						break
+					}
+					c.Params["price"] = n
+					continue
+				}
+				p.reject(token, "is not recognised here (try `by <player>`)")
+				break
 			}
 			return c
 		case "issue":
@@ -854,10 +904,11 @@ func (p *argParser) parse(parts []string) *Command {
 				return cmd
 			}
 		case "acquire":
-			// <company> acquire <acquirer> <bid> [friendly] — record the sale
-			// of a company in the gray acquisition area, or with `friendly`
-			// (§14.2.3) of one in the white area: market-value minimum bid
-			// and bank-paid treasury-share compensation.
+			// <company> acquire <acquirer> <bid> [friendly] [repay N] — record
+			// the sale of a company in the gray acquisition area, or with
+			// `friendly` (§14.2.3) of one in the white area: market-value
+			// minimum bid and bank-paid treasury-share compensation. `repay N`
+			// pays off acquired loans at once (§14.2.2).
 			if len(parts) >= 4 {
 				cmd := &Command{
 					Type: CmdAcquire,
@@ -867,23 +918,47 @@ func (p *argParser) parse(parts []string) *Command {
 						"bid":      p.num(parts[3]),
 					},
 				}
-				if len(parts) >= 5 {
-					if strings.EqualFold(parts[4], "friendly") {
+				for i := 4; i < len(parts); i++ {
+					switch lower := strings.ToLower(parts[i]); lower {
+					case "friendly":
 						cmd.Params["friendly"] = true
-					} else {
-						p.reject(parts[4], "is not recognised here (only `friendly` can follow the bid)")
+					case "repay":
+						if i+1 >= len(parts) {
+							p.reject(parts[i], "needs a loan count")
+							break
+						}
+						cmd.Params["repay"] = p.num(parts[i+1])
+						i++
+					default:
+						p.reject(parts[i], "is not recognised here (only `friendly` and `repay N` can follow the bid)")
 					}
 				}
 				return cmd
 			}
 		case "convert":
-			// <company> convert — 2→5 or 5→10 share conversion (M&A round)
-			return &Command{
+			// <company> convert [loans N] — 2→5 or 5→10 share conversion (M&A
+			// round); N loans may be taken after the size change.
+			cmd := &Command{
 				Type: CmdConvert,
 				Params: map[string]interface{}{
 					"company": entity,
 				},
 			}
+			if len(parts) >= 3 {
+				if strings.EqualFold(parts[2], "loans") {
+					if len(parts) < 4 {
+						p.reject(parts[2], "needs a loan count")
+					} else {
+						cmd.Params["loans"] = p.num(parts[3])
+					}
+					if len(parts) > 4 {
+						p.reject(parts[4], "is not recognised here (only `loans N` can follow convert)")
+					}
+				} else {
+					p.reject(parts[2], "is not recognised here (only `loans N` can follow convert)")
+				}
+			}
+			return cmd
 		case "transfer":
 			// <player> transfer <n> <company> to <player2> — friendly sale (M&A)
 			if len(parts) >= 6 && strings.ToLower(parts[4]) == "to" {

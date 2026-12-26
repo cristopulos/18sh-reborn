@@ -38,6 +38,12 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 			return gs.buyPrivateCompany(companyParams)
 		}
 	}
+	// Optional auction starter: validate before any state changes.
+	if starter := strings.ToUpper(getString(params, "starter")); starter != "" {
+		if _, ok := gs.state.Players[starter]; !ok {
+			return game.NewResult(false, fmt.Sprintf("Player %s not found", starter), false)
+		}
+	}
 	// 1849: all privates close at phase 12H — no private can be bought then.
 	if rules := gs.rules(); rules.Phases.Enabled && rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
 		return game.NewResult(false, fmt.Sprintf("All private companies closed in phase %s", rules.PrivateClosePhase), false)
@@ -118,16 +124,19 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	}
 
 	price := company.FaceValue
-	// 1849: a player purchase may record the auction result (`ALICE buy SCE 25`):
-	// any price from 1. The other variants keep the printed face value.
-	if gs.is1849() {
-		if _, hasPrice := params["price"]; hasPrice {
-			explicit := getInt(params, "price")
+	// A typed price records the auction result in every variant (`ALICE buy
+	// P14 5`): any price from $1 in 1849, from $0 elsewhere (1846 lowers
+	// prices). Without a price the printed face value is used.
+	if _, hasPrice := params["price"]; hasPrice {
+		explicit := getInt(params, "price")
+		if gs.is1849() {
 			if explicit < 1 {
 				return game.NewResult(false, fmt.Sprintf("The price for %s must be at least $1", company.Name), false)
 			}
-			price = explicit
+		} else if explicit < 0 {
+			return game.NewResult(false, fmt.Sprintf("The price for %s cannot be negative", company.Name), false)
 		}
+		price = explicit
 	}
 	if player.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, company.Name, player.Cash), false)

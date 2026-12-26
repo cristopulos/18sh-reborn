@@ -56,6 +56,15 @@ func (gs *GameService) roundToken() string {
 	return fmt.Sprintf("%s%d", gs.state.Round, gs.state.RoundNumber)
 }
 
+// saleToken identifies the round a sale or short belongs to. Every M&A round of
+// a set is its own round ("MA2.1", "MA2.2"); a stock round is just "SR3".
+func (gs *GameService) saleToken() string {
+	if gs.state.Round == game.RoundMA {
+		return gs.setToken()
+	}
+	return gs.roundToken()
+}
+
 func saleKey(player, company string) string { return player + "|" + company }
 
 // shortSaleKey namespaces the F17 short-sale marker inside SaleBundles. Only
@@ -70,7 +79,7 @@ func (gs *GameService) shortPurchaseBan(buyer, company string) string {
 	if !gs.rules().ShortsEnabled {
 		return ""
 	}
-	if gs.state.SaleBundles[shortSaleKey(buyer, company)] != gs.roundToken() {
+	if gs.state.SaleBundles[shortSaleKey(buyer, company)] != gs.saleToken() {
 		return ""
 	}
 	return fmt.Sprintf("%s shorted %s this stock round — no purchase of it until the next stock round", buyer, company)
@@ -253,7 +262,7 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) str
 
 	// 1830/1889: a seller cannot re-buy the same corporation until the next SR.
 	if rules.Market.NoRebuySameSR {
-		if gs.state.SaleBundles[saleKey(buyer, company)] == gs.roundToken() {
+		if gs.state.SaleBundles[saleKey(buyer, company)] == gs.saleToken() {
 			return fmt.Sprintf("%s sold %s this stock round and cannot buy it back until the next stock round", buyer, company)
 		}
 	}
@@ -341,7 +350,7 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 
 	// One sale bundle per corporation per SR where the variant enables it.
 	if rules.Market.MustSellInBlocks {
-		if gs.state.SaleBundles[saleKey(seller, company)] == gs.roundToken() {
+		if gs.state.SaleBundles[saleKey(seller, company)] == gs.saleToken() {
 			return fmt.Sprintf("%s already sold %s this stock round — %s allows one sale per corporation", seller, company, rules.Variant)
 		}
 	}

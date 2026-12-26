@@ -531,7 +531,9 @@ func TestConvertStationTokenPurchaseIsMandatory(t *testing.T) {
 
 // TestConvertUnaffordableTokensForceLiquidation pins the §14.1.1 consequence:
 // a company short of the mandatory token price is liquidated — the share-size
-// change stands, the price token goes to the red liquidation area.
+// change stands, the price token goes to the red liquidation area. Choosing
+// `loans 0` declines the conversion loans; without the keyword a company that
+// could still borrow is refused unchanged instead (see rules_review2_test.go).
 func TestConvertUnaffordableTokensForceLiquidation(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -544,7 +546,7 @@ func TestConvertUnaffordableTokensForceLiquidation(t *testing.T) {
 	tc.Execute("PRR cash -320") // $−90 — short of the mandatory $50
 
 	tc.Execute("next MA")
-	res := tc.Service().Execute(mustParse(t, "PRR convert"))
+	res := tc.Service().Execute(mustParse(t, "PRR convert loans 0"))
 	if !res.Success {
 		t.Fatalf("convert rejected: %s", res.Message)
 	}

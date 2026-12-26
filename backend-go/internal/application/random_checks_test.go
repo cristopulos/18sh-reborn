@@ -747,8 +747,12 @@ func expectedMoney(kind game.CommandType, a args, before, after *tableView) *led
 	case game.CmdNextRound:
 		moneyOfNextRound(l, before, after)
 	case game.CmdConvert: // new stations: $50 for five shares, $100 more for ten
-		// A company that cannot pay goes into liquidation (18usa.txt 14.1).
-		if after.companies[company].Status == comp.Status {
+		// Loans chosen with the conversion bring in $100 each before the
+		// tokens are paid; a company that still cannot pay goes into
+		// liquidation without paying for the tokens (18usa.txt 14.1.1, 9).
+		now := after.companies[company]
+		l.pay(company, 100*(now.Loans-comp.Loans))
+		if now.Status == comp.Status {
 			l.pay(company, map[int]int{2: -50, 5: -100}[comp.ShareSize])
 		}
 	case game.CmdMerge, game.CmdRefinance, game.CmdLiquidate, game.CmdAcquire,
@@ -1219,8 +1223,8 @@ func moneyOfPrivate(l *ledger, before, after *tableView, a args) {
 		}
 		price := now.FaceValue
 		_, buyerIsCompany := before.companies[now.Owner]
-		if _, given := a["price"]; given && (buyerIsCompany || before.variant == "1849") {
-			price = a.num("price") // the other games sell privates at face value
+		if _, given := a["price"]; given {
+			price = a.num("price") // a typed price records the auction result
 		}
 		l.pay(now.Owner, -price)
 		if was.Owner != "" { // bought from a player
@@ -1422,7 +1426,11 @@ func checkSharesMoved(cmd *game.Command, before, after *tableView) []problem {
 	case game.CmdRedeemShares:
 		n := redeemed1849(a, before)
 		want[company] = map[string]int{company: n, game.PoolOwner: -n}
-	case game.CmdSetPar, game.CmdSetValue, game.CmdAddCompany, game.CmdSplitShares, game.CmdConvert,
+	case game.CmdConvert:
+		// 14.1.1: 2→5 issues three 20% shares, 5→10 five 10% shares, all to
+		// the company's own treasury; player holdings keep their counts.
+		want[company] = map[string]int{company: map[int]int{2: 3, 5: 5}[before.companies[company].ShareSize]}
+	case game.CmdSetPar, game.CmdSetValue, game.CmdAddCompany, game.CmdSplitShares,
 		game.CmdMerge, game.CmdRefinance, game.CmdLiquidate, game.CmdAcquire, game.CmdBankrupt,
 		game.CmdLNER, game.CmdRemoveCompany, game.CmdRemovePlayer, game.CmdInterest:
 		exact = false

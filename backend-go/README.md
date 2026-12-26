@@ -32,12 +32,12 @@ Run the TUI and press F1/`?` for the full list.
 - `<company> revenue <amount> keep|div|half` - Pay revenue (aliases: `rev`, `div`)
 - `<company> loan <n>` (alias `ln`) / `<company> repay <n>` (`rep`) / `<company> interest` (`int`) - 18USA loans
 - `<company> red` / `<company> unred` - Mark/clear a pending liquidation marker (18USA)
-- `<company> liquidate <bid> [<acquirer>]` (`liq`) / `<company> acquire <acquirer> <bid> [friendly]` (`acq`) - Record a liquidation/acquisition result directly (18USA)
+- `<company> liquidate <bid> [<acquirer>]` (`liq`) / `<company> acquire <acquirer> <bid> [friendly] [repay N]` (`acq`) - Record a liquidation/acquisition result directly (18USA); `repay N` pays off N acquired loans at once
 - `<player> pass` - Pass in the stock round
 - `order <p1> <p2> ...` (alias `turnorder`) - Set the stock-round player rotation (each player once)
-- `merge <a> + <b>`, `<company> convert`, `<player> transfer <n> <company> to <player2>` - 18USA M&A round actions
+- `merge <a> + <b> [by <player>]`, `<company> convert [loans N]`, `<player> transfer <n> <company> to <player2>` - 18USA M&A round actions (`by` names the initiating president; `loans N` is taken under the new size before the station tokens are paid)
 - `next SR|OR|MA` - Round transitions (`AR` and `draft` are retired)
-- `buy [<private>]` - Record a private purchase at face value (no draft/auction)
+- `buy [<private>] [<player>] [price] [by <starter>]` / `<player> buy [<private>] [price] [by <starter>]` - Record a private purchase (face value without a price; 1849 minimum $1, others $0; `by` is the auction starter)
 - `closeprivates` - Close all closable private companies
 - `variant <name>`, `colors`, `banksize <amount>`, `rounding <method>`,
   `sharestobank on|off`, `companycredits`, `end_game`
@@ -55,7 +55,11 @@ Run the TUI and press F1/`?` for the full list.
   credit the treasury on every sale (incremental capitalization); post-float
   unsold stock sits in the bank pool.
 - 18USA loans are $100 each from a shared 70-loan pool. The rate is frozen at
-  OR start; taking a loan moves the price 2 columns left and repaying 2 right.
+  OR start; taking a loan moves the price 2 columns left and repaying 2 right
+  (a move that cannot change the position does not restamp seniority).
+- In a Cash Crisis (§15) the tracker sells the player's most expensive sellable
+  share first; a player who wants to sell another share records that sale
+  before the command that causes the payment.
 - Privates are exempt from the certificate limit; a president certificate
   counts as one certificate.
 

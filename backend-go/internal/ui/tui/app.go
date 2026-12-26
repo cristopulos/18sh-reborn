@@ -710,8 +710,8 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Pending liquidation: red moves token to 0l (price $0); unred clears a stray mark\n\n" +
 		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
 		"  [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]     Buy a private at face value (cheapest if omitted)\n" +
-		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]]       Same, naming the buyer first\n" +
-		"       buyer omitted = the player whose turn it is\n" +
+		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PRICE[-]]  Same, naming the buyer and optional price first\n" +
+		"       buyer omitted = the player whose turn it is; add [aqua]by[-] [yellow]STARTER[-] for the auction starter\n" +
 		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]    Company buys a player's private (1830/1889: half–2× face; 1846: $1–list; 1849: 1–2×)\n" +
 		"       phases not tracked (1846 I–II, 1830 and 1889 3–4); buyer must be floated with cash\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates; income leaves the owner once ([aqua]closeprivs[-])\n\n" +
@@ -733,11 +733,12 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]liquidate[-] [yellow]BID [BUYER][-]  Liquidate a RED/0l corporation ([aqua]liq[-])\n" +
 		"  [yellow]NAME[-] [aqua]acquire[-] [yellow]BUYER BID[-]      Acquire a corporation in the gray area ([aqua]acq[-])\n" +
 		"       white area: add [aqua]friendly[-] (minimum price x share size)\n" +
+		"       add [aqua]repay[-] [yellow]N[-] to pay off N acquired loans at once\n" +
 		"       max [yellow]n[-] = share size; shared pool 70 (14x5 / 4+11x6 brackets)\n" +
 		"       rate frozen at OR start; loans move price 2 columns left (repay 2 right)\n\n" +
 		"[green]M&A[-] (18USA, M&A round)\n" +
-		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 (new shares → treasury, price kept)\n" +
-		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (merge A B; presidency = largest holder)\n\n" +
+		"  [yellow]NAME[-] [aqua]convert[-] [[aqua]loans[-] [yellow]N[-]]         Convert 2→5 or 5→10 (new shares → treasury, price kept)\n" +
+		"  [aqua]merge[-] [yellow]A + B [[aqua]by[-] [yellow]P][-]         Merge A into B (merge A B; presidency = largest holder; [aqua]by[-] = initiator)\n\n" +
 		"[green]1849 ENGINE[-]\n" +
 		"  [aqua]phase[-] [yellow]4H|6H|8H|10H|12H|16H[-]  Move the phase forward (may skip; effects apply)\n" +
 		"  [aqua]corporder[-] [yellow]AFG RCS ...[-]       Starting order ([aqua]corporder random[-]; before the first par)\n" +

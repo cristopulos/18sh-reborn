@@ -209,16 +209,20 @@ start with `par` at 10 shares.
 
 | Command | What it does | Example |
 |---------|--------------|---------|
-| `buy [NAME] [PLAYER]` or `PLAYER buy [NAME]` | Record a player's private purchase at face value | `buy P15 Alice` |
+| `buy [NAME] [PLAYER] [PRICE] [by STARTER]` or `PLAYER buy [NAME] [PRICE] [by STARTER]` | Record a player's private purchase (price defaults to face value) | `ALICE buy P14 5 by BOB` |
 | `CO buy PRIVATE PRICE` | A company buys a player's private (1830/1889: half to twice face; 1846: $1 to list price; 1849: 1–2× value) | `PRR buy SVN 40` |
 | `closeprivates` (`closeprivs`) | Close every closable private; its income leaves the owner once | `closeprivates` |
 
 Private companies exist in 1830, 1846, 1889 Shikkoku, 18USA (P1–P30) and 1849
 (SCE, SIGI, CNM, SMS, RSA); 1862 has none. The private auction (1830) and the
 private draft (1846) are played at the table: record the result with `buy`.
-With no player named, the buyer is the player whose turn it is. The face value
-is taken from the buyer, and the private's revenue is added to the buyer's
-income, paid at the start of each operating round.
+With no player named, the buyer is the player whose turn it is. A typed price
+records the auction result in every variant with privates (minimum $1 in 1849,
+$0 in 1830, 1846, 1889 and 18USA, where 1846 also lowers prices); without a
+price the printed face value is taken from the buyer. The private's revenue is
+added to the buyer's income, paid at the start of each operating round. With
+`by STARTER` the turn and the priority deal pass to the left of the player who
+started the auction; without it the buyer counts as the starter.
 
 - `CO buy PRIVATE PRICE` transfers a player's private to a floated company with
   enough cash: the price moves to the seller, the private's revenue moves from
@@ -249,7 +253,7 @@ income, paid at the start of each operating round.
 | `CO interest` (`int`) | Pay the interest due this operating round | `PRR interest` |
 | `CO red` / `CO unred` | Mark or clear a pending liquidation | `PRR red` |
 | `CO liquidate BID [BUYER]` (`liq`) | Record a liquidation; the company must be RED or on the 0l cell | `B&O liquidate 40 GN` |
-| `CO acquire BUYER BID [friendly]` (`acq`) | Record an acquisition | `PRR acquire GN 120` |
+| `CO acquire BUYER BID [friendly] [repay N]` (`acq`) | Record an acquisition, optionally repaying N acquired loans at once | `PRR acquire GN 120 repay 2` |
 
 - Loans are $100 from a shared pool of 70. A company can hold one loan per
   share. The interest rate is frozen at the
@@ -265,6 +269,19 @@ income, paid at the start of each operating round.
   `liquidate`. `red` puts the token straight in the liquidation space (price
   $0) and marks the company pending liquidation; record the settlement with
   `liquidate`. `unred` only clears a stray marker while the token is off 0l.
+- On an acquisition the target's loans move to the buyer. `repay N` pays off
+  N of the acquired loans after the bid (the buyer needs the cash; at most the
+  acquired loans, and automatic repayment of excess loans counts once). Only
+  the loans still unpaid move the buyer's token two columns left each, up to
+  the leftmost acquisition space; with none unpaid the token does not move or
+  lose its place among equal prices. The plain command and a later `repay`
+  work as before.
+- Cash Crisis (§15): the tracker sells the player's most expensive sellable
+  share first to cover the payment. A player who wants to sell a different
+  share records that sale (`PLAYER sells ...`) before the command that causes
+  the payment.
+- A sale in one M&A round blocks a purchase in that same M&A round only, not
+  in the next M&A round of the same set.
 - A new company pays for its station tokens when it floats: $50 with 5 shares,
   $150 with 10. A 10-share company that cannot pay owes the money, pays as soon
   as its treasury allows, and goes into liquidation if it still owes when the
@@ -274,16 +291,25 @@ income, paid at the start of each operating round.
 
 | Command | What it does | Example |
 |---------|--------------|---------|
-| `CO convert` | Convert a 2-share company to 5 shares, or a 5-share company to 10 | `PRR convert` |
-| `merge A + B` | Merge A into B; both must be the same size (2+2 or 5+5) | `merge PRR + B&O` |
+| `CO convert [loans N]` | Convert a 2-share company to 5 shares, or a 5-share company to 10 | `PRR convert loans 1` |
+| `merge A + B [by PLAYER]` | Merge A into B; both must be the same size (2+2 or 5+5); `by` names the initiating president | `merge PRR + B&O by Alice` |
 | `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value | `Alice transfer 2 PRR to Bob` |
 
 `convert`, `merge` and `transfer` require the M&A round (`next MA`), and a
-company can convert or merge only once per M&A round. A conversion must buy
-station tokens: $50 (one token) for 2→5 and $100 (two tokens) for 5→10; a
-company that cannot pay goes into liquidation. A 5+5 merge produces a 10-share
-company at the average price; a 2+2 merge produces a 5-share company. Loans,
-shorts and privates move to the surviving company.
+company can convert or merge only once per M&A round. A conversion changes the
+share size first, then may take `loans N` under the new size limit (same
+effects as `loan`), then buys station tokens: $50 (one token) for 2→5 and $100
+(two tokens) for 5→10. Without `loans`, a company short of the token price
+that could still borrow enough is refused unchanged with the number of loans
+needed and a hint to use `convert loans 0`; an explicit N that still leaves it
+short, or a company that cannot borrow enough, goes into liquidation. In a
+merge `by PLAYER` names the president of the initiating company (the survivor's
+president by default) and must be president of one of the two companies. In a
+cross-owner 2+2 merger the initiating president buys the extra share; in a 5+5
+tie the initiating president becomes president, otherwise the most shares
+wins. A 5+5 merge produces a 10-share company at the average price; a 2+2
+merge produces a 5-share company. Loans, shorts and privates move to the
+surviving company.
 
 Acquisitions and liquidations are recorded directly with `acquire`,
 `liquidate` and `red`, without an M&A round.

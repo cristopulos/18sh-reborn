@@ -295,6 +295,11 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 
 	bid := getInt(params, "bid")
 	friendly := getBool(params, "friendly")
+	repayCount, hasRepay := 0, false
+	if _, ok := params["repay"]; ok {
+		hasRepay = true
+		repayCount = getInt(params, "repay")
+	}
 
 	zones := gs.rules().Ops().Zones(comp.MarketPos)
 	switch {
@@ -346,6 +351,50 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 		return game.NewResult(false, fmt.Sprintf("%s cannot afford a $%d bid (buying power $%d)", acquirer.Name, bid, maxBid), false)
 	}
 
+	// Validate an explicit `repay N` before anything changes: it must not
+	// exceed the acquired loans (less any automatic excess repayment) and the
+	// buyer must have the cash after paying the bid.
+	if hasRepay {
+		if repayCount < 0 {
+			return game.NewResult(false, "Repayment count cannot be negative", false)
+		}
+		if repayCount > comp.Loans {
+			return game.NewResult(false, fmt.Sprintf("%s can repay at most %d acquired %s (got %d)",
+				acquirer.Name, comp.Loans, plural(comp.Loans, "loan", "loans"), repayCount), false)
+		}
+		maxLoans := gs.state.MaxLoansFor(acquirer.Name)
+		if id := gs.rules().LoanPrivateID; id != "" {
+			if private := gs.state.GetPrivate(id); private != nil && private.Owner == company {
+				maxLoans++
+			}
+		}
+		cash := acquirer.Cash + comp.Cash + compensation
+		loans := acquirer.Loans + comp.Loans
+		loansTaken := gs.state.LoansTaken
+		for cash < bid && loans < maxLoans && loansTaken < gs.state.LoanPoolSize() {
+			cash += game.LoanValue
+			loans++
+			loansTaken++
+		}
+		cash -= bid
+		auto := 0
+		for loans > maxLoans && cash >= game.LoanValue {
+			cash -= game.LoanValue
+			loans--
+			loansTaken--
+			auto++
+		}
+		maxRepay := comp.Loans - min(auto, comp.Loans)
+		if repayCount > maxRepay {
+			return game.NewResult(false, fmt.Sprintf("%s can repay at most %d acquired %s after the mandatory excess repayment (got %d)",
+				acquirer.Name, maxRepay, plural(maxRepay, "loan", "loans"), repayCount), false)
+		}
+		if cost := repayCount * game.LoanValue; cash < cost {
+			return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay %d acquired %s (has $%d after the bid)",
+				acquirer.Name, cost, repayCount, plural(repayCount, "loan", "loans"), cash), false)
+		}
+	}
+
 	// 1. Assets to the buyer.
 	comp.AdjustCash(compensation)
 	if comp.Cash != 0 {
@@ -378,8 +427,24 @@ func (gs *GameService) acquireCompany(params map[string]interface{}) *game.Resul
 		gs.state.RefreshLoanState()
 	}
 
+	// 3b. Optional immediate repayment of acquired loans (`repay N`, §14.2.2).
+	if hasRepay && repayCount > 0 {
+		cost := repayCount * game.LoanValue
+		acquirer.AdjustCash(-cost)
+		acquirer.Loans -= repayCount
+		gs.state.LoansTaken -= repayCount
+		repaid += repayCount
+		effects = append(effects, fmt.Sprintf("%s repays %d acquired %s (-$%d)",
+			acquirer.Name, repayCount, plural(repayCount, "loan", "loans"), cost))
+		gs.state.RefreshLoanState()
+	}
+
 	// 4. Every still-unpaid acquired loan drops the buyer's price 2 columns.
-	if unpaid := moved - repaid; unpaid > 0 {
+	unpaid := moved - repaid
+	if unpaid < 0 {
+		unpaid = 0
+	}
+	if unpaid > 0 {
 		if line, moved := gs.moveMarketPrice(acquirer, -2*unpaid); moved {
 			effects = append(effects, fmt.Sprintf("%d unpaid acquired %s | %s", unpaid, plural(unpaid, "loan", "loans"), line))
 		} else {

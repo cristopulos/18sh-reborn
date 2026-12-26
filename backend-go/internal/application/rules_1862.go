@@ -765,7 +765,7 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", seller, owned, company, plural(owned, "share", "shares")), false)
 	}
 	// Decision #3: one sale bundle per corporation per stock-round turn.
-	if gs.state.SaleBundles[saleKey(seller, company)] == gs.roundToken() {
+	if gs.state.SaleBundles[saleKey(seller, company)] == gs.saleToken() {
 		return game.NewResult(false, fmt.Sprintf("%s already sold %s this stock round turn", seller, company), false)
 	}
 	// 1862 can_dump? / fit_in_bank?: the bank pool can hold at most 100% and a
@@ -832,7 +832,7 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 	player.AdjustCash(proceeds)
 	gs.state.AddShares(seller, company, -count)
 	gs.state.AddShares(game.PoolOwner, company, count)
-	gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
+	gs.state.SaleBundles[saleKey(seller, company)] = gs.saleToken()
 
 	var effects []string
 	if !flat {

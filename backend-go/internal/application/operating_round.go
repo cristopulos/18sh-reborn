@@ -202,7 +202,11 @@ func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) strin
 			gs.state.SaleBundles[openedKey(company)] = gs.roundToken()
 		}
 		return starter
-	case game.CmdBuyShares, game.CmdSellShares, game.CmdShortShares, game.CmdBuyPrivate, game.CmdLoan:
+	case game.CmdBuyPrivate:
+		if starter := strings.ToUpper(getString(cmd.Params, "starter")); starter != "" {
+			return starter
+		}
+	case game.CmdBuyShares, game.CmdSellShares, game.CmdShortShares, game.CmdLoan:
 	default:
 		return ""
 	}
