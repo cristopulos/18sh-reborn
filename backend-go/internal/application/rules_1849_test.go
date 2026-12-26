@@ -1033,6 +1033,10 @@ func Test1849PoolLastCertificate(t *testing.T) {
 	if got := state.GetPoolShares("AFG"); got != 2 {
 		t.Fatalf("pool: want 2 (last cert only), got %d", got)
 	}
+	// Bob sold AFG this stock round, so rules v6 9.3 bars him from buying it
+	// back until the next stock round.
+	mustRefuse(t, tc, "Bob buys 2 AFG from POOL", "sold AFG this stock round")
+	mustSucceed(t, tc, "next SR")
 	// The last certificate cannot be split: 1 share is refused.
 	mustRefuse(t, tc, "Bob buys 1 AFG from POOL", "last certificate")
 	// Buying it takes the whole certificate (2 shares) and makes it the
@@ -1477,9 +1481,10 @@ func Test1849Bond(t *testing.T) {
 	mustSucceed(t, tcScore, "ATA par 100 Alice")
 	mustSucceed(t, tcScore, "ATA loan 1") // price 90
 	mustSucceed(t, tcScore, "end_game")
-	// Alice: 800 cash + 2 × 90 − 2 shares × 100 liability = 780.
-	if got := tcScore.State().FinalScores["ALICE"]; got != 780 {
-		t.Errorf("bond liability in the final score: want 780, got %d", got)
+	// Alice: 800 cash + 2 × max(0, 90 − 100) = 800 (rules v6 14.2: each share
+	// with an outstanding bond is worth L.100 less, minimum L.0).
+	if got := tcScore.State().FinalScores["ALICE"]; got != 800 {
+		t.Errorf("bond liability in the final score: want 800, got %d", got)
 	}
 	if got := tcScore.State().FinalScores["BOB"]; got != 1000 {
 		t.Errorf("Bob's score: want 1000, got %d", got)
@@ -1805,10 +1810,11 @@ func Test1849BankruptAndRescue(t *testing.T) {
 	if !hasEffect1849(res, "rescue") {
 		t.Errorf("rescue message: %q", res.Message)
 	}
-	// The penalty comes off the final score.
+	// The penalty comes off the final score, down to a minimum of 0 (rules
+	// v6 section 13): 500 - 750 → 0.
 	mustSucceed(t, tc, "end_game")
-	if got := state.FinalScores["ALICE"]; got != 500-750 {
-		t.Errorf("rescue penalty in final score: want %d, got %d", 500-750, got)
+	if got := state.FinalScores["ALICE"]; got != 0 {
+		t.Errorf("rescue penalty in final score: want 0, got %d", got)
 	}
 
 	tc2 := new1849(t, "Alice", "Bob", "Carol")

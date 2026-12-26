@@ -94,6 +94,8 @@ effects of skipped phases also apply). The tracker does not know the trains.
 - `lastcert ATA ALICE` moves the last certificate to another holder with enough
   shares, for the cases where players may choose.
 - Holding limit 60%, pool limit 50%. No sale before the company has operated.
+- A player who sold a certificate of a company may not buy stock of that
+  company until the next stock round (9.3).
 - No short selling.
 
 ## Company turns
@@ -115,17 +117,22 @@ effects of skipped phases also apply). The tracker does not know the trains.
 - `bankrupt ATA`: all cash of its president goes to the company and it closes.
   The players sell what they can before this, with the usual commands. A
   president left without shares may use `ALICE rescue`: 500 from the bank and
-  750 off the final score. Otherwise they are out.
+  750 off the final score, down to a minimum final total of 0. Otherwise they
+  are out.
+- Scoring counts money and corporation stock only, so open privates do not
+  count (13).
 
 ## Options, per game
 
 `option <name> on|off`, before the first par; saved with the game; undoable.
 
 - `bonds`: from 8H each company may issue one bond of 500 (`ATA loan 1`): 1
-  left. `ATA repay 1`: 500, 1 right. Not both in one turn. Interest of 50 per
-  operating round is due when the company's turn ends, also in the turn the
-  bond is repaid, but not in the turn it is issued. If the company is short, the president pays the rest. A bond takes
-  100 per share off each holder's worth.
+  left. `ATA repay 1`: 1 right, needs 500 plus the 50 interest due this turn
+  (interest is paid before the bond is repaid). Not both in one turn. Interest
+  of 50 per operating round is due when the company's turn ends, also in the
+  turn the bond is repaid, but not in the turn it is issued. If the company is
+  short, the president pays the rest. A bond takes 100 per share off each
+  holder's worth, to a minimum of 0 per share.
 - `tokens`: from 6H `ATA buys token SFA 100` pays SFA 100 (once per turn). SFA
   must have started and have a president.
 - `electric`: needs `bonds` and `tokens`. From 12H `ATA etoken` buys an E-token,

@@ -187,9 +187,11 @@ var m1849 = &Def{
 		"RCS": "C5",
 		"SFA": "J6",
 	},
-	BonusValues:  []string{"20"},
-	EdgeCost:     true,
-	PortMinStops: 3,
+	BonusValues: []string{"20"},
+	EdgeCost:    true,
+	// Rules v6 10.5.1: at least two cities, or one city and one town; ports
+	// do not count for this rule.
+	PortMinStops: 2,
 	QuakeHex:     "B14",
 	QuakeTrain:   "12H",
 	Trains: []Train{

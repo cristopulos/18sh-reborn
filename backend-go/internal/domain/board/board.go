@@ -113,7 +113,8 @@ type Def struct {
 	BonusValues []string `json:"bonusValues,omitempty"`
 	// EdgeCost makes trains count hex edges (1849) instead of stops.
 	EdgeCost bool `json:"edgeCost,omitempty"`
-	// PortMinStops is the least number of stops a route that uses a port may have.
+	// PortMinStops is the least number of non-port stops a route that uses a
+	// port may have (1849 10.5.1: ports do not count).
 	PortMinStops int `json:"portMinStops,omitempty"`
 	// QuakeHex is reset to its printed tile by the quake edit after QuakeTrain is newest.
 	QuakeHex   string `json:"quakeHex,omitempty"`

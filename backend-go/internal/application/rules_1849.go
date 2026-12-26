@@ -769,6 +769,9 @@ func (gs *GameService) redeemShares(params map[string]interface{}) *game.Result 
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d to redeem %d %s from the bank pool (has $%d)",
 			company, cost, certs, plural(certs, "certificate", "certificates"), comp.Cash), false)
 	}
+	if reserve := gs.bondInterestReserve1849(comp); comp.Cash-cost < reserve {
+		return game.NewResult(false, fmt.Sprintf("%s must keep $%d for its bond interest this turn", company, reserve), false)
+	}
 
 	comp.AdjustCash(-cost)
 	gs.state.AddShares(game.PoolOwner, company, -shares)
@@ -854,6 +857,9 @@ func (gs *GameService) buyPrivateCompany(params map[string]interface{}) *game.Re
 	if comp.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, private.Name, comp.Cash), false)
 	}
+	if reserve := gs.bondInterestReserve1849(comp); comp.Cash-price < reserve {
+		return game.NewResult(false, fmt.Sprintf("%s must keep $%d for its bond interest this turn", buyer, reserve), false)
+	}
 
 	comp.AdjustCash(-price)
 	owner.AdjustCash(price)
@@ -912,6 +918,9 @@ func (gs *GameService) buyToken(params map[string]interface{}) *game.Result {
 	if comp.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for the station token (has $%d)", buyer, price, comp.Cash), false)
 	}
+	if reserve := gs.bondInterestReserve1849(comp); comp.Cash-price < reserve {
+		return game.NewResult(false, fmt.Sprintf("%s must keep $%d for its bond interest this turn", buyer, reserve), false)
+	}
 
 	comp.AdjustCash(-price)
 	seller.AdjustCash(price)
@@ -960,6 +969,9 @@ func (gs *GameService) buyEToken(params map[string]interface{}) *game.Result {
 	}
 	if comp.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for an E-token (has $%d)", company, price, comp.Cash), false)
+	}
+	if reserve := gs.bondInterestReserve1849(comp); comp.Cash-price < reserve {
+		return game.NewResult(false, fmt.Sprintf("%s must keep $%d for its bond interest this turn", company, reserve), false)
 	}
 
 	comp.AdjustCash(-price)
@@ -1052,9 +1064,16 @@ func (gs *GameService) repayBond1849(params map[string]interface{}) *game.Result
 	if gs.state.SaleBundles[bondTurnKey(company)] == gs.setToken() {
 		return game.NewResult(false, fmt.Sprintf("%s already issued or repaid its bond this turn", company), false)
 	}
+	// Rules v6 14.2: interest is always paid before the bond is repaid, so on
+	// the turn it repays the bond the company also needs this turn's interest.
 	value := rules.Bonds.Value
-	if comp.Cash < value {
-		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay its bond (has $%d)", company, value, comp.Cash), false)
+	due := 0
+	if gs.state.SaleBundles[bondIssuedKey(company)] != gs.setToken() {
+		due = rules.Bonds.Interest * comp.Loans
+	}
+	if need := value + due; comp.Cash < need {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay its $%d bond and pay $%d bond interest (has $%d)",
+			company, need, value, due, comp.Cash), false)
 	}
 
 	comp.AdjustCash(-value)
@@ -1068,6 +1087,25 @@ func (gs *GameService) repayBond1849(params map[string]interface{}) *game.Result
 		res.Effects = append(res.Effects, line)
 	}
 	return res
+}
+
+// bondInterestReserve1849 returns the interest a company must keep in its
+// treasury between repaying its bond and ending its turn. Rules v6 14.2 pays
+// interest before the bond is repaid, so repayment already requires the
+// interest; reserving it here stops another spending command from leaving the
+// president to cover it at `done`.
+func (gs *GameService) bondInterestReserve1849(comp *entity.Company) int {
+	if comp == nil {
+		return 0
+	}
+	rules := gs.rules()
+	if !rules.Bonds.Enabled || !gs.state.Options["bonds"] {
+		return 0
+	}
+	if gs.state.SaleBundles[bondRepaidKey(comp.Name)] != gs.setToken() {
+		return 0
+	}
+	return rules.Bonds.Interest
 }
 
 // bondInterest1849 computes the interest due when a company's turn ends. It is

@@ -778,21 +778,23 @@ type paidRun struct {
 
 // run is a possible route.
 type run struct {
-	used   sides
-	value  int
-	stops  int
-	marks  marks
-	skip   bool // passed a city
-	dist   int  // hex edges travelled (1849)
-	track  int  // value earned on the way for a/b trains
-	eastEW int
-	westEW int
-	paid   *paidRun
+	used    sides
+	value   int
+	stops   int
+	nonPort int // stops that count for PortMinStops (ports excluded, 1849 10.5.1)
+	marks   marks
+	skip    bool // passed a city
+	dist    int  // hex edges travelled (1849)
+	track   int  // value earned on the way for a/b trains
+	eastEW  int
+	westEW  int
+	paid    *paidRun
 }
 
 func (r run) same(o run) bool {
 	return r.used == o.used && r.value == o.value && r.stops == o.stops &&
-		r.marks == o.marks && r.skip == o.skip && r.dist == o.dist && r.track == o.track
+		r.nonPort == o.nonPort && r.marks == o.marks && r.skip == o.skip &&
+		r.dist == o.dist && r.track == o.track
 }
 
 // maxRuns bounds memory and leaves time to combine the runs.
@@ -929,8 +931,12 @@ func (s *search) paidValue(pr *paidRun) int {
 	return best
 }
 
+// valid enforces the 1849 route minimum (rules v6 10.5.1): a route that uses
+// a port needs at least PortMinStops stops that are not ports (two cities, or
+// one city and one town; ports do not count). Routes without a port always
+// have a station city plus another stop, so they satisfy the rule already.
 func (s *search) valid(r run) bool {
-	return s.portMin == 0 || r.marks&portEnd == 0 || r.stops >= s.portMin
+	return s.portMin == 0 || r.marks&portEnd == 0 || r.nonPort >= s.portMin
 }
 
 // prepare works out the bounds for routes of up to limit stops.
@@ -1060,7 +1066,11 @@ func (s *search) walk(taken sides, limit int, floor func(used *sides) int, visit
 				}
 				st := &s.stops[l.to]
 				marks := r.marks | l.marks | st.marks
-				next := run{used: r.used.or(&l.used), stops: r.stops + 1, marks: marks,
+				nonPort := r.nonPort
+				if st.marks&portEnd == 0 {
+					nonPort++
+				}
+				next := run{used: r.used.or(&l.used), stops: r.stops + 1, nonPort: nonPort, marks: marks,
 					skip: r.skip || l.parts != nil, dist: dist, eastEW: r.eastEW, westEW: r.westEW}
 				if st.east {
 					next.eastEW = st.ew
@@ -1121,7 +1131,11 @@ func (s *search) walk(taken sides, limit int, floor func(used *sides) int, visit
 				*arm = (*arm)[:len(*arm)-1]
 			}
 		}
-		start := run{value: s.stopBase(station), stops: 1, marks: s.stops[station].marks}
+		startNonPort := 0
+		if s.stops[station].marks&portEnd == 0 {
+			startNonPort = 1
+		}
+		start := run{value: s.stopBase(station), stops: 1, nonPort: startNonPort, marks: s.stops[station].marks}
 		if s.pay > 0 {
 			pr := &paidRun{n: 1}
 			pr.ids[0] = station
