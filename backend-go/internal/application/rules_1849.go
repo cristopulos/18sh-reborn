@@ -389,49 +389,126 @@ func (gs *GameService) lastCertBuy1849(comp *entity.Company, source string, coun
 	return false, fmt.Sprintf("%s's last certificate can only be bought when it is the only certificate left there — and then only as 2 shares", comp.Name)
 }
 
-// saleRestrictions1849 validates a 1849 share sale before any state change:
-// only players sell, the company must have operated, 20% certificates cannot
-// be split (10% certificates are sold first, then the last certificate whole),
-// and a president who loses the president's certificate must have a successor.
+// salePlan1849 is the outcome of validating an 1849 share sale: whether the
+// sale takes the seller's last certificate, and how the presidency exchange
+// (if any) is made.
+type salePlan1849 struct {
+	sellsLast       bool
+	exchangeTwoTens bool // incoming president gives two 10% certificates
+}
+
+// saleRestrictions1849 validates a 1849 share sale before any state change.
 func (gs *GameService) saleRestrictions1849(seller string, comp *entity.Company, count int) string {
+	_, msg := gs.salePlan1849(seller, comp, count)
+	return msg
+}
+
+// salePlan1849 works out the 1849 sale with the presidency exchange first
+// (9.5): the outgoing president announces the sale, exchanges the president's
+// certificate with the new president, and then places the ordinary
+// certificates in the bank pool. The sale may therefore use the two shares
+// received for the president's certificate. The incoming president gives the
+// last certificate when they hold it (the outgoing president's default
+// choice), or two 10% certificates when they have them; if the default makes
+// the sale impossible, two 10% certificates are used when that works.
+func (gs *GameService) salePlan1849(seller string, comp *entity.Company, count int) (salePlan1849, string) {
+	var plan salePlan1849
 	if _, isPlayer := gs.state.Players[seller]; !isPlayer {
-		return "Only players may sell shares in 1849"
+		return plan, "Only players may sell shares in 1849"
 	}
 	if comp.Status == game.CompanyStatusLiquidated {
-		return fmt.Sprintf("%s is closed — its shares are void", comp.Name)
+		return plan, fmt.Sprintf("%s is closed — its shares are void", comp.Name)
 	}
 	if !comp.Operated {
-		return fmt.Sprintf("%s has not operated yet — its shares cannot be sold", comp.Name)
+		return plan, fmt.Sprintf("%s has not operated yet — its shares cannot be sold", comp.Name)
 	}
 	held := gs.state.GetSharesHeld(seller, comp.Name)
 	if held < count {
-		return fmt.Sprintf("%s only has %d %s %s", seller, held, comp.Name, plural(held, "share", "shares"))
+		return plan, fmt.Sprintf("%s only has %d %s %s", seller, held, comp.Name, plural(held, "share", "shares"))
 	}
 	isPresident := comp.President == seller
 	holdsLast := comp.LastCert == seller
-	if ok, _ := game.SaleUsesLastCert(held, count, isPresident, holdsLast); !ok {
-		// 1849: a president holding only the 20% president's certificate may
-		// sell half of it (1 share) when another player holding at least 20%
-		// then takes over the seat (g_1849 dumpable_on?).
-		if isPresident && !holdsLast && count == 1 && held == game.PresidentCertShares(comp.ShareSize) {
-			if gs.nextPresidentAfterSale1849(seller, comp, held-count) == "" {
-				return fmt.Sprintf("%s cannot sell 1 share of %s — no other player holds at least 20%% to take over the presidency", seller, comp.Name)
-			}
-		} else {
-			return fmt.Sprintf("%s cannot sell %d %s — a 20%% certificate cannot be split (sell 10%% certificates first)", seller, count, comp.Name)
-		}
-	}
+	after := held - count
+
+	// A sale that leaves the president with fewer than two shares must hand
+	// the presidency to another player holding at least 20%.
+	newPresident := ""
 	if isPresident {
-		after := held - count
-		if after < game.PresidentCertShares(comp.ShareSize) {
-			// The president's certificate leaves the president: somebody must
-			// be able to take over the seat.
-			if gs.nextPresidentAfterSale1849(seller, comp, after) == "" {
-				return fmt.Sprintf("%s cannot sell the president's certificate of %s — no other player holds enough shares to take over", seller, comp.Name)
-			}
+		newPresident = gs.nextPresidentAfterSale1849(seller, comp, after)
+		if after < game.PresidentCertShares(comp.ShareSize) && newPresident == "" {
+			return plan, fmt.Sprintf("%s cannot sell the president's certificate of %s — no other player holds enough shares to take over", seller, comp.Name)
 		}
 	}
-	return ""
+	if !isPresident || newPresident == "" {
+		// No exchange: the seller keeps the president's certificate (if any)
+		// and can only sell 10% certificates and the last certificate whole.
+		tens := held
+		if isPresident {
+			tens -= game.PresidentCertShares(comp.ShareSize)
+		}
+		if holdsLast {
+			tens -= game.LastCertShares
+		}
+		if tens < 0 {
+			tens = 0
+		}
+		if count <= tens {
+			return plan, ""
+		}
+		if holdsLast && count == tens+game.LastCertShares {
+			plan.sellsLast = true
+			return plan, ""
+		}
+		return plan, fmt.Sprintf("%s cannot sell %d %s — a 20%% certificate cannot be split (sell 10%% certificates first)", seller, count, comp.Name)
+	}
+
+	// Presidency changes: the incoming president gives two shares for the
+	// president's certificate before the sale.
+	incoming := newPresident
+	incomingHeld := gs.state.GetSharesHeld(incoming, comp.Name)
+	incomingHoldsLast := comp.LastCert == incoming
+	incomingTens := incomingHeld
+	if incomingHoldsLast {
+		incomingTens -= game.LastCertShares
+	}
+	sellerTens := held - game.PresidentCertShares(comp.ShareSize)
+	if holdsLast {
+		sellerTens -= game.LastCertShares
+	}
+	if sellerTens < 0 {
+		sellerTens = 0
+	}
+	tryExchange := func(giveLast bool) bool {
+		tens := sellerTens
+		hasLast := holdsLast
+		if giveLast {
+			tens = sellerTens
+			hasLast = true
+		} else {
+			tens = sellerTens + game.LastCertShares
+			hasLast = holdsLast
+		}
+		if count <= tens {
+			plan.exchangeTwoTens = !giveLast
+			plan.sellsLast = false
+			return true
+		}
+		if hasLast && count == tens+game.LastCertShares {
+			plan.exchangeTwoTens = !giveLast
+			plan.sellsLast = true
+			return true
+		}
+		return false
+	}
+	canGiveLast := incomingHoldsLast
+	canGiveTwoTens := incomingTens >= game.LastCertShares
+	if canGiveLast && tryExchange(true) {
+		return plan, ""
+	}
+	if canGiveTwoTens && tryExchange(false) {
+		return plan, ""
+	}
+	return plan, fmt.Sprintf("%s cannot sell %d %s — a 20%% certificate cannot be split (sell 10%% certificates first)", seller, count, comp.Name)
 }
 
 // nextPresidentAfterSale1849 returns the successor of a president who drops
@@ -448,16 +525,6 @@ func (gs *GameService) nextPresidentAfterSale1849(seller string, comp *entity.Co
 		}
 	}
 	return bestName
-}
-
-// saleSellsLastCert reports whether a sale takes the seller's last
-// certificate given the holding before the sale.
-func (gs *GameService) saleSellsLastCert(seller string, comp *entity.Company, count, heldBefore int) bool {
-	if comp.LastCert != seller {
-		return false
-	}
-	ok, sellsLast := game.SaleUsesLastCert(heldBefore, count, comp.President == seller, true)
-	return ok && sellsLast
 }
 
 // syncPresidency1849 applies the 1849 presidency swap after a presidency
@@ -525,8 +592,8 @@ func (gs *GameService) setPar1849(company string, params map[string]interface{},
 		return game.NewResult(false, fmt.Sprintf(
 			"%s is already trading — its par cannot change (use: %s value <price> to correct the price)", company, company), false)
 	}
-	if exists && s.Round == game.RoundSR && s.SaleBundles[closedKey(company)] == strconv.Itoa(s.RoundNumber) {
-		return game.NewResult(false, fmt.Sprintf("%s closed this stock round — it can start again from the next stock round", company), false)
+	if exists && s.SaleBundles[closedKey(company)] == strconv.Itoa(s.RoundNumber) {
+		return game.NewResult(false, fmt.Sprintf("%s closed — it can start again from the next stock round", company), false)
 	}
 
 	if president == "" {
@@ -590,6 +657,7 @@ func (gs *GameService) setPar1849(company string, params map[string]interface{},
 		comp.EToken = false
 		comp.OperatedTurns = 0
 		comp.Done = false
+		comp.Reached377 = false
 		comp.ShareSize = 10
 		s.ClearCompanyShares(company)
 		s.ClearCompanyShorts(company)
@@ -1265,6 +1333,7 @@ func (gs *GameService) closeCompany1849(comp *entity.Company) []string {
 	comp.Operated = false
 	comp.OperatedTurns = 0
 	comp.Done = true
+	comp.Reached377 = false
 	comp.Par = 0
 	comp.Value = 0
 	comp.MarketPos = game.NotOnMarket
@@ -1273,9 +1342,9 @@ func (gs *GameService) closeCompany1849(comp *entity.Company) []string {
 	s.Takeovers = append(s.Takeovers, game.Takeover{Company: name})
 	s.RemoveFromOperatingQueue(name)
 	s.AdvanceActiveCompany()
-	if s.Round == game.RoundSR {
-		s.SaleBundles[closedKey(name)] = strconv.Itoa(s.RoundNumber)
-	}
+	// 11: a closed company is available again beginning with the next stock
+	// round, whether it closed in a stock round or an operating round.
+	s.SaleBundles[closedKey(name)] = strconv.Itoa(s.RoundNumber)
 	// A closed company goes to the end of the starting order.
 	if len(s.StartOrder) > 0 {
 		order := make([]string, 0, len(s.StartOrder))

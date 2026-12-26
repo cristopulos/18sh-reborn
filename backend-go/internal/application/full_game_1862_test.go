@@ -1121,16 +1121,15 @@ func TestFullGame1862BankBroken(t *testing.T) {
 	g.finish()
 }
 
-// TestKnownIssue_1862SurvivorOperatesNext: 7.5 (1862-web.txt:384) "If the other
+// TestRule_1862SurvivorOperatesNext: 7.5 (1862-web.txt:384) "If the other
 // company has not operated, then the company which results from the merger will
 // continue the operating turn directly after the merger is complete, in lieu of
 // the remaining portion of the operating turn of the original company."
 //
-// When the operating company is the one that disappears, the tracker gives the
-// turn to the next company of the old order (rules_1862.go merge1862,
-// state.go RemoveFromOperatingQueue) instead of the survivor.
-func TestKnownIssue_1862SurvivorOperatesNext(t *testing.T) {
-	t.Skip("known issue: 1862 gives the turn to the next company when the operating company merges into another one")
+// When the operating company is the one that disappears, the survivor continues
+// the turn; after its turn the queue goes on with the companies that have not
+// operated, and the survivor does not operate twice.
+func TestRule_1862SurvivorOperatesNext(t *testing.T) {
 	g := newFullGame(t, "1862", 15000)
 	g.play(
 		step{"player ANNA 2000", -2000, ""},
@@ -1147,20 +1146,24 @@ func TestKnownIssue_1862SurvivorOperatesNext(t *testing.T) {
 	if got := g.svc.GetState().ActiveCompany; got != "ESR" {
 		t.Errorf("%s is to operate, want the ESR, which continues the ECR's turn", got)
 	}
+	g.play(step{"ESR done", 0, "the survivor's turn ends"})
+	if got := g.svc.GetState().ActiveCompany; got != "WNR" {
+		t.Errorf("%s is to operate, want the WNR, the next company that has not operated", got)
+	}
+	g.finish()
 }
 
-// TestKnownIssue_1862BuyRedeemedShare: 6.5.1 (1862-web.txt:331) "Shares may be
+// TestRule_1862BuyRedeemedShare: 6.5.1 (1862-web.txt:331) "Shares may be
 // bought from the IPO, the Bank Pool, or a company." and (332) "Otherwise the
 // price paid is the current market price ..., and the money is paid to the bank
 // (for shares in the Bank Pool), or to the company (for shares on a company
 // charter)." 7.13 (538): "Share certificates redeemed by the company are placed
 // on the company charter".
 //
-// The tracker keeps redeemed shares apart (REDEEMED) and buyShares1862 in
-// rules_1862.go does not look there, so nobody can buy them. The same holds for
-// all shares a chartered company keeps in a refinancing.
-func TestKnownIssue_1862BuyRedeemedShare(t *testing.T) {
-	t.Skip("known issue: 1862 players cannot buy a share the company has redeemed")
+// Redeemed shares (REDEEMED), including those a chartered company keeps after
+// a merger or refinancing, can be bought from the company charter at the market
+// price; the money goes to the company.
+func TestRule_1862BuyRedeemedShare(t *testing.T) {
 	for _, kind := range []string{"", " unchartered"} {
 		t.Run("ECR"+kind, func(t *testing.T) {
 			g := newFullGame(t, "1862", 15000)
@@ -1188,13 +1191,10 @@ func TestKnownIssue_1862BuyRedeemedShare(t *testing.T) {
 	}
 }
 
-// TestKnownIssue_1862RefinanceShareOrder: not a rule but a flaw of the program.
-// refinance1862 (rules_1862.go) hands out the new shares while it walks a Go
-// map, so the same command gives the list of shareholders in another order each
-// time. The holdings are right. merge1862 sorts
-// the owners first.
-func TestKnownIssue_1862RefinanceShareOrder(t *testing.T) {
-	t.Skip("known issue: 1862 refinance lists the shareholders in random order")
+// TestRule_1862RefinanceShareOrder: refinance1862 hands out the new shares in
+// sorted owner order, like merge1862, so the same command always lists the
+// shareholders in the same order.
+func TestRule_1862RefinanceShareOrder(t *testing.T) {
 	g := newFullGame(t, "1862", 15000)
 	g.play(
 		step{"player ANNA 2000", -2000, ""},

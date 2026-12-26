@@ -121,6 +121,11 @@ func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 		// `e` cell: the price has entered the endgame zone. The profile's
 		// EndgameTiming decides when play actually stops.
 		gs.state.EndgameTriggered = true
+		if gs.is1849() {
+			// 1849 13: reaching L.377 at any time ends the game when this
+			// corporation next finishes operating, even if the price falls back.
+			comp.Reached377 = true
+		}
 	}
 	// RED is derived from the token: moving off/onto a close cell updates the
 	// broadcast label here, the single market-position writer.

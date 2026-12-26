@@ -24,6 +24,11 @@ type GameService struct {
 	state   *game.State
 	history *game.History
 	repo    StateRepository
+	// skipLastCertExchange is set for the duration of one 1849 sale whose
+	// presidency exchange uses two 10% certificates instead of the last
+	// certificate, so syncPresidency1849 leaves the last certificate with the
+	// new president.
+	skipLastCertExchange bool
 }
 
 // NewGameService creates a new game service
@@ -818,6 +823,12 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 		old := comp.Value
 		gs.setMarketPos(comp, pos)
 		comp.SetValue(snapped)
+		if gs.is1849() {
+			// Manual `value` is a correction: it sets the reached flag to
+			// whether the corrected price is 377, so a mistyped 377 corrected
+			// down does not doom the game and setting 377 by hand counts.
+			comp.Reached377 = ops.Zones(pos).Endgame
+		}
 		res := game.NewResult(true, fmt.Sprintf("%s value manually set $%d → $%d (market position %d)",
 			company, old, snapped, pos), true)
 		if effects := gs.closeIfZero(comp); len(effects) > 0 {
@@ -2016,7 +2027,7 @@ func (gs *GameService) refreshCompanyHoldings(company string) []string {
 	if newPresident, ok := gs.state.MayTransferPresidency(company); ok {
 		old := comp.President
 		comp.President = newPresident
-		if gs.rules().LastCertificate {
+		if gs.rules().LastCertificate && !gs.skipLastCertExchange {
 			// 1849: the incoming president swaps two shares for the
 			// president's certificate (the last certificate if they hold it).
 			// The president field is already updated so RepairLastCert checks

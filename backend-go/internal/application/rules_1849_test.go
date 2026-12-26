@@ -1657,6 +1657,80 @@ func Test1849EndBy377(t *testing.T) {
 	}
 }
 
+func Test1849End377ManualValueAndRestart(t *testing.T) {
+	tc := new1849(t, "Alice", "Bob", "Carol")
+	mustSucceed(t, tc, "ATA par 100 Alice")
+	state := tc.State()
+	// A mistyped value 377 corrected down by hand must not doom the game.
+	mustSucceed(t, tc, "ATA value 377")
+	if !state.Companies["ATA"].Reached377 {
+		t.Fatal("value 377 must mark the company as having reached 377")
+	}
+	mustSucceed(t, tc, "ATA value 328")
+	if state.Companies["ATA"].Reached377 {
+		t.Fatal("correcting the value down must clear the reached flag")
+	}
+	mustSucceed(t, tc, "next OR")
+	mustSucceed(t, tc, "ATA done")
+	if state.GameOver {
+		t.Fatal("a corrected 377 must not end the game")
+	}
+
+	// Setting 377 by hand counts; closing and restarting starts afresh.
+	tc2 := new1849(t, "Alice", "Bob", "Carol")
+	mustSucceed(t, tc2, "ATA par 100 Alice")
+	mustSucceed(t, tc2, "ATA value 377")
+	mustSucceed(t, tc2, "close ATA")
+	if tc2.State().Companies["ATA"].Reached377 {
+		t.Fatal("closing must clear the reached flag")
+	}
+	mustSucceed(t, tc2, "next SR")
+	mustSucceed(t, tc2, "ATA par 100 Bob")
+	mustSucceed(t, tc2, "next OR")
+	mustSucceed(t, tc2, "ATA done")
+	if tc2.State().GameOver {
+		t.Fatal("a restarted company must start afresh")
+	}
+
+	// Old saves: a company standing at 377 still counts.
+	tc3 := new1849(t, "Alice", "Bob", "Carol")
+	mustSucceed(t, tc3, "ATA par 100 Alice")
+	mustSucceed(t, tc3, "ATA value 377")
+	st3 := tc3.State()
+	st3.Companies["ATA"].Reached377 = false
+	st3.Migrate()
+	if !st3.Companies["ATA"].Reached377 {
+		t.Fatal("migration must mark a company standing at 377")
+	}
+}
+
+func Test1849ClosedCompanyWaitsForNextStockRound(t *testing.T) {
+	t.Run("closed in a stock round", func(t *testing.T) {
+		tc := new1849(t, "Alice", "Bob", "Carol")
+		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "close ATA")
+		mustRefuse(t, tc, "ATA par 100 Bob", "next stock round")
+		// Still the same stock round in the following operating round.
+		mustSucceed(t, tc, "next OR")
+		mustRefuse(t, tc, "ATA par 100 Bob", "next stock round")
+		mustSucceed(t, tc, "next SR")
+		mustSucceed(t, tc, "ATA par 100 Bob")
+	})
+	t.Run("closed in an operating round", func(t *testing.T) {
+		tc := new1849(t, "Alice", "Bob", "Carol")
+		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "close ATA")
+		mustRefuse(t, tc, "ATA par 100 Bob", "next stock round")
+		// A company that was never closed is not affected.
+		mustSucceed(t, tc, "AFG par 100 Bob")
+		mustSucceed(t, tc, "next OR")
+		mustRefuse(t, tc, "ATA par 100 Carol", "next stock round")
+		mustSucceed(t, tc, "next SR")
+		mustSucceed(t, tc, "ATA par 100 Carol")
+	})
+}
+
 func Test1849EndByBank(t *testing.T) {
 	tc := new1849(t, "Alice", "Bob", "Carol")
 	mustSucceed(t, tc, "ATA par 100 Alice")
@@ -1720,7 +1794,7 @@ func Test1849CloseAtZeroAndRestart(t *testing.T) {
 	assertInvariant(t, state)
 
 	// Not in the same stock round.
-	mustRefuse(t, tc, "ATA par 100 Bob", "closed this stock round")
+	mustRefuse(t, tc, "ATA par 100 Bob", "next stock round")
 	mustSucceed(t, tc, "next SR")
 	state = tc.State()
 	res = mustSucceed(t, tc, "ATA par 100 Bob")
@@ -2293,26 +2367,49 @@ func Test1849PresidentHalfCertificateSale(t *testing.T) {
 	}
 	assertInvariant(t, state)
 
-	// With the incoming president holding the last certificate, the swap keeps
-	// the certificate invariant intact.
+	// With the incoming president holding only the last certificate, the
+	// exchange must use it, and the last certificate cannot be split: the
+	// 1-share sale is impossible.
 	tc2 := new1849(t, "Alice", "Bob", "Carol")
 	mustSucceed(t, tc2, "AFG par 100 Alice")
 	mustSucceed(t, tc2, "Bob buys 2 AFG from AFG")
 	mustSucceed(t, tc2, "AFG revenue 100 keep")
 	mustSucceed(t, tc2, "lastcert AFG Bob")
-	mustSucceed(t, tc2, "Alice sells 1 AFG")
-	state2 := tc2.State()
-	afg2 := state2.Companies["AFG"]
-	if afg2.President != "BOB" {
-		t.Errorf("presidency with last certificate: want BOB, got %q", afg2.President)
+	mustRefuse(t, tc2, "Alice sells 1 AFG", "20% certificate cannot be split")
+	if got := tc2.State().GetSharesHeld("ALICE", "AFG"); got != 2 {
+		t.Errorf("refused half-president sale changed holdings: Alice %d", got)
 	}
-	assertInvariant(t, state2)
+	assertInvariant(t, tc2.State())
+
+	// With the last certificate and two 10% certificates, the incoming
+	// president gives the two 10% certificates instead, so the sale works and
+	// the last certificate stays with the new president.
+	tc2b := new1849(t, "Alice", "Bob", "Carol")
+	mustSucceed(t, tc2b, "AFG par 100 Alice")
+	mustSucceed(t, tc2b, "Bob buys 2 AFG from AFG")
+	mustSucceed(t, tc2b, "Bob buys 2 AFG from AFG")
+	mustSucceed(t, tc2b, "AFG revenue 100 keep")
+	mustSucceed(t, tc2b, "lastcert AFG Bob")
+	mustSucceed(t, tc2b, "Alice sells 1 AFG")
+	state2b := tc2b.State()
+	afg2b := state2b.Companies["AFG"]
+	if afg2b.President != "BOB" {
+		t.Errorf("presidency with last certificate: want BOB, got %q", afg2b.President)
+	}
+	if afg2b.LastCert != "BOB" {
+		t.Errorf("last certificate should stay with the new president, got %q", afg2b.LastCert)
+	}
+	if state2b.GetSharesHeld("ALICE", "AFG") != 1 || state2b.GetSharesHeld("BOB", "AFG") != 4 {
+		t.Errorf("two-tens exchange holdings: Alice %d Bob %d",
+			state2b.GetSharesHeld("ALICE", "AFG"), state2b.GetSharesHeld("BOB", "AFG"))
+	}
+	assertInvariant(t, state2b)
 
 	// Without a qualifying successor the 1-share sale is refused.
 	tc3 := new1849(t, "Alice", "Bob", "Carol")
 	mustSucceed(t, tc3, "AFG par 100 Alice")
 	mustSucceed(t, tc3, "AFG revenue 100 keep")
-	mustRefuse(t, tc3, "Alice sells 1 AFG", "no other player holds at least 20%")
+	mustRefuse(t, tc3, "Alice sells 1 AFG", "no other player holds enough shares")
 	if got := tc3.State().GetSharesHeld("ALICE", "AFG"); got != 2 {
 		t.Errorf("refused half-president sale changed holdings: Alice %d", got)
 	}

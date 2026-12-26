@@ -96,16 +96,14 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 	// Any done event re-evaluates the candidate: the spotlight walks forward
 	// through the frozen queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
-	// 1849: a company at 377 ends the game when it finishes operating.
-	if gs.rules().Phases.Enabled && gs.state.Round == game.RoundOR && comp.MarketPos != game.NotOnMarket {
-		ops := gs.rules().Ops()
-		if ops.Valid() && ops.Zones(comp.MarketPos).Endgame {
-			line, endEffects := gs.finishGame("377 reached")
-			res := game.NewResult(true, line, true)
-			res.Actor = company
-			res.Effects = append(effects, endEffects...)
-			return res
-		}
+	// 1849 13: a company that reached 377 at any time ends the game when it
+	// finishes operating, even if its price has fallen back since.
+	if gs.rules().Phases.Enabled && gs.state.Round == game.RoundOR && comp.Reached377 {
+		line, endEffects := gs.finishGame("377 reached")
+		res := game.NewResult(true, line, true)
+		res.Actor = company
+		res.Effects = append(effects, endEffects...)
+		return res
 	}
 	// The main message is the whole action ("DRG done for OR 2.1"); the done
 	// flag is not repeated as an effect. Interest-settlement effects (auto

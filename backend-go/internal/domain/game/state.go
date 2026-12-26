@@ -384,6 +384,15 @@ func (s *State) Migrate() {
 		}
 		if profile.LastCertificate {
 			s.RepairLastCert()
+			// Old saves: a corporation standing at 377 now still counts as
+			// having reached it (1849 13).
+			if ops := profile.Ops(); ops.Valid() {
+				for _, comp := range s.Companies {
+					if comp != nil && comp.MarketPos != NotOnMarket && ops.Zones(comp.MarketPos).Endgame {
+						comp.Reached377 = true
+					}
+				}
+			}
 		}
 	}
 

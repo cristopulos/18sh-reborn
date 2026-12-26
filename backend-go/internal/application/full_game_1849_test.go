@@ -1602,11 +1602,9 @@ func TestFullGame1849End377(t *testing.T) {
 		}
 		g.play(
 			step{"AFG revenue 0 keep", 0, "R0c14 340"},
-			step{"AFG done", 0, ""},
+			step{"AFG done", 0, "13 the game ends after its turn even though it moved back"},
 		)
-		// 13: the AFG has reached 377, so the game ends after its turn even though it
-		// moved back. The tracker plays on (TestKnownIssue_1849GameEndAfterStockRound).
-		g.scores(map[string]int{
+		over(g, map[string]int{
 			"PIA":  1318 - 3*328 + 5*340,
 			"RICO": 1209 - 3*328 + 4*340 + 2*52,
 			"SARA": 500 - 328 + 340,
@@ -1664,16 +1662,14 @@ func TestFullGame1849BankBroken(t *testing.T) {
 	g.finish()
 }
 
-// TestKnownIssue_1849GameEndAfterStockRound: 13 (1849-web.txt:428) "If one or
+// TestRule_1849GameEndAfterStockRound: 13 (1849-web.txt:428) "If one or
 // more corporations' market values reach L. 377 at the end of a stock round, the
 // game ends after any corporation that has reached a value of L. 377 during the
 // game completes its operating turn."
 //
-// The tracker looks at the price at the end of the turn (operating_round.go,
-// markCompanyDone). A corporation that reached 377 and then pays no dividend, or
-// issues a share or a bond, plays on.
-func TestKnownIssue_1849GameEndAfterStockRound(t *testing.T) {
-	t.Skip("known issue: 1849 does not end when a corporation that reached 377 moves back in its turn")
+// A corporation that reached 377 and then pays no dividend, or issues a share
+// or a bond, still ends the game when it finishes operating.
+func TestRule_1849GameEndAfterStockRound(t *testing.T) {
 	g := newFullGame(t, "1849", 7760)
 	g.play(
 		step{"player PIA 5000", -5000, ""},
@@ -1691,17 +1687,14 @@ func TestKnownIssue_1849GameEndAfterStockRound(t *testing.T) {
 	}
 }
 
-// TestKnownIssue_1849PresidentSale: 9.5 (1849-web.txt:275) "To relinquish the
+// TestRule_1849PresidentSale: 9.5 (1849-web.txt:275) "To relinquish the
 // presidency, the president announces the sale of their stock, exchanges the
 // president's certificate with the new president, and then places the ordinary
 // certificates in the bank pool."
 //
-// The exchange comes before the sale, so the outgoing president sells the 10%
-// certificates received for the president's. The tracker looks at the
-// certificates before the exchange and refuses such a sale (rules_1849.go,
-// saleRestrictions1849).
-func TestKnownIssue_1849PresidentSale(t *testing.T) {
-	t.Skip("known issue: 1849 refuses a president's sale that needs the certificates received for the president's certificate")
+// The exchange comes before the sale, so the outgoing president may sell the
+// 10% certificates received for the president's certificate.
+func TestRule_1849PresidentSale(t *testing.T) {
 	setup := func(t *testing.T, buys ...string) *fullGame {
 		g := newFullGame(t, "1849", 7760)
 		for _, player := range []string{"ANNA", "BRUNO", "CARLA"} {

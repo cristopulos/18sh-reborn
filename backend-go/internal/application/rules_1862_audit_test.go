@@ -1190,6 +1190,22 @@ func Test1862AuditMergeChoiceRefusals(t *testing.T) {
 	})
 }
 
+func Test1862AuditOptionChoiceErrorsStable(t *testing.T) {
+	tc := setup1862Example1(t, 100, 20)
+	first := ""
+	for i := 0; i < 50; i++ {
+		res := run1862(t, tc, "merge WSTI + NE sell ZED sell AMY")
+		if res.Success {
+			t.Fatal("unknown holders must be refused")
+		}
+		if i == 0 {
+			first = res.Message
+		} else if res.Message != first {
+			t.Fatalf("the same command gives %q and then %q", first, res.Message)
+		}
+	}
+}
+
 func Test1862AuditMergeChoicesUndo(t *testing.T) {
 	tc := setup1862Example1(t, 100, 20)
 	before := stateJSON1862(t, tc.State())

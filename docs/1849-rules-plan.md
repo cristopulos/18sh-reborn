@@ -76,8 +76,9 @@ effects of skipped phases also apply). The tracker does not know the trains.
   They pay nothing; the bank pays the
   company twice the par. RSA closes when that company buys its first train:
   `close RSA`.
-- A closed company goes to the end of the order and may start again, but not in
-  the same stock round.
+- A closed company goes to the end of the order and may start again beginning
+  with the next stock round, whether it closed in a stock round or an operating
+  round.
 
 ## Certificates
 
@@ -86,13 +87,19 @@ effects of skipped phases also apply). The tracker does not know the trains.
   `POOL` or a player. It counts as one certificate.
 - In the treasury and in the pool the last certificate can only be bought when
   it is the only one left there, and then only as two shares.
-- A sale uses 10% certificates first. The last certificate cannot be split. A
-  president with only the president's certificate may sell half of it if
-  another player then takes over.
+- A sale uses 10% certificates first. The last certificate cannot be split.
 - When the presidency changes, the new president gives two shares for the
   president's certificate: the last certificate if they have it, otherwise two
   of 10%. They go to the old president, or to the pool if that is where the
-  president's certificate was sold.
+  president's certificate was sold. The exchange comes before the sale (9.5),
+  so the outgoing president may sell the 10% certificates received for the
+  president's certificate (or the last certificate whole); a sale that still
+  cannot be made with whole certificates is refused. If the incoming president
+  holds the last certificate and two 10% certificates, the last certificate is
+  the default exchange and two 10% certificates are used when that is the only
+  way to make the sale. A president with only the president's certificate may
+  sell half of it if another player then takes over and the exchange gives two
+  10% certificates.
 - `lastcert ATA ALICE` moves the last certificate to another holder with enough
   shares, for the cases where players may choose.
 - Holding limit 60%, pool limit 50%. No sale before the company has operated.
@@ -114,7 +121,12 @@ effects of skipped phases also apply). The tracker does not know the trains.
 
 ## End
 
-- 377 reached: the game ends when that company next finishes operating.
+- 377 reached: a company that has reached 377 at any time (dividend, end of a
+  stock round, manual `value`) ends the game when it next finishes operating,
+  even if its price has fallen back. Manual `value` is a correction: it sets
+  the reached flag to whether the corrected price is 377 (so a mistyped 377
+  corrected down does not doom the game). Closing and restarting clears it;
+  old saves with a company standing at 377 count.
 - Bank empty: the game ends after the current set of operating rounds (when the
   next stock round would start).
 - `bankrupt ATA`: all cash of its president goes to the company and it closes.

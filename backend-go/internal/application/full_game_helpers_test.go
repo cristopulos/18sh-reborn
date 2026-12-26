@@ -99,20 +99,6 @@ func snapshot(t *testing.T, svc *application.GameService) string {
 		t.Fatalf("cannot read the state back: %v", err)
 	}
 	delete(fields, "log")
-	if svc.GetState().GameVariant == "1862" {
-		// A refinancing lists the new shareholders in random order
-		// (TestKnownIssue_1862RefinanceShareOrder); compare them sorted.
-		shares := append([]*entity.Share(nil), svc.GetState().Shares...)
-		sort.Slice(shares, func(i, j int) bool {
-			if shares[i].Company != shares[j].Company {
-				return shares[i].Company < shares[j].Company
-			}
-			return shares[i].Owner < shares[j].Owner
-		})
-		if fields["shares"], err = json.Marshal(shares); err != nil {
-			t.Fatalf("cannot render the shares: %v", err)
-		}
-	}
 	data, err = json.Marshal(fields)
 	if err != nil {
 		t.Fatalf("cannot render the state: %v", err)

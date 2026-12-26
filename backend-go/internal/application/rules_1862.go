@@ -53,7 +53,7 @@ func (gs *GameService) resolveCompany1862(raw string) (string, bool) {
 	if _, ok := gs.state.Companies[token]; ok {
 		return token, true
 	}
-	for name := range gs.state.Companies {
+	for _, name := range sortedCompanyNames(gs.state.Companies) {
 		if strings.EqualFold(name, token) {
 			return name, true
 		}
@@ -306,9 +306,9 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 		return game.NewResult(false, "Only players may buy shares in 1862", false)
 	}
 	if source == "" {
-		// Default channel: shares still in the company's IPO/treasury first
-		// (chartered IPO and unchartered treasury), otherwise the pool.
-		if gs.state.GetSharesHeld(company, company) > 0 {
+		// Default channel: shares on the company's charter first (chartered
+		// IPO or unchartered treasury, and redeemed shares), otherwise the pool.
+		if gs.state.GetSharesHeld(company, company) > 0 || gs.state.GetSharesHeld(game.RedeemedOwner, company) > 0 {
 			source = company
 		} else {
 			source = game.PoolOwner
@@ -357,35 +357,99 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 		}
 	}
 
+	channel := "bank pool"
 	unitPrice := comp.Value
-	if source == company && comp.Chartered {
-		unitPrice = comp.Par
-	}
-	if price > 0 && price != unitPrice {
-		where := "the market price"
-		if source == company && comp.Chartered {
-			where = "the par price of chartered shares"
+	available := 0
+	takeCompany := false
+	takeRedeemed := false
+	payCompany := false
+	if source == game.PoolOwner {
+		available = gs.state.GetPoolShares(company)
+		if price > 0 && price != unitPrice {
+			return game.NewResult(false, fmt.Sprintf("%s shares cost $%d (the market price)", company, unitPrice), false)
 		}
-		return game.NewResult(false, fmt.Sprintf("%s shares cost $%d (%s)", company, unitPrice, where), false)
-	}
-	price = unitPrice
-	if price <= 0 {
-		return game.NewResult(false, fmt.Sprintf("%s has no share price", company), false)
-	}
-
-	var available int
-	where := "bank pool"
-	if source == company {
-		available = gs.state.GetSharesHeld(company, company)
-		if comp.Chartered {
-			where = "bank"
-		} else {
-			where = "treasury"
+		price = unitPrice
+		if price <= 0 {
+			return game.NewResult(false, fmt.Sprintf("%s has no share price", company), false)
+		}
+	} else if !comp.Chartered {
+		// Unchartered: treasury and redeemed shares are the same thing to a
+		// buyer; both cost the market price and pay the company. Treasury
+		// shares are taken before redeemed ones.
+		treasury := gs.state.GetSharesHeld(company, company)
+		redeemed := gs.state.GetSharesHeld(game.RedeemedOwner, company)
+		available = treasury + redeemed
+		channel = "treasury"
+		payCompany = true
+		takeCompany = true
+		takeRedeemed = true
+		if price > 0 && price != unitPrice {
+			return game.NewResult(false, fmt.Sprintf("%s shares cost $%d (the market price)", company, unitPrice), false)
+		}
+		price = unitPrice
+		if price <= 0 {
+			return game.NewResult(false, fmt.Sprintf("%s has no share price", company), false)
 		}
 	} else {
-		available = gs.state.GetPoolShares(company)
+		// Chartered: IPO shares cost par and pay the bank; redeemed shares on
+		// the company charter cost the market price and pay the company. The
+		// price picks the channel; without one the IPO is taken first. A
+		// command never mixes the two channels.
+		ipo := gs.state.GetSharesHeld(company, company)
+		redeemed := gs.state.GetSharesHeld(game.RedeemedOwner, company)
+		useIPO := false
+		if price > 0 {
+			matchesIPO := price == comp.Par
+			matchesRedeemed := price == comp.Value
+			switch {
+			case matchesIPO && matchesRedeemed:
+				if ipo > 0 || redeemed == 0 {
+					useIPO = true
+				}
+			case matchesIPO:
+				useIPO = true
+			case matchesRedeemed:
+				// Redeemed shares.
+			default:
+				if ipo > 0 && redeemed > 0 {
+					return game.NewResult(false, fmt.Sprintf("%s shares cost $%d (the par price of chartered IPO shares) or $%d (the market price of redeemed shares on the company charter)", company, comp.Par, comp.Value), false)
+				}
+				if ipo > 0 {
+					return game.NewResult(false, fmt.Sprintf("%s shares cost $%d (the par price of chartered shares)", company, comp.Par), false)
+				}
+				if redeemed > 0 {
+					return game.NewResult(false, fmt.Sprintf("%s shares cost $%d (the market price of redeemed shares on the company charter)", company, comp.Value), false)
+				}
+				useIPO = true
+			}
+		} else if ipo > 0 || redeemed == 0 {
+			useIPO = true
+		}
+		if useIPO {
+			unitPrice = comp.Par
+			available = ipo
+			channel = "bank"
+			takeCompany = true
+		} else {
+			unitPrice = comp.Value
+			available = redeemed
+			channel = "company charter"
+			payCompany = true
+			takeRedeemed = true
+		}
+		if price > 0 && price != unitPrice {
+			return game.NewResult(false, fmt.Sprintf("%s shares cost $%d", company, unitPrice), false)
+		}
+		price = unitPrice
+		if price <= 0 {
+			return game.NewResult(false, fmt.Sprintf("%s has no share price", company), false)
+		}
 	}
 	if count > available {
+		where := channel
+		if source == game.PoolOwner {
+			where = "bank pool"
+		}
 		return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the %s", available, company, plural(available, "share", "shares"), where), false)
 	}
 
@@ -400,17 +464,40 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 	}
 
 	// All checks passed — mutate.
+	fromCompany := 0
+	fromRedeemed := 0
+	if source == company {
+		if comp.Chartered {
+			if takeCompany {
+				fromCompany = count
+			}
+			if takeRedeemed {
+				fromRedeemed = count
+			}
+		} else {
+			treasury := gs.state.GetSharesHeld(company, company)
+			fromCompany = count
+			if fromCompany > treasury {
+				fromCompany = treasury
+			}
+			fromRedeemed = count - fromCompany
+		}
+	}
 	lockEffects := gs.lockRoster()
 	player.AdjustCash(-cost)
-	if source == company {
-		gs.state.AddShares(company, company, -count)
-		if !comp.Chartered {
-			comp.AdjustCash(cost)
-		}
-	} else {
+	if fromCompany > 0 {
+		gs.state.AddShares(company, company, -fromCompany)
+	}
+	if fromRedeemed > 0 {
+		gs.state.AddShares(game.RedeemedOwner, company, -fromRedeemed)
+	}
+	if source == game.PoolOwner {
 		gs.state.AddShares(game.PoolOwner, company, -count)
 	}
 	gs.state.AddShares(buyer, company, count)
+	if payCompany {
+		comp.AdjustCash(cost)
+	}
 
 	effects := append([]string(nil), lockEffects...)
 	effects = append(effects, gs.updatePresidency1862(comp, buyer)...)
@@ -418,13 +505,6 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 		effects = append(effects, gs.float1862(comp)...)
 	}
 
-	channel := "bank pool"
-	switch {
-	case source == company && comp.Chartered:
-		channel = "bank"
-	case source == company:
-		channel = "treasury"
-	}
 	res := game.NewResult(true, fmt.Sprintf("%s buys %d %s @ $%d from the %s", buyer, count, company, price, channel), true)
 	res.Actor = buyer
 	res.Effects = effects
@@ -1539,7 +1619,8 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 	// treasury stock, not unsold IPO stock, so keep it under REDEEMED.
 	gs.state.ClearCompanyShares(company)
 	gs.state.ClearCompanyShorts(company)
-	for owner, count := range exchange.SurvivorHoldings {
+	for _, owner := range sortedShareOwners(exchange.SurvivorHoldings) {
+		count := exchange.SurvivorHoldings[owner]
 		if count > 0 {
 			target := owner
 			if comp.Chartered && owner == company {
@@ -1548,7 +1629,8 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 			gs.state.AddShares(target, company, count)
 		}
 	}
-	for owner, cash := range exchange.Cash {
+	for _, owner := range sortedCashOwners(exchange.Cash) {
+		cash := exchange.Cash[owner]
 		if cash == 0 {
 			continue
 		}
@@ -1822,6 +1904,7 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	// 7.14: an acquisition always ends the survivor's turn. 7.5/5.1.1: a
 	// merger also ends it when either constituent already operated in this OR.
 	// Neither case runs the zero withhold or moves the price again.
+	activeWasNon := s.Round == game.RoundOR && strings.EqualFold(s.ActiveCompany, non)
 	endTurn := norun
 	if !endTurn && (gs.operatedThisOR1862(nc) || gs.operatedThisOR1862(sc)) {
 		endTurn = true
@@ -1838,6 +1921,12 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	s.ClearCompanyShares(non)
 	gs.restartCompany1862(nc)
 	s.Takeovers = append(s.Takeovers, game.Takeover{Company: non, By: surv})
+	// 7.5: when the active company merges into a survivor that has not
+	// operated, the survivor continues the operating turn directly after the
+	// merger instead of the next company in the queue.
+	if activeWasNon && !endTurn && !sc.Done {
+		s.ActiveCompany = surv
+	}
 	// The departure (and a norun survivor marked done) may move the active
 	// corporation; AdvanceActiveCompany keeps the spotlight on an eligible
 	// entry in the frozen queue.

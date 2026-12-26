@@ -466,7 +466,15 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	if owned < count {
 		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", seller, owned, company, plural(owned, "share", "shares")), false)
 	}
-	sellsLastCert := gs.rules().LastCertificate && gs.saleSellsLastCert(seller, comp, count, owned)
+	var plan1849 salePlan1849
+	if gs.rules().LastCertificate {
+		var msg string
+		plan1849, msg = gs.salePlan1849(seller, comp, count)
+		if msg != "" {
+			return game.NewResult(false, msg, false)
+		}
+	}
+	sellsLastCert := plan1849.sellsLast
 
 	// F2/F3: profile-driven selling restrictions (1830 SR1/pool cap,
 	// 1846 sale blocks/SELL_AFTER).
@@ -500,7 +508,11 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 
 	// Presidency can change hands when the president drops below the
 	// variant's security threshold (18USA 60%, 1830/1846 strict majority).
+	if plan1849.exchangeTwoTens {
+		gs.skipLastCertExchange = true
+	}
 	holdEffects := gs.refreshCompanyHoldings(company)
+	gs.skipLastCertExchange = false
 
 	res := game.NewResult(true, fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price), true)
 	res.Actor = seller
