@@ -96,6 +96,15 @@ tc.Assert().
     PlayerShares("ALICE", "PRR", 0)
 ```
 
+`TestRandomGames` (`random_games_test.go`) plays seeded random games and checks
+the rules of `random_checks_test.go` after every command. After a change to the
+engine run it longer: `RANDOM_GAMES=500 RANDOM_SEED=1000 go test
+./internal/application -run TestRandomGames -v -timeout 0` (also
+`RANDOM_LENGTH`, `RANDOM_VARIANTS`, `RANDOM_KEEP_GOING`). A new command type needs
+a choice in `random_commands_test.go` and an entry in `expectedMoney` and
+`checkSharesMoved`. When you fix a bug listed in `random_known_issues_test.go`,
+delete its entry in `knownIssues` and the `knownBug` line of its test.
+
 ## Gotchas
 
 1. **State broadcasts**: Backend broadcasts after EVERY state-changing command. Frontend updates automatically.

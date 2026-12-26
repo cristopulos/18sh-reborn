@@ -761,6 +761,23 @@ make test         # go test ./...
 go vet ./...
 ```
 
+`TestRandomGames` plays random commands in 1830, 1846, 1849, 1862, 1889 Shikkoku
+and 18USA and checks shares, money, refusals, undo and saved games after every
+command. The normal run plays a few fixed games in about five seconds. For a
+long run set the number of games per variant and the first seed:
+
+```bash
+RANDOM_GAMES=2000 RANDOM_SEED=5000 RANDOM_KEEP_GOING=1 \
+  go test ./internal/application -run TestRandomGames -v -timeout 0
+```
+
+`RANDOM_LENGTH` sets the commands per game and `RANDOM_VARIANTS=1846,18USA`
+limits the variants; `RANDOM_KEEP_GOING` reports every kind of failure instead
+of the first one. A failure prints the variant, the seed and the shortest
+command list that shows it. Known bugs have a skipped `TestKnownIssue_*` each;
+`KNOWN_ISSUES=1 go test ./internal/application -run KnownIssue` runs the ones
+that the random games found.
+
 From the repository root, `./test.sh` builds everything and runs the Go tests
 with a summary. `./test_integration.sh` starts the server on a spare port and
 checks that the web pages and the WebSocket respond.
