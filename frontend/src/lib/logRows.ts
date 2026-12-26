@@ -108,9 +108,63 @@ const NOISE = [
 	/ converts \d+→\d+ shares/,
 ];
 
+/** Games whose commands have their own wording below. */
+const REWORDED = new Set(['1849', '1862']);
+
+/** 1849 and 1862: consequences that repeat the action or are the exchange's inner steps. */
+const NOISE_1849_1862 = [
+	/ for the Hudson manoeuvre$/,
+	/ returns a \d+% share of /,
+	/ swaps a \S+ share for a /,
+	/ retains the presidency of /,
+	/^New share price: /,
+	/^Certificate limit is now /,
+	/^The game ends after OR 3/,
+	/ is reorganized and receives /,
+	/ keeps a \d+% option certificate of .* \(sell \d+ /,
+];
+
+/** 1849 and 1862: shorter wording, without the hints meant for whoever types the commands. */
+const REWORDS: [RegExp, string][] = [
+	[/^((?:issues a|repays its) \$\d+ bond) \([+-]\$\d+\)$/, '$1'],
+	[/^does not run — withholds \$0.*$/, 'does not run'],
+	[/^(issues|redeems) (\d+) \S+ (to|from) the bank pool.*$/, '$1 $2 shares $3 the bank pool'],
+	[/^par set to (\$\d+)$/, 'starts at par $1'],
+	[/^par set to (\$\d+) \((.*)\)$/, 'starts at par $1, $2'],
+	[/^(.* )?floats \(20% held\) — .*treasury (\$\d+)$/, '$1floats with $2'],
+	[/ floats at 50% — the bank pays (\$\d+)$/, ' floats, the bank pays $1'],
+	[/ floats at 50% — choose .*$/, ' floats'],
+	[/ wins the obligation with a \$0 bid and buys the 3-share director certificate/, ' buys the 30% certificate'],
+	[/ wins the obligation with a (\$\d+) bid and buys the 3-share director certificate/, ' bids $1 and buys the 30% certificate'],
+	[/ the 3-share director certificate for (\$\d+) into the company treasury$/, ' the 30% certificate for $1'],
+	[/ the 3-share director certificate for (\$\d+) \(paid to the bank\)$/, ' the 30% certificate for $1'],
+	[/^(\S+) has no holder with 30% — receivership.*$/, '$1 is in receivership: nobody holds 30%'],
+	[/^Hudson manoeuvre: revenue (\$\d+) \+ (\$\d+) from the treasury = (\$\d+).*$/, 'Hudson: $1 revenue + $2 from treasury = $3'],
+	[/^is trainless — .*$/, 'has no trains, shares count half'],
+	[/^is running trains again — .*$/, 'has trains again, shares count in full'],
+	[/^refinances: reorganized and receives /, 'refinances and receives '],
+	[/^Moved (\d+) shares from (\S+) IPO to the market.*$/, '$1 $2 to the bank pool'],
+	[/^All 10 (\S+) shares are in the market; \S+ restarts$/, '$1 can start again'],
+	[/^LNER formed — certificate limit is now (\d+) per player.*$/, 'LNER formed: certificate limit $1, the game ends after OR 3 of this set'],
+	[/^bankrupt at (\$\d+) per share — .*$/, 'bankrupt, holders get $1 per share'],
+	[/^bankrupt: (\S+)'s cash goes to the company and \S+ closes$/, "bankrupt: takes $1's cash and closes"],
+	[/ is out of the game — use .*$/, ' is out of the game'],
+	[/^rescues: \+(\$\d+) from the bank, (\$\d+) off the final score$/, 'rescued with $1 from the bank, $2 off the final score'],
+	[/'s last certificate goes to (.*) for the president's certificate$/, "'s last 20% certificate goes to $1"],
+	[/^last certificate: (\S+) → (\S+)$/, 'last 20% certificate: $1 → $2'],
+	[/ \(use end_game\)$/, ''],
+	[/ \(`[^`]*`\)/g, ''],
+	[/^\d+H: /, ''],
+];
+
+function reword(text: string): string {
+	return REWORDS.reduce((out, [pattern, to]) => out.replace(pattern, to), text).trim();
+}
+
 /** Rewrites a recorded text in the short form used on the dashboard. */
-function short(text: string, actor: string, currency: string): string {
+function short(text: string, actor: string, currency: string, variant = ''): string {
 	let out = actor && text.startsWith(`${actor} `) ? text.slice(actor.length + 1) : text;
+	if (REWORDED.has(variant)) out = reword(out);
 	out = out
 		.replace(/^generates \$0 revenue \(kept\)$/, 'no revenue')
 		.replace(/^generates (\$\d+) revenue \((.*)\)$/, '$1 revenue, $2')
@@ -133,30 +187,43 @@ function sameTurn(a: LogEntry, b: LogEntry): boolean {
 
 function buildRow(entries: LogEntry[], ctx: LogRowContext): Omit<LogRow, 'tail'> {
 	const [first] = entries;
-	const actor = first.actor ?? '';
+	// An option arrives with its own name as the actor.
+	const actor = REWORDED.has(ctx.variant) && /^Option \S+ (on|off)$/.test(first.summary) ? '' : (first.actor ?? '');
 	const separator = isRoundBoundary(first);
-	const dot = separator ? { color: 'transparent', kind: 'system' as const } : dotFor(first, ctx);
+	const dot = separator ? { color: 'transparent', kind: 'system' as const } : dotFor({ ...first, actor }, ctx);
 
 	const lines: LogLine[] = [];
 	let from = '';
 	let to = '';
 	// Match on $ whatever the currency; short() puts the symbol back.
+	const reworded = REWORDED.has(ctx.variant);
+	const noise = reworded ? [...NOISE, ...NOISE_1849_1862] : NOISE;
 	const dollars = (text: string) => ctx.currency && ctx.currency !== '$' ? text.replaceAll(ctx.currency, '$') : text;
 	for (const entry of separator ? [] : entries) {
 		const recorded = (entry.effects ?? []).map(dollars);
 		const effects: string[] = [];
 		for (const effect of recorded) {
-			const move = /^(.+) price (\$\d+) → (\$\d+)$/.exec(effect);
+			const move = (reworded
+				? /^(\S+)(?: does not run — withholds \$0,)? price (\$\d+) → (\$\d+)(?: \(treasury sale\))?$/
+				: /^(.+) price (\$\d+) → (\$\d+)$/).exec(effect);
 			if (move && move[1] === actor) {
 				from ||= move[2];
 				to = move[3];
-			} else if (!NOISE.some((pattern) => pattern.test(effect))) {
-				effects.push(short(effect, actor, ctx.currency));
+				if (/ does not run /.test(effect)) effects.push('does not run');
+			} else if (!noise.some((pattern) => pattern.test(effect))) {
+				effects.push(short(effect, actor, ctx.currency, ctx.variant));
 			}
 		}
-		if (entry.command === DONE && entries.length > 1) continue;
+		if (entry.command === DONE && entries.length > 1) {
+			// Ending the turn can cost bond interest or a withheld dividend.
+			const line = lines.at(-1);
+			if (reworded && line && effects.length) {
+				line.effects = [line.effects, ...effects].filter(Boolean).join(' · ');
+			}
+			continue;
+		}
 		const converted = recorded.map((e) => / converts \d+→\d+ shares/.exec(e)?.[0]).find(Boolean);
-		const text = converted?.trim() ?? short(dollars(entry.summary), actor, ctx.currency);
+		const text = converted?.trim() ?? short(dollars(entry.summary), actor, ctx.currency, ctx.variant);
 		const previous = lines.at(-1);
 		// Short actions share a line.
 		if (previous && !previous.effects && !effects.length) previous.text += `, ${text}`;

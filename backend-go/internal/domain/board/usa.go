@@ -41,7 +41,7 @@ var usa = &Def{
 		{ID: "X09", Color: "yellow", Count: 1, Label: "R.J.", Fits: "city", Pass: 10, Paths: [][2]int{{1, 3}, {1, 4}, {1, 5}, {3, 4}, {3, 5}, {4, 5}}},
 		{ID: "X10", Color: "green", Count: 1, Kind: "city", Revenue: "50", Slots: 2, Label: "DFW", Edges: []int{0, 1, 3, 5}},
 		{ID: "X11", Color: "green", Count: 1, Kind: "city", Revenue: "50", Slots: 2, Label: "LA", Edges: []int{1, 2, 5}},
-		{ID: "X12", Color: "green", Count: 1, Kind: "city", Revenue: "60", Slots: 2, Label: "NY", Edges: []int{0, 3}, Second: []int{1, 2}},
+		{ID: "X12", Color: "green", Count: 1, Kind: "city", Revenue: "60", Slots: 2, Label: "NY", Edges: []int{0, 3}, More: []TileStop{{Kind: "city", Revenue: "60", Slots: 1, Edges: []int{1, 2}}}},
 		{ID: "X13", Color: "brown", Count: 1, Kind: "city", Revenue: "50", Slots: 3, Hex: "D24", Edges: []int{0, 1, 2, 5}},
 		{ID: "X14", Color: "brown", Count: 1, Kind: "city", Revenue: "60", Slots: 3, Label: "DFW", Edges: []int{0, 1, 3, 4, 5}},
 		{ID: "X15", Color: "brown", Count: 1, Kind: "city", Revenue: "70", Slots: 3, Label: "LA", Edges: []int{0, 3, 4, 5}},
@@ -98,7 +98,7 @@ var usa = &Def{
 		{Coord: "D22", Tile: Tile{Color: "white"}},
 		{Coord: "D24", Name: "Cleveland", Tile: Tile{Color: "white", Kind: "city", Slots: 1}},
 		{Coord: "D26", Cost: 15, Tile: Tile{Color: "white"}},
-		{Coord: "D28", Name: "New York City", Tile: Tile{Color: "yellow", Kind: "city", Revenue: "40", Slots: 1, Label: "NY", Edges: []int{0, 3}, Second: []int{1}}},
+		{Coord: "D28", Name: "New York City", Tile: Tile{Color: "yellow", Kind: "city", Revenue: "40", Slots: 1, Label: "NY", Edges: []int{0, 3}, More: []TileStop{{Kind: "city", Revenue: "40", Slots: 1, Edges: []int{1}}}}},
 		{Coord: "E1", Name: "San Francisco", Tile: Tile{Color: "red", Kind: "town", Edges: []int{4, 5, 3}}},
 		{Coord: "E3", Name: "Sacramento", Tile: Tile{Color: "white", Kind: "city", Slots: 1}},
 		{Coord: "E5", Tile: Tile{Color: "white"}},
@@ -176,7 +176,9 @@ var usa = &Def{
 	Metros: map[string]Placed{
 		"D20": {"X02", 1}, "E11": {"X04", 0}, "G3": {"X05", 3}, "H14": {"X03", 0}, "H22": {"X01", 0}, "I19": {"X06", 0},
 	},
-	Powers: []string{GreatNorthern, UnionSwitch, DoubleHeading},
+	Powers:        []string{GreatNorthern, UnionSwitch, DoubleHeading},
+	BonusValues:   []string{"10", "20", "10/20"},
+	LimitedGroups: map[string]int{"Mexico": 2},
 	Trains: []Train{
 		{Name: "2", Stops: 2, Rusts: "4"},
 		{Name: "2+", Stops: 2, Rusts: "4", Lingers: true},

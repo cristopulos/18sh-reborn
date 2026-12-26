@@ -47,6 +47,8 @@ const (
 	DividendRuleUSATiers  DividendRule = "usa-tiers"  // 18USA: 0/1/2/3/4 spaces by payout ratio
 	DividendRuleSimpleUp  DividendRule = "simple-up"  // 1830: revenue > 0 → 1 right, withhold → 1 left
 	DividendRule1846Tiers DividendRule = "1846-tiers" // 1846: 5-tier ratio table incl. 3× at ≥ $165
+	DividendRule1849      DividendRule = "1849"       // 1849: ≥ price → 1 right; 0 < payout < price → none; 0 → 1 left
+	DividendRule1862      DividendRule = "1862"       // 1862: revenue vs price tiers 1–4 right; below price none; 0 → 1 left
 )
 
 // SaleMode names the share-sale price-movement model.
@@ -61,6 +63,9 @@ const (
 	SaleModePer10Percent SaleMode = "down_per_10"
 	// SaleModePresidentBlock: only the president's block moves, once (1846).
 	SaleModePresidentBlock SaleMode = "president_block"
+	// SaleModePerShareDown: one move down per 10% share sold (1862; the i/j
+	// cells ignore the first shares of a non-president seller).
+	SaleModePerShareDown SaleMode = "per-share-down"
 )
 
 // IPOSourceKind identifies where a newly par'd corporation's unissued shares
@@ -147,6 +152,32 @@ type MarketRules struct {
 	// PresidentCertParMultiplier is the par purchase's cash requirement in
 	// multiples of par (1889: the president cert costs 2 × par; 0 = no check).
 	PresidentCertParMultiplier int `json:"presidentCertParMultiplier,omitempty"`
+
+	// PhaseGated turns on the phase-limited market cells (1849): par cells
+	// open with the named phases, blue cells block normal movement until the
+	// blue phase, and `RightUpBeforeBlue` cells step up instead of right.
+	PhaseGated    bool   `json:"phaseGated,omitempty"`
+	ParGreenPhase string `json:"parGreenPhase,omitempty"`
+	ParBrownPhase string `json:"parBrownPhase,omitempty"`
+	BluePhase     string `json:"bluePhase,omitempty"`
+	// NoHalfDividend rejects the half-dividend decision (1849).
+	NoHalfDividend bool `json:"noHalfDividend,omitempty"`
+	// NoSaleBeforeOperated forbids selling a company's shares before the
+	// company has operated (1849).
+	NoSaleBeforeOperated bool `json:"noSaleBeforeOperated,omitempty"`
+	// PoolDropOnce limits the end-of-SR pool drop to a single move regardless
+	// of how many shares sit in the pool (1849: 1 down once).
+	PoolDropOnce bool `json:"poolDropOnce,omitempty"`
+	// DoneWithholds makes a corporation that finishes its operating turn
+	// without a revenue decision count as having operated and run the
+	// zero-revenue withhold (price movement as for a 0 payout): 1849 and 1862
+	// both skip the dividend step with a withhold action.
+	DoneWithholds bool `json:"doneWithholds,omitempty"`
+	// PreserveSaleOrder keeps the relative operating order of corporations
+	// moved through sales when they land on the same price cell (1849
+	// reorder_corps: moved corporations follow unmoved ones in their order
+	// from before the stock round).
+	PreserveSaleOrder bool `json:"preserveSaleOrder,omitempty"`
 }
 
 // Active reports whether the variant runs the market module.
@@ -219,6 +250,9 @@ type CertRules struct {
 	// PresidentCertShares is the number of shares covered by a president
 	// certificate in a 10-share corporation (0 = no president-cert cover).
 	PresidentCertShares int `json:"presidentCertShares,omitempty"`
+	// OptionTables override the per-player-count limit while the named game
+	// option is on (1849: fivecorps → 4 players use 9).
+	OptionTables map[string]map[int]int `json:"optionTables,omitempty"`
 }
 
 // LimitFor returns the certificate limit for a player count under this rule.
@@ -231,13 +265,33 @@ func (c CertRules) LimitFor(playerCount int) int {
 		if playerCount < 2 {
 			return 0
 		}
-		if playerCount > 7 {
-			playerCount = 7
+		if playerCount > 8 {
+			playerCount = 8
 		}
-		return c.Table[playerCount]
+		if limit, ok := c.Table[playerCount]; ok {
+			return limit
+		}
+		// Tables without an 8-player entry keep the 7-player limit (18USA).
+		return c.Table[7]
 	default:
 		return 0
 	}
+}
+
+// LimitForWith returns the certificate limit for a player count under this
+// rule, honoring the option-specific tables first (1849 fivecorps).
+func (c CertRules) LimitForWith(playerCount int, options map[string]bool) int {
+	if c.Rule == CertRuleTable || c.Rule == CertRuleFixed {
+		for name, table := range c.OptionTables {
+			if !options[name] {
+				continue
+			}
+			if value, ok := table[playerCount]; ok {
+				return value
+			}
+		}
+	}
+	return c.LimitFor(playerCount)
 }
 
 // LimitForCorps returns the certificate limit for a player count and a live
@@ -323,6 +377,87 @@ type PresidencyRules struct {
 	MaxOwnershipTwoPlayerPercent int `json:"maxOwnershipTwoPlayerPercent,omitempty"`
 }
 
+// CharteredRules configures the 1862 chartered / unchartered corporation
+// system: the director certificate, float token purchases, the obligation
+// fine, and the 1862 corporate-action module (refinance, merger exchange,
+// flat sales, LNER and half-value trainless shares).
+type CharteredRules struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// DirectorPercent is the share percentage of the director certificate
+	// (30% = 3 shares of a 10-share corporation, counted as one certificate).
+	DirectorPercent int `json:"directorPercent,omitempty"`
+	// CharteredTokenCount / CharteredTokenCost: 3 tokens at £60 each, paid by
+	// a chartered corporation when it floats.
+	CharteredTokenCount int `json:"charteredTokenCount,omitempty"`
+	CharteredTokenCost  int `json:"charteredTokenCost,omitempty"`
+	// UncharteredTokenCost / MinTokens / MaxTokens: an unchartered corporation
+	// chooses 2–7 tokens at £40 each from its treasury at float.
+	UncharteredTokenCost int `json:"uncharteredTokenCost,omitempty"`
+	MinTokens            int `json:"minTokens,omitempty"`
+	MaxTokens            int `json:"maxTokens,omitempty"`
+	// ObligationFineMultiplier is the unfloated-chartered obligation fine
+	// (5 × par, hinted at the end of the stock round).
+	ObligationFineMultiplier int `json:"obligationFineMultiplier,omitempty"`
+	// RefinanceBankMultiplier is the refinance payout to the company
+	// (10 × original par).
+	RefinanceBankMultiplier int `json:"refinanceBankMultiplier,omitempty"`
+}
+
+// ---------------------------------------------------------------------------
+// Phases, options and 1849 modules
+// ---------------------------------------------------------------------------
+
+// PhaseRules describes a variant whose game phase is tracked explicitly
+// instead of being derived from trains (1849).
+type PhaseRules struct {
+	Enabled bool     `json:"enabled,omitempty"`
+	Order   []string `json:"order,omitempty"`
+	Start   string   `json:"start,omitempty"`
+	// ORsPerSet is the number of operating rounds in a set from each phase on
+	// (1849: 4H 1, 6H 2, 8H 2, 10H 3, 12H 3, 16H 3).
+	ORsPerSet map[string]int `json:"orsPerSet,omitempty"`
+}
+
+// BondRules configures the fixed-value corporate bond module (1849).
+type BondRules struct {
+	Enabled           bool `json:"enabled,omitempty"`
+	Value             int  `json:"value,omitempty"`
+	MaxPerCompany     int  `json:"maxPerCompany,omitempty"`
+	Interest          int  `json:"interest,omitempty"`
+	MoveSpaces        int  `json:"moveSpaces,omitempty"`
+	LiabilityPerShare int  `json:"liabilityPerShare,omitempty"`
+}
+
+// ETokenPrice is the price of an E-token at one phase: the first one sold and
+// every later one.
+type ETokenPrice struct {
+	Phase string `json:"phase"`
+	First int    `json:"first"`
+	Later int    `json:"later"`
+}
+
+// ETokenRules configures the E-token module (1849 electric option).
+type ETokenRules struct {
+	Enabled bool          `json:"enabled,omitempty"`
+	Prices  []ETokenPrice `json:"prices,omitempty"`
+}
+
+// OptionRule describes one per-game option: its name is the map key in
+// RulesProfile.GameOptions.
+type OptionRule struct {
+	// Requires lists other options that must be on (1849 electric needs
+	// bonds and tokens).
+	Requires []string `json:"requires,omitempty"`
+}
+
+// CorpCountRule reduces the number of corporations that take part for a given
+// roster (1849: 3 players, or 4 with fivecorps → five companies).
+type CorpCountRule struct {
+	Players int    `json:"players"`
+	Option  string `json:"option,omitempty"`
+	Count   int    `json:"count"`
+}
+
 // ---------------------------------------------------------------------------
 // Presets
 // ---------------------------------------------------------------------------
@@ -387,6 +522,10 @@ type RulesProfile struct {
 	Certs      CertRules       `json:"certs"`
 	Presidency PresidencyRules `json:"presidency"`
 
+	// Chartered enables the 1862 chartered/unchartered corporation system
+	// and its corporate-action module (refinance, merger exchange, LNER).
+	Chartered CharteredRules `json:"chartered,omitempty"`
+
 	LoansEnabled       bool `json:"loansEnabled"`
 	MAEnabled          bool `json:"maEnabled"`
 	LiquidationEnabled bool `json:"liquidationEnabled"`
@@ -408,6 +547,35 @@ type RulesProfile struct {
 	EndgameTiming string `json:"endgameTiming,omitempty"`
 	// Currency is the printed currency symbol of the variant.
 	Currency string `json:"currency,omitempty"`
+
+	// Phases enables the explicit phase tracker (1849).
+	Phases PhaseRules `json:"phases,omitempty"`
+	// Phase is the live phase of the game. It is filled in by State.Rules()
+	// (never serialized into the profile itself).
+	Phase string `json:"-"`
+	// CompanyOrder lists the variant's corporations in their default starting
+	// order (1849). Non-empty enables the `corporder` command and the
+	// company-order start gate.
+	CompanyOrder []string `json:"companyOrder,omitempty"`
+	// CorpCountRules reduce the number of companies that take part (1849).
+	CorpCountRules []CorpCountRule `json:"corpCountRules,omitempty"`
+	// TokenFees is the fixed token fee each company pays to the bank when it
+	// floats (1849).
+	TokenFees map[string]int `json:"tokenFees,omitempty"`
+	// Bonds enables the fixed-value bond module through `loan`/`repay`.
+	Bonds BondRules `json:"bonds,omitempty"`
+	// EToken enables the E-token purchase through `etoken`.
+	EToken ETokenRules `json:"eToken,omitempty"`
+	// GameOptions lists the per-game options accepted by `option`.
+	GameOptions map[string]OptionRule `json:"gameOptions,omitempty"`
+	// PrivateBuyPhase / PrivateClosePhase bound when a company may buy a
+	// private from a player (1849: from 6H until 12H).
+	PrivateBuyPhase   string `json:"privateBuyPhase,omitempty"`
+	PrivateClosePhase string `json:"privateClosePhase,omitempty"`
+	// LastCertificate enables the 1849 share structure: a 20% president
+	// certificate, six 10% certificates and a 20% last certificate whose
+	// holder is Company.LastCert.
+	LastCertificate bool `json:"lastCertificate,omitempty"`
 
 	Presets Presets `json:"presets"`
 
@@ -452,6 +620,7 @@ type RulesProfileSummary struct {
 	MarketType    string      `json:"marketType"`
 	MarketLayout  string      `json:"marketLayout,omitempty"`
 	FloatMode     string      `json:"floatMode"`
+	FloatPercent  int         `json:"floatPercent,omitempty"`
 	CertRule      string      `json:"certRule"`
 	PresidentRule string      `json:"presidentRule"`
 	Features      []string    `json:"features"`
@@ -493,6 +662,7 @@ func (p RulesProfile) Summary() *RulesProfileSummary {
 		MarketType:    string(p.Market.Type),
 		MarketLayout:  p.Market.Layout,
 		FloatMode:     string(p.Float.Mode),
+		FloatPercent:  p.Float.Percent,
 		CertRule:      p.Certs.Describe(),
 		PresidentRule: p.Presidency.Rule,
 		Features:      p.FeatureList(),
@@ -622,6 +792,18 @@ var variantPalettes = map[string]map[string]CompanyColor{
 		"WF":   {"#4A8A5C", "#B8C59A"},
 		"WNR":  {"#B8A88A", "#A84A5A"},
 		"SVR":  {"#B0A08A", "#5A6A5C"},
+		// Printed &-tickers as aliases of the official tickers.
+		"E&H":  {"#E6E6A8", "#B86A5A"},
+		"I&B":  {"#3D4842", "#B8B5A8"},
+		"L&D":  {"#B86A5A", "#5A5A7A"},
+		"L&E":  {"#B05A6A", "#E6D96B"},
+		"L&H":  {"#A8C5D9", "#9A4A5A"},
+		"N&B":  {"#B8B5A8", "#B06A4A"},
+		"N&E":  {"#B8B5A8", "#5A6A5C"},
+		"N&S":  {"#A8C5D9", "#6A5A8A"},
+		"Y&N":  {"#3D4842", "#B06A5A"},
+		"W&F":  {"#4A8A5C", "#B8C59A"},
+		"WStI": {"#8A5A7A", "#E6D98A"},
 	},
 	"1830": {
 		"PRR":  {"#4A8A5C", "#3D3D3D"},
@@ -952,6 +1134,181 @@ func Profile1889() RulesProfile {
 	})
 }
 
+// Profile1849 is the 1849 engine: ragged 2D grid with phase-limited cells
+// (par 144 from 6H, 216 from 10H, blue zone from 16H), 20% incremental float,
+// L. currency, phases tracked by hand, the 20%-10%-last certificate share
+// structure, privates bought by companies, bonds, E-tokens and the company
+// starting order.
+//
+// Source: docs/1849-rules-plan.md + tobymao/18xx g_1849.
+func Profile1849() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "1849",
+		Market: MarketRules{
+			Type:                       MarketGrid,
+			Layout:                     "1849-grid",
+			IPOSource:                  IPOSourceTreasury,
+			DividendRule:               DividendRule1849,
+			WithholdSpaces:             1,
+			SaleMode:                   SaleModePerShare,
+			SaleDropPerShare:           1,
+			EndOfSRSoldOutSpaces:       1,
+			SoldOutDirection:           MoveUp,
+			PoolShareDropSpaces:        -1,
+			PoolDropDirection:          MoveDown,
+			PoolDropsAtSREnd:           true,
+			PoolDropOnce:               true,
+			NoHalfDividend:             true,
+			NoSaleBeforeOperated:       true,
+			PoolShareLimitPercent:      50,
+			MinPar:                     68,
+			MaxPar:                     216,
+			ParPrices:                  ParPrices1849(),
+			PresidentCertParMultiplier: 2,
+			PhaseGated:                 true,
+			ParGreenPhase:              "6H",
+			ParBrownPhase:              "10H",
+			BluePhase:                  "16H",
+			DoneWithholds:              true,
+			PreserveSaleOrder:          true,
+		},
+		Float: FloatRules{
+			Mode:           FloatIncremental,
+			Percent:        20,
+			AutoFloatOnBuy: true,
+		},
+		Certs: CertRules{
+			Rule:                CertRuleTable,
+			Table:               map[int]int{3: 12, 4: 11, 5: 9},
+			OptionTables:        map[string]map[int]int{"fivecorps": {4: 9}},
+			PrivatesCount:       true,
+			PresidentCertShares: 2,
+		},
+		Presidency: PresidencyRules{
+			Rule:                PresidentRulePres20,
+			CertPercent:         20,
+			TransferRule:        "strict-exceed",
+			MaxOwnershipPercent: 60,
+		},
+		LoansEnabled:       false,
+		MAEnabled:          false,
+		LiquidationEnabled: false,
+		ShortsEnabled:      false,
+		LastCertificate:    true,
+		Phases: PhaseRules{
+			Enabled: true,
+			Order:   []string{"4H", "6H", "8H", "10H", "12H", "16H"},
+			Start:   "4H",
+			ORsPerSet: map[string]int{
+				"4H": 1, "6H": 2, "8H": 2, "10H": 3, "12H": 3, "16H": 3,
+			},
+		},
+		CompanyOrder: []string{"AFG", "ATA", "CTL", "IFT", "RCS", "SFA"},
+		CorpCountRules: []CorpCountRule{
+			{Players: 3, Count: 5},
+			{Players: 4, Option: "fivecorps", Count: 5},
+		},
+		TokenFees: map[string]int{"AFG": 40, "ATA": 30, "CTL": 40, "IFT": 90, "RCS": 130, "SFA": 40},
+		Bonds:     BondRules{Enabled: true, Value: 500, MaxPerCompany: 1, Interest: 50, MoveSpaces: 1, LiabilityPerShare: 100},
+		EToken: ETokenRules{
+			Enabled: true,
+			Prices: []ETokenPrice{
+				{Phase: "12H", First: 1100, Later: 800},
+				{Phase: "16H", First: 800, Later: 550},
+			},
+		},
+		GameOptions: map[string]OptionRule{
+			"bonds":     {},
+			"tokens":    {},
+			"electric":  {Requires: []string{"bonds", "tokens"}},
+			"fivecorps": {},
+			"lateift":   {},
+		},
+		PrivateBuyPhase:   "6H",
+		PrivateClosePhase: "12H",
+		Presets: Presets{
+			Bank:             7760,
+			StartingCash:     map[int]int{3: 500, 4: 375, 5: 300},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+		},
+		Currency: "L.",
+	})
+}
+
+// Profile1862 is the 1862 Railway Mania in Eastern Counties engine: the
+// 67-cell zigzag row (chartered p / unchartered r par cells, i/j sale-ignore
+// cells, 0c close, 1000e endgame), 30% director certificates, 50% float,
+// £ currency, 20 corporations with 10 shares each, and the chartered /
+// unchartered split.
+//
+// Source: docs/1862-rules-plan.md + tobymao/18xx g_1862.
+func Profile1862() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "1862",
+		Market: MarketRules{
+			Type:                  MarketLinear,
+			Layout:                "1862",
+			IPOSource:             IPOSourceTreasury,
+			DividendRule:          DividendRule1862,
+			WithholdSpaces:        1,
+			SaleMode:              SaleModePerShareDown,
+			SaleDropPerShare:      1,
+			PoolShareLimitPercent: 100,
+			NoRebuySameSR:         true,
+			MustSellInBlocks:      true,
+			DoneWithholds:         true,
+			MinPar:                54,
+			MaxPar:                200,
+			ParPrices:             ParPrices1862Chartered(),
+		},
+		Float: FloatRules{
+			Mode:           FloatFull,
+			Percent:        50,
+			AutoFloatOnBuy: true,
+		},
+		Certs: CertRules{
+			Rule:                CertRuleTable,
+			Table:               map[int]int{2: 25, 3: 18, 4: 13, 5: 11, 6: 10, 7: 9, 8: 8},
+			PresidentCertShares: 3,
+		},
+		Presidency: PresidencyRules{
+			Rule:                PresidentRulePres20,
+			CertPercent:         30,
+			MaxOwnershipPercent: 100,
+		},
+		Chartered: CharteredRules{
+			Enabled:                  true,
+			DirectorPercent:          30,
+			CharteredTokenCount:      3,
+			CharteredTokenCost:       60,
+			UncharteredTokenCost:     40,
+			MinTokens:                2,
+			MaxTokens:                7,
+			ObligationFineMultiplier: 5,
+			RefinanceBankMultiplier:  10,
+		},
+		LoansEnabled:       false,
+		MAEnabled:          false,
+		LiquidationEnabled: false,
+		ShortsEnabled:      false,
+		Presets: Presets{
+			Bank: 15000,
+			StartingCash: map[int]int{
+				2: 1200, 3: 800, 4: 600, 5: 480, 6: 400, 7: 345, 8: 300,
+			},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+		},
+		CompanyOrder: []string{
+			"LH", "NB", "WVR", "YN", "LE", "ESR", "LD", "ECR", "EUR", "ENR",
+			"FDR", "NGC", "EH", "WSTI", "NS", "IB", "NE", "WF", "WNR", "SVR",
+		},
+		EndgameTiming: "current_or",
+		Currency:      "£",
+	})
+}
+
 // withPalette attaches the variant's canonical color table.
 func withPalette(p RulesProfile) RulesProfile {
 	p.Colors = variantPalettes[p.Variant]
@@ -966,8 +1323,8 @@ var rulesProfileRegistry = map[string]RulesProfile{
 	"1846":          Profile1846(),
 	"1889 Shikkoku": Profile1889(),
 	"18Mex":         profileTracker("18Mex"),
-	"1849":          profileTracker("1849"),
-	"1862":          profileTracker("1862"),
+	"1849":          Profile1849(),
+	"1862":          Profile1862(),
 }
 
 // ProfileFor resolves the rules profile of a variant. Unknown variants get the

@@ -2,6 +2,8 @@ package board
 
 import (
 	"context"
+	"math"
+	"math/bits"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,16 +29,22 @@ type Route struct {
 	Track []Segment `json:"track"`
 	// Pullman, Skips and Extra tell what helped the train: the Pullman car, a
 	// city it passed (Union Switch) and a stop beyond its limit (Double Heading).
+	Subsidy int    `json:"subsidy,omitempty"` // 1862 local subsidy, paid to the treasury
 	Pullman bool   `json:"pullman,omitempty"`
 	Skips   string `json:"skips,omitempty"`
 	Extra   bool   `json:"extra,omitempty"`
+	Mail    bool   `json:"mail,omitempty"`
 }
 
 // Routes is a company's income from running all its trains. Proven is false
 // when time ran out before every combination was ruled out.
 type Routes struct {
-	Company string  `json:"company"`
-	Total   int     `json:"total"`
+	Company string `json:"company"`
+	Total   int    `json:"total"`
+	// Revenue and Subsidy split the total in 1862: revenue is paid as dividend,
+	// subsidy goes to the treasury. Left zero by the other games.
+	Revenue int     `json:"revenue,omitempty"`
+	Subsidy int     `json:"subsidy,omitempty"`
 	Proven  bool    `json:"proven"`
 	Routes  []Route `json:"routes"`
 }
@@ -49,6 +57,9 @@ type Routes struct {
 // Companies outside floated have no home station yet.
 // Powers are the company's private companies among Def.Powers.
 func (b *Board) BestRoutes(ctx context.Context, def *Def, company string, floated map[string]bool, powers ...string) Routes {
+	if def.JointRoutes {
+		return b.BestJointRoutes(ctx, def, company, floated, powers...)
+	}
 	trains := b.Running(def, company)
 	slices.SortStableFunc(trains, func(x, y Train) int { return y.reach() - x.reach() })
 	result := Routes{Company: company, Proven: true, Routes: []Route{}}
@@ -73,11 +84,14 @@ func (b *Board) BestRoutes(ctx context.Context, def *Def, company string, floate
 			t := &plan[k]
 			key := t.help
 			key.extra = false // the stop limit is not part of the network
-			sk := searchKey{help: key, step: b.valueStep(def, t.Train)}
+			sk := searchKey{help: key, step: b.valueStep(def, t.Train), pay: t.Pay,
+				double: t.Double, noNarrow: t.NoNarrow, doubleStops: t.DoubleStops}
 			if searches[sk] == nil {
 				helped, whole := n.withStep(sk.step).with(key)
 				result.Proven = result.Proven && whole
-				searches[sk] = &search{network: helped, line: key.northern}
+				searches[sk] = &search{network: helped, line: key.northern, edgeCost: def.EdgeCost,
+					pay: t.Pay, double: t.Double, noNarrow: t.NoNarrow, doubleStops: t.DoubleStops, contract: key.mail,
+					portMin: def.PortMinStops}
 				searches[sk].prepare(min(trains[0].reach(), len(n.stops)) + 1)
 			}
 			t.search = searches[sk]
@@ -107,13 +121,18 @@ type help struct {
 	skip     bool // may pass one city as if it were plain track
 	northern bool // earns the Great Northern bonus
 	extra    bool // one more stop
+	mail     bool // Mail Contract: 10 more for each visited stop
 }
 
 // searchKey shares one search between trains with the same helps and the same
 // off-board value step.
 type searchKey struct {
 	help
-	step int
+	step        int
+	pay         int
+	double      string
+	noNarrow    bool
+	doubleStops bool
 }
 
 // runner is a train with its help and the search for its routes.
@@ -146,7 +165,7 @@ func (b *Board) plans(def *Def, company string, trains []Train, powers []string)
 		for _, p := range plans {
 			given := false
 			for i := range p {
-				if i > 0 && p[i] == p[i-1] {
+				if i > 0 && p[i].Train.Name == p[i-1].Train.Name {
 					continue // the same as giving it to the train before
 				}
 				with := slices.Clone(p)
@@ -173,6 +192,9 @@ func (b *Board) plans(def *Def, company string, trains []Train, powers []string)
 	if slices.Contains(powers, DoubleHeading) {
 		share(func(t *runner) bool { t.extra = t.Rusts != ""; return t.extra })
 	}
+	if slices.Contains(powers, MailContract) {
+		share(func(t *runner) bool { t.mail = true; return true })
+	}
 	for _, p := range plans {
 		slices.SortStableFunc(p, func(x, y runner) int { return y.limit() - x.limit() })
 	}
@@ -189,7 +211,7 @@ func (p plan) routes(picked []run) []Route {
 	for i, t := range p {
 		route := Route{Train: t.Name, Stops: []string{}, Track: []Segment{}}
 		if run := picked[i]; run.stops > 0 {
-			route.Value, route.Pullman, route.Extra = run.value, t.pullman, run.stops > t.reach()
+			route.Value, route.Pullman, route.Extra, route.Mail = run.value, t.pullman, !t.mail && run.stops > t.reach(), t.mail
 			route.Stops, route.Track, route.Skips = t.trace(run)
 		}
 		routes = append(routes, route)
@@ -229,9 +251,36 @@ type link struct {
 	trail *trail
 	value int   // earned on the way, not counting the stop
 	marks marks // places passed on the way
+	edges int   // hex borders crossed
+	gauge uint8 // broad, narrow or dual
 	// A link through a skipped city is made of two others.
 	parts   *[2]link
 	skipped hexes
+}
+
+const (
+	gaugeBroad  uint8 = 1
+	gaugeNarrow uint8 = 2
+	gaugeDual   uint8 = 4
+)
+
+func combineGauge(a, b uint8) uint8 { return a | b }
+
+// classifyGauge turns the gauges of a link's paths into one gauge, or 0 if the
+// link mixes broad and narrow track (which no train may use).
+func classifyGauge(g uint8) uint8 {
+	hasBroad := g&gaugeBroad != 0
+	hasNarrow := g&gaugeNarrow != 0
+	if hasBroad && hasNarrow {
+		return 0
+	}
+	if hasNarrow {
+		return gaugeNarrow
+	}
+	if hasBroad {
+		return gaugeBroad
+	}
+	return gaugeDual
 }
 
 func (l *link) track() []Segment {
@@ -245,22 +294,44 @@ func (l *link) track() []Segment {
 }
 
 // marks notes places that matter for more than their value: the Great Northern
-// stops, one bit each, and Mexico.
+// stops, one bit each, Mexico, east and west ends and a port.
 type marks uint8
 
-const mexico marks = 1 << 7
+const (
+	mexico  marks = 1 << 7
+	eastEnd marks = 1 << 4
+	westEnd marks = 1 << 5
+	portEnd marks = 1 << 6
+)
 
-func marksOf(def *Def, hex *Hex) marks {
-	if len(def.Powers) == 0 {
-		return 0
-	}
-	if hex.Group != "" {
-		return mexico
-	}
-	if i := slices.Index(northern, hex.Coord); i >= 0 {
-		return 1 << i
+// ewBonus is the 1846 east-west bonus for a set of stops.
+func ewBonus(m marks, east, west int) int {
+	if m&eastEnd != 0 && m&westEnd != 0 {
+		return east + west
 	}
 	return 0
+}
+
+func marksOf(def *Def, hex *Hex) marks {
+	var m marks
+	if hex.Group == "E" {
+		m |= eastEnd
+	}
+	if hex.Tile.Label == "W" {
+		m |= westEnd
+	}
+	if hex.Port {
+		m |= portEnd
+	}
+	if _, ok := def.LimitedGroups[hex.Group]; ok {
+		m |= mexico
+	}
+	if slices.Contains(def.Powers, GreatNorthern) {
+		if i := slices.Index(northern, hex.Coord); i >= 0 {
+			m |= 1 << i
+		}
+	}
+	return m
 }
 
 // northernBonus is the Great Northern's income from a run.
@@ -291,14 +362,27 @@ func (t *trail) track() []Segment {
 
 type stop struct {
 	hex     string
+	slot    int // which stop of the tile
 	bit     hexes
 	value   int
 	revenue string // printed revenue, step-varying for offboard stops
 	extra   int    // bonuses and other step-independent additions
 	through bool   // trains of the company may pass
 	city    bool   // or small city, which Union Switch may skip
-	marks   marks
-	links   []link
+	station bool   // holds one of the company's stations
+	east    bool   // 1846 east end
+	west    bool   // 1846 west end
+	ew      int    // number printed at a 1846 east or west end
+	double  bool   // 1849 E-train doubles this stop
+	// 1862 stops: offboards have a group and a colour; towns are not endpoints.
+	groups []string
+	town   bool
+	off    bool // offboard
+	red    bool
+	blue   bool
+	home   bool
+	marks  marks
+	links  []link
 }
 
 type network struct {
@@ -332,6 +416,7 @@ func (n *network) with(h help) (*network, bool) {
 		s := &c.stops[i]
 		s.links = slices.Clone(s.links)
 		if h.pullman {
+			s.extra += 20
 			s.value += 20
 		}
 		if !h.skip {
@@ -351,11 +436,41 @@ func (n *network) with(h help) (*network, bool) {
 					return &c, false
 				}
 				s.links = append(s.links, link{to: out.to, used: in.used.or(&out.used), exit: in.exit, hexes: way.or(out.hexes),
-					value: in.value + out.value, marks: in.marks | out.marks, parts: &[2]link{in, out}, skipped: skipped})
+					value: in.value + out.value, marks: in.marks | out.marks, edges: in.edges + out.edges, gauge: in.gauge,
+					parts: &[2]link{in, out}, skipped: skipped})
 			}
 		}
 	}
 	return &c, true
+}
+
+func edgeGauge(tile Tile, slot, edge int) uint8 {
+	st := tile.Stops()[slot]
+	if slices.Contains(st.Narrow, edge) {
+		return gaugeNarrow
+	}
+	if slices.Contains(st.Dual, edge) {
+		return gaugeDual
+	}
+	return gaugeBroad
+}
+
+func samePath(a, b [2]int) bool {
+	return a[0] == b[0] && a[1] == b[1] || a[0] == b[1] && a[1] == b[0]
+}
+
+func pathGauge(tile Tile, p [2]int) uint8 {
+	for _, q := range tile.NarrowPaths {
+		if samePath(p, q) {
+			return gaugeNarrow
+		}
+	}
+	for _, q := range tile.DualPaths {
+		if samePath(p, q) {
+			return gaugeDual
+		}
+	}
+	return gaugeBroad
 }
 
 // tileOn is the tile showing on a hex, turned as it lies.
@@ -375,17 +490,38 @@ func (b *Board) tileOn(def *Def, hex *Hex) Tile {
 	}
 	turned := *tile
 	turn := func(edges []int) []int {
+		if edges == nil {
+			return nil
+		}
 		all := make([]int, len(edges))
 		for i, e := range edges {
 			all[i] = (e + placed.Rot) % 6
 		}
 		return all
 	}
-	turned.Edges, turned.Second = turn(tile.Edges), turn(tile.Second)
-	turned.Paths = make([][2]int, len(tile.Paths))
-	for i, p := range tile.Paths {
-		turned.Paths[i] = [2]int{(p[0] + placed.Rot) % 6, (p[1] + placed.Rot) % 6}
+	turnPaths := func(paths [][2]int) [][2]int {
+		if paths == nil {
+			return nil
+		}
+		all := make([][2]int, len(paths))
+		for i, p := range paths {
+			all[i] = [2]int{(p[0] + placed.Rot) % 6, (p[1] + placed.Rot) % 6}
+		}
+		return all
 	}
+	turned.Edges = turn(tile.Edges)
+	turned.Narrow = turn(tile.Narrow)
+	turned.Dual = turn(tile.Dual)
+	turned.More = make([]TileStop, len(tile.More))
+	for i, stop := range tile.More {
+		stop.Edges = turn(stop.Edges)
+		stop.Narrow = turn(stop.Narrow)
+		stop.Dual = turn(stop.Dual)
+		turned.More[i] = stop
+	}
+	turned.Paths = turnPaths(tile.Paths)
+	turned.NarrowPaths = turnPaths(tile.NarrowPaths)
+	turned.DualPaths = turnPaths(tile.DualPaths)
 	return turned
 }
 
@@ -393,15 +529,45 @@ func (b *Board) tileOn(def *Def, hex *Hex) Tile {
 var (
 	flatSteps   = [6][2]int{{0, 2}, {-1, 1}, {-1, -1}, {0, -2}, {1, -1}, {1, 1}}
 	pointySteps = [6][2]int{{1, -1}, {0, -2}, {-1, -1}, {-1, 1}, {0, 2}, {1, 1}}
+	// swappedFlatSteps are the flat steps with numbers on the x axis and
+	// letters on the y axis (1849): letter step, number step.
+	swappedFlatSteps = [6][2]int{{2, 0}, {1, -1}, {-1, -1}, {-2, 0}, {-1, 1}, {1, 1}}
 )
+
+func letterIndex(b byte) int {
+	if b >= 'a' && b <= 'z' {
+		return -int(b-'a') - 1
+	}
+	return int(b - 'A')
+}
+
+func letterName(i int) byte {
+	if i >= 0 {
+		return byte('A' + i)
+	}
+	return byte('a' + (-i - 1))
+}
+
+// closed reports whether track cannot cross this edge of the hex.
+func (d *Def) closed(coord string, edge int) bool {
+	if h := d.Hex(coord); h != nil && slices.Contains(h.Closed, edge) {
+		return true
+	}
+	if h := d.Hex(d.neighbor(coord, edge)); h != nil && slices.Contains(h.Closed, (edge+3)%6) {
+		return true
+	}
+	return false
+}
 
 func (d *Def) neighbor(coord string, edge int) string {
 	step := flatSteps[edge]
 	if d.Pointy {
 		step = pointySteps[edge]
+	} else if d.SwapAxes {
+		step = swappedFlatSteps[edge]
 	}
 	number, _ := strconv.Atoi(coord[1:])
-	return string(rune(int(coord[0])+step[0])) + strconv.Itoa(number+step[1])
+	return string(letterName(letterIndex(coord[0])+step[0])) + strconv.Itoa(number+step[1])
 }
 
 // valueAt reads a stop's revenue at an offboard step.
@@ -463,35 +629,41 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 		var bit hexes
 		bit[place/64] = 1 << (place % 64)
 		bits[hex.Coord] = bit
-		if tile.Kind == "" || len(tile.Edges) == 0 {
-			continue
-		}
-		for _, second := range []bool{false, true} {
-			if second && len(tile.Second) == 0 {
+		stops := tile.Stops()
+		for slot, st := range stops {
+			if st.Kind == "" || len(st.Edges) == 0 {
 				continue
 			}
 			extra := b.stopExtra(def, hex, tile, company)
-			s := stop{hex: hex.Coord, bit: bits[hex.Coord], revenue: tile.Revenue, extra: extra,
-				value: valueAt(tile.Revenue, step) + extra, through: tile.Kind != "offboard",
-				city: tile.Kind != "offboard", marks: marksOf(def, hex)}
-			key := hex.Coord
-			if second {
-				key = secondCity(key)
+			var groups []string
+			if st.Group != "" {
+				groups = append(groups, st.Group)
 			}
-			at[key] = len(n.stops)
-			if tile.Kind == "city" {
-				stations := b.stationsOn(hex.Coord, tile, second)
-				for name, home := range def.Homes {
-					if home == hex.Coord && floated[name] {
+			s := stop{hex: hex.Coord, slot: slot, bit: bits[hex.Coord], revenue: st.Revenue, extra: extra,
+				value: valueAt(st.Revenue, step) + extra, through: st.Kind != "offboard",
+				city: st.Kind != "offboard", marks: marksOf(def, hex),
+				east: hex.Group == "E", west: tile.Label == "W", ew: hex.EW, double: hex.Double,
+				groups: groups, town: st.Kind == "town", off: st.Kind == "offboard",
+				red:  st.Kind == "offboard" && hex.Tile.Color == "red",
+				blue: st.Kind == "offboard" && hex.Tile.Color == "blue"}
+			at[cityKey(hex.Coord, slot)] = len(n.stops)
+			if st.Kind == "city" {
+				stations := b.stationsOn(hex.Coord, tile, slot)
+				for name, h := range def.Homes {
+					if h == hex.Coord && def.homeStop(name) == slot && floated[name] {
 						stations = append(stations, name)
+						if name == company {
+							s.home = true
+						}
 					}
 				}
-				slots := tile.Slots
-				if second {
+				slots := st.Slots
+				if slots == 0 {
 					slots = 1
 				}
 				own := slices.Contains(stations, company)
 				s.through = own || len(stations) < slots
+				s.station = own
 				if own {
 					n.stations = append(n.stations, len(n.stops))
 				}
@@ -523,15 +695,16 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 		trail *trail
 		value int
 		marks marks
+		edges int
+		gauge uint8
 	}
 	var ends []end
 	for from, s := range n.stops {
-		edges := tiles[s.hex].Edges
-		if at[s.hex] != from {
-			edges = tiles[s.hex].Second
-		}
+		tile := tiles[s.hex]
+		edges := tile.Stops()[s.slot].Edges
 		for _, edge := range edges {
-			ends = append(ends, end{from: from, coord: s.hex, edge: edge, seen: s.bit, trail: &trail{Segment{s.hex, Stop, edge}, nil}})
+			ends = append(ends, end{from: from, coord: s.hex, edge: edge, seen: s.bit,
+				trail: &trail{Segment{s.hex, Stop, edge}, nil}, gauge: edgeGauge(tile, s.slot, edge)})
 		}
 	}
 	links := 0
@@ -543,7 +716,7 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 		ends[i].trail = nil
 		next, in := def.neighbor(e.coord, e.edge), (e.edge+3)%6
 		tile, ok := tiles[next]
-		if !ok || e.seen.meets(bits[next]) {
+		if !ok || e.seen.meets(bits[next]) || def.closed(e.coord, e.edge) {
 			continue
 		}
 		e.seen = e.seen.or(bits[next])
@@ -551,30 +724,44 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 		if e.trail.before == nil {
 			e.exit = e.used
 		}
-		to := -1
-		if slices.Contains(tile.Edges, in) {
-			to = at[next]
-		} else if slices.Contains(tile.Second, in) {
-			to = at[secondCity(next)]
-		}
-		if to >= 0 {
+		matched := false
+		for slot, st := range tile.Stops() {
+			if !slices.Contains(st.Edges, in) {
+				continue
+			}
+			matched = true
+			to, ok := at[cityKey(next, slot)]
+			if !ok {
+				continue
+			}
+			g := classifyGauge(combineGauge(e.gauge, edgeGauge(tile, slot, in)))
+			if g == 0 {
+				continue
+			}
 			from := &n.stops[e.from]
 			from.links = append(from.links, link{to: to, used: e.used, exit: e.exit, hexes: e.seen.without(from.bit),
-				trail: &trail{Segment{next, in, Stop}, e.trail}, value: e.value, marks: e.marks})
+				trail: &trail{Segment{next, in, Stop}, e.trail}, value: e.value, marks: e.marks,
+				edges: e.edges + 1, gauge: g})
 			links++
-			if n.stops[to].marks == mexico {
+			if n.stops[to].marks&mexico != 0 {
 				n.mexico.set(side(e.coord, e.edge))
 			}
-		} else {
+		}
+		if !matched {
 			hex := def.Hex(next)
 			e.value += tile.Pass + b.bonus(def, next, company)
 			e.marks |= marksOf(def, hex)
-		}
-		for _, p := range tile.Paths {
-			for k, a := range p {
-				if a == in {
-					out := p[1-k]
-					ends = append(ends, end{e.from, next, out, e.used, e.exit, e.seen, &trail{Segment{next, in, out}, e.trail}, e.value, e.marks})
+			for _, p := range tile.Paths {
+				for k, a := range p {
+					if a == in {
+						out := p[1-k]
+						g := classifyGauge(combineGauge(e.gauge, pathGauge(tile, p)))
+						if g == 0 {
+							continue
+						}
+						ends = append(ends, end{e.from, next, out, e.used, e.exit, e.seen,
+							&trail{Segment{next, in, out}, e.trail}, e.value, e.marks, e.edges + 1, g})
+					}
 				}
 			}
 		}
@@ -582,13 +769,30 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 	return n, true
 }
 
+// paidRun holds the stops visited by an a/b train so its best paid subset can
+// be valued.
+type paidRun struct {
+	n   int
+	ids [8]int
+}
+
 // run is a possible route.
 type run struct {
-	used  sides
-	value int
-	stops int
-	marks marks
-	skip  bool // passed a city
+	used   sides
+	value  int
+	stops  int
+	marks  marks
+	skip   bool // passed a city
+	dist   int  // hex edges travelled (1849)
+	track  int  // value earned on the way for a/b trains
+	eastEW int
+	westEW int
+	paid   *paidRun
+}
+
+func (r run) same(o run) bool {
+	return r.used == o.used && r.value == o.value && r.stops == o.stops &&
+		r.marks == o.marks && r.skip == o.skip && r.dist == o.dist && r.track == o.track
 }
 
 // maxRuns bounds memory and leaves time to combine the runs.
@@ -596,11 +800,19 @@ const maxRuns = 1_000_000
 
 type search struct {
 	*network
-	line    bool // count the Great Northern bonus
-	ctx     context.Context
-	until   time.Time // end of the current stage, if set
-	stopped bool      // the current stage was cut short
-	ticks   int
+	line        bool // count the Great Northern bonus
+	edgeCost    bool
+	pay         int
+	double      string
+	noNarrow    bool
+	doubleStops bool
+	contract    bool
+	portMin     int
+	ewMost      int
+	ctx         context.Context
+	until       time.Time // end of the current stage, if set
+	stopped     bool      // the current stage was cut short
+	ticks       int
 	// ahead[k][i] is no less than what k more stops after stop i can earn.
 	ahead [][]int
 	// ranked lists the stops from the most valuable down.
@@ -633,6 +845,94 @@ func (s *search) stage(share int) {
 	}
 }
 
+func (s *search) stopValue(i int) int {
+	st := &s.stops[i]
+	if s.doubleStops && st.double {
+		// Only the printed revenue doubles, not bonuses or extra fees.
+		return (st.value-st.extra)*2 + st.extra
+	}
+	return st.value
+}
+
+func (s *search) stopBase(i int) int {
+	v := s.stopValue(i)
+	if s.contract {
+		v += 10
+	}
+	return v
+}
+
+// linkCost is what a link costs a train in hex edges (1849). It reports false
+// when the train may not use the link's gauge.
+func (s *search) linkCost(l link) (int, bool) {
+	if s.noNarrow && l.gauge == gaugeNarrow {
+		return 0, false
+	}
+	if !s.edgeCost {
+		return 1, true
+	}
+	c := l.edges
+	if l.gauge == gaugeDual {
+		return c, true
+	}
+	if s.double == "narrow" && l.gauge == gaugeNarrow || s.double == "broad" && l.gauge == gaugeBroad {
+		return c * 2, true
+	}
+	return c, true
+}
+
+// paidValue values a/b trains: the best subset of up to Pay visited stops,
+// one of them holding the company's station.
+func (s *search) paidValue(pr *paidRun) int {
+	if pr == nil || pr.n == 0 {
+		return 0
+	}
+	best := 0
+	n := pr.n
+	for mask := 1; mask < 1<<n; mask++ {
+		cnt := bits.OnesCount(uint(mask))
+		if cnt > s.pay {
+			continue
+		}
+		own, east, west := false, false, false
+		val, ew := 0, 0
+		for bit := 0; bit < n; bit++ {
+			if mask&(1<<bit) == 0 {
+				continue
+			}
+			id := pr.ids[bit]
+			st := &s.stops[id]
+			if st.station {
+				own = true
+			}
+			val += s.stopValue(id)
+			if st.east {
+				east = true
+				ew += st.ew
+			}
+			if st.west {
+				west = true
+				ew += st.ew
+			}
+		}
+		if !own {
+			continue
+		}
+		if east && west {
+			val += ew
+		}
+		best = max(best, val)
+	}
+	if s.contract {
+		best += 10 * pr.n
+	}
+	return best
+}
+
+func (s *search) valid(r run) bool {
+	return s.portMin == 0 || r.marks&portEnd == 0 || r.stops >= s.portMin
+}
+
 // prepare works out the bounds for routes of up to limit stops.
 func (s *search) prepare(limit int) {
 	s.ahead = [][]int{make([]int, len(s.stops))}
@@ -641,7 +941,7 @@ func (s *search) prepare(limit int) {
 		for i, from := range s.stops {
 			for _, l := range from.links {
 				to := s.stops[l.to]
-				reach := to.value + l.value
+				reach := s.stopBase(l.to) + l.value
 				if to.through {
 					reach += s.ahead[k-1][l.to]
 				}
@@ -655,6 +955,17 @@ func (s *search) prepare(limit int) {
 			s.most = max(s.most, l.value)
 		}
 	}
+	// Two ends may add at most the two largest east-west numbers.
+	ew := []int{}
+	for i := range s.stops {
+		if s.stops[i].ew > 0 {
+			ew = append(ew, s.stops[i].ew)
+		}
+	}
+	slices.Sort(ew)
+	for i := len(ew) - 1; i >= 0 && i >= len(ew)-2; i-- {
+		s.ewMost += ew[i]
+	}
 	for _, station := range s.stations {
 		for _, l := range s.stops[station].links {
 			s.exits = s.exits.or(&l.exit)
@@ -665,14 +976,15 @@ func (s *search) prepare(limit int) {
 	for i := range s.stops {
 		s.ranked = append(s.ranked, i)
 		// Good stops first: the search then finds good routes early.
-		slices.SortStableFunc(s.stops[i].links, func(x, y link) int { return s.stops[y.to].value - s.stops[x.to].value })
+		slices.SortStableFunc(s.stops[i].links, func(x, y link) int { return s.stopBase(y.to) - s.stopBase(x.to) })
 	}
-	slices.SortStableFunc(s.ranked, func(x, y int) int { return s.stops[y].value - s.stops[x].value })
+	slices.SortStableFunc(s.ranked, func(x, y int) int { return s.stopBase(y) - s.stopBase(x) })
 }
 
 // growth is an upper bound on what a route can still earn with left more stops
 // at the ends a and b (b is -1 when only a can grow).
 func (s *search) growth(a, b, left int, visited hexes) int {
+	left = max(0, min(left, len(s.ahead)-1))
 	near := 0
 	for k := 0; k <= left; k++ {
 		grown := 0
@@ -690,14 +1002,15 @@ func (s *search) growth(a, b, left int, visited hexes) int {
 			break
 		}
 		if !visited.meets(s.stops[i].bit) {
-			far += s.stops[i].value
+			far += s.stopBase(i)
 			left--
 		}
 	}
+	bound := min(near, far) + s.ewMost
 	if s.line {
-		return min(near, far) + 60
+		return bound + 60
 	}
-	return min(near, far)
+	return bound
 }
 
 // walk visits every route of up to limit stops that keeps off the taken hex
@@ -707,13 +1020,18 @@ func (s *search) growth(a, b, left int, visited hexes) int {
 // with an earlier link than the first, and stations already dealt with are
 // left out.
 func (s *search) walk(taken sides, limit int, floor func(used *sides) int, visit func(r run, first, second []link)) {
-	limit = min(limit, len(s.ahead))
+	maxStops := limit
+	if s.edgeCost {
+		maxStops = math.MaxInt
+	} else {
+		maxStops = min(limit, len(s.ahead))
+	}
 	for dealt, station := range s.stations {
 		var first, second []link
 		// extend grows the first arm, or the second one using links below start.
 		var extend func(at int, r run, visited hexes, arm *[]link, start int)
 		extend = func(at int, r run, visited hexes, arm *[]link, start int) {
-			if s.timeUp() || r.stops == limit || at != station && !s.stops[at].through {
+			if s.timeUp() || r.stops == maxStops || at != station && !s.stops[at].through {
 				return
 			}
 			for i, l := range s.stops[at].links {
@@ -729,14 +1047,63 @@ func (s *search) walk(taken sides, limit int, floor func(used *sides) int, visit
 				if l.parts != nil && (r.skip || visited.meets(l.skipped)) {
 					continue
 				}
-				next := run{r.used.or(&l.used), r.value + s.stops[l.to].value + l.value, r.stops + 1, r.marks | l.marks | s.stops[l.to].marks, r.skip || l.parts != nil}
+				cost, ok := s.linkCost(l)
+				if !ok {
+					continue
+				}
+				dist := 0
+				if s.edgeCost {
+					dist = r.dist + cost
+					if limit > 0 && dist > limit {
+						continue
+					}
+				}
+				st := &s.stops[l.to]
+				marks := r.marks | l.marks | st.marks
+				next := run{used: r.used.or(&l.used), stops: r.stops + 1, marks: marks,
+					skip: r.skip || l.parts != nil, dist: dist, eastEW: r.eastEW, westEW: r.westEW}
+				if st.east {
+					next.eastEW = st.ew
+				}
+				if st.west {
+					next.westEW = st.ew
+				}
+				if s.pay > 0 {
+					var pr paidRun
+					if r.paid != nil {
+						pr = *r.paid
+					}
+					if pr.n >= len(pr.ids) {
+						continue
+					}
+					pr.ids[pr.n] = l.to
+					pr.n++
+					next.paid = &pr
+					next.track = r.track + l.value
+					next.value = s.paidValue(&pr) + next.track
+				} else {
+					add := s.stopBase(l.to) + l.value
+					add += ewBonus(marks, next.eastEW, next.westEW) - ewBonus(r.marks, r.eastEW, r.westEW)
+					next.value = r.value + add
+				}
 				seen := visited.or(l.hexes).or(l.skipped)
 				other := -1
 				if arm == &first {
 					other = station
 				}
 				least := floor(&next.used)
-				if next.value+s.growth(l.to, other, limit-next.stops, seen) < least {
+				left := 0
+				if s.edgeCost {
+					if limit == 0 {
+						left = len(s.stops)
+					} else {
+						left = limit - next.dist
+					}
+				} else {
+					left = maxStops - next.stops
+				}
+				left = min(left, len(s.ahead)-1)
+				if left < 0 || next.value+s.growth(l.to, other, left, seen) < least {
 					continue
 				}
 				*arm = append(*arm, l)
@@ -744,7 +1111,7 @@ func (s *search) walk(taken sides, limit int, floor func(used *sides) int, visit
 				if s.line {
 					whole.value += next.marks.northernBonus()
 				}
-				if whole.value >= least {
+				if whole.value >= least && s.valid(whole) {
 					visit(whole, first, second)
 				}
 				extend(l.to, next, seen, arm, start)
@@ -754,7 +1121,14 @@ func (s *search) walk(taken sides, limit int, floor func(used *sides) int, visit
 				*arm = (*arm)[:len(*arm)-1]
 			}
 		}
-		extend(station, run{value: s.stops[station].value, stops: 1, marks: s.stops[station].marks}, s.stops[station].bit, &first, 0)
+		start := run{value: s.stopBase(station), stops: 1, marks: s.stops[station].marks}
+		if s.pay > 0 {
+			pr := &paidRun{n: 1}
+			pr.ids[0] = station
+			start.paid = pr
+			start.value = s.paidValue(pr)
+		}
+		extend(station, start, s.stops[station].bit, &first, 0)
 	}
 }
 
@@ -769,8 +1143,14 @@ func (s *search) top(taken sides, limit int) (best run, most int) {
 	if !s.stopped {
 		return best, best.value
 	}
+	left := len(s.ahead) - 1
+	if s.edgeCost && limit > 0 {
+		left = min(left, limit)
+	} else if !s.edgeCost {
+		left = max(0, min(limit, len(s.ahead))-1)
+	}
 	for _, i := range s.stations {
-		most = max(most, s.stops[i].value+s.growth(i, i, min(limit, len(s.ahead))-1, s.stops[i].bit))
+		most = max(most, s.stopBase(i)+s.growth(i, i, left, s.stops[i].bit))
 	}
 	return best, most
 }
@@ -936,8 +1316,12 @@ func (s *search) trace(r run) (stops []string, track []Segment, skips string) {
 	}
 	quiet := *s
 	quiet.ctx, quiet.until, quiet.stopped = context.Background(), time.Time{}, false
-	quiet.walk(taken, r.stops, func(*sides) int { return r.value }, func(have run, first, second []link) {
-		if stops != nil || have != r {
+	limit := r.stops
+	if s.edgeCost && r.dist > 0 {
+		limit = r.dist
+	}
+	quiet.walk(taken, limit, func(*sides) int { return r.value }, func(have run, first, second []link) {
+		if stops != nil || !have.same(r) {
 			return
 		}
 		for _, l := range second {

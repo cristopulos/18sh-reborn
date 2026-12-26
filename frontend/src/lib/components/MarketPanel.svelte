@@ -7,6 +7,7 @@
     marketCurrency,
     normalizeZone,
     zoneLabel,
+    zoneNotes,
     zoneTitle,
     type ZoneKind,
   } from '../rulesProfile';
@@ -71,6 +72,10 @@
   // (¥100). Absent → the cells keep printing plain numbers.
   let priceSymbol = $derived(marketCurrency($gameState?.rulesProfile));
 
+  // 1849 and 1862: every zone carries a mark, and some open later in the game.
+  let notes = $derived(zoneNotes($gameState));
+  let marked = $derived(Object.keys(notes).length > 0);
+
   // --- track solving -------------------------------------------------------
   let trackWidth = $state(0);
   let trackHeight = $state(0);
@@ -131,14 +136,29 @@
     if (track.cellW === 0) return 'normal';
     if (track.cellW >= 56 && track.cellH >= 40) return 'normal';
     if (track.cellW >= 36 && track.cellH >= 34) return 'dense';
+    // 1849 is 16 cells wide, but its tickers have three letters: they still fit.
+    if (marked && track.cellW >= 18 && track.cellH >= 24) return 'dense';
     return 'micro';
   });
 
   let priceSize = $derived.by(() => {
     if (track.cellW === 0) return 15;
     const size = Math.min(track.cellW * 0.26, track.cellH * 0.36);
+    if (marked && track.cellW < 24) return 10;
     return Math.round(Math.min(19, Math.max(11, size)));
   });
+
+  // The currency goes when the longest price would not fit with it.
+  let showSymbol = $derived.by(() => {
+    if (!marked || track.cellW === 0) return true;
+    const longest = Math.max(
+      ...rows.flat().map((cell) => formatMarketPrice(cell.value, priceSymbol).length)
+    );
+    return longest * priceSize * 0.6 <= track.cellW - 6;
+  });
+
+  // Rounding up would push the first and last line over the edge.
+  let cellHeight = $derived(marked ? Math.floor(track.cellH) : Math.round(track.cellH));
 
   let tickerSize = $derived(Math.round(Math.min(11.5, Math.max(8, priceSize * 0.58))));
 
@@ -171,11 +191,11 @@
     // calm layout instead of a flash of the overflow badge.
     if (track.cellH <= 0 || track.cellW <= 0) return all('normal');
 
-    const cellH = Math.round(track.cellH);
+    const cellH = cellHeight;
     // Cell borders (2) + vertical padding (0.1rem × 2 ≈ 3) + the flex gap
     // between the price and the chips (2). Endgame cells also carry the END
     // tag in the flow.
-    const tag = zoneOf(cell) === 'endgame' ? 9 : 0;
+    const tag = zoneOf(cell) === 'endgame' && !marked ? 9 : 0;
     const avail = cellH - 2 - 3 - priceSize - 2 - tag;
 
     const rowCount = (count: number, columns: number) => Math.ceil(count / columns);
@@ -222,7 +242,10 @@
 
   // --- cell helpers --------------------------------------------------------
   function zoneOf(cell: MarketCell | null | undefined): ZoneKind {
-    return normalizeZone(cell?.zone);
+    const zone = normalizeZone(cell?.zone);
+    // Selling no longer moves any price once the LNER has formed.
+    if ($gameState?.lnerFormed && (zone === 'ignore-one' || zone === 'ignore-two')) return '';
+    return zone;
   }
 
   function zoneClass(cell: MarketCell | null | undefined): string {
@@ -230,11 +253,17 @@
     return zone ? `zone-${zone}` : 'zone-none';
   }
 
+  function isClosed(cell: MarketCell | null | undefined): boolean {
+    const zone = zoneOf(cell);
+    return !!zone && notes[zone]?.closed === true;
+  }
+
   function cellValue(cell: MarketCell | null | undefined): string {
     if (typeof cell?.value !== 'number' || !Number.isFinite(cell.value)) return '—';
     // Micro cells cannot fit the currency symbol; the panel header already
     // states which currency the board is printed in.
     if (density === 'micro' && priceSymbol) return cell.value.toLocaleString();
+    if (!showSymbol) return String(cell.value);
     return formatMarketPrice(cell.value, priceSymbol);
   }
 
@@ -331,7 +360,7 @@
    */
   let awaitingPar = $derived.by((): boolean => {
     const state = $gameState;
-    if (!state || !isSingleRow) return false;
+    if (!state || !isSingleRow || marked) return false;
     const marketType = state.rulesProfile?.marketType ?? 'linear';
     if (marketType !== 'linear') return false;
     return Object.values(state.companies ?? {}).some(
@@ -354,6 +383,12 @@
     }
     const order: ZoneKind[] = [
       'par',
+      'par-green',
+      'par-brown',
+      'repar',
+      'blue',
+      'ignore-one',
+      'ignore-two',
       'safe',
       'close',
       'liquidation',
@@ -386,33 +421,39 @@
     const companies = companiesOnMarket.get(`${row}:${col}`) ?? [];
     const parts = [`${where}: ${cellValue(cell)}`];
     if (zone) parts.push(zoneTitle(zone));
+    if (zone && notes[zone]?.closed) parts.push('not open yet');
     if (companies.length) parts.push(companies.map((c) => c.name).join(', '));
     return parts.join(' — ');
   }
 </script>
 
-<div
-  class="market-panel"
-  data-density={density}
-  style="--price-size: {priceSize}px; --ticker-size: {tickerSize}px; --cell-height: {Math.round(track.cellH)}px;"
->
-  <div class="market-header">
-    <span class="market-kind">{marketKind}</span>
-    <div class="market-meta">
-      {#if priceSymbol && priceSymbol !== '$'}
-        <span class="market-currency" title="Prices are printed with the variant currency">
-          Prices in {priceSymbol}
-        </span>
-      {/if}
-    </div>
-  </div>
+{#snippet zoneMarks(cell: MarketCell | null, occupied: boolean)}
+  {@const zone = zoneOf(cell)}
+  {@const note = zone ? notes[zone] : undefined}
+  {#if note}
+    <span class="zone-mark" class:is-hidden={occupied} aria-hidden="true">{note.mark}</span>
+  {:else if zone === 'safe'}
+    <span class="zone-badge" title={zoneTitle('safe')} aria-hidden="true">◆</span>
+  {:else if zone === 'endgame'}
+    <span class="zone-tag-endgame" title={zoneTitle('endgame')}>END</span>
+  {:else if zone === 'ignore-one-sale'}
+    <span class="zone-marker-ignore" title={zoneTitle('ignore-one-sale')} aria-hidden="true">–</span>
+  {/if}
+{/snippet}
 
+{#snippet legend()}
   {#if zonesPresent.length > 0}
     <div class="market-legend">
       {#each zonesPresent as zone}
-        <span class="legend-item legend-{zone}" data-zone={zone} title={zoneTitle(zone)}>
-          <span class="legend-swatch" aria-hidden="true"></span>
-          <span class="legend-label">{zoneLabel(zone)}</span>
+        {@const note = zone ? notes[zone] : undefined}
+        <span
+          class="legend-item legend-{zone}"
+          class:is-closed={note?.closed}
+          data-zone={zone}
+          title={zoneTitle(zone)}
+        >
+          <span class="legend-swatch {note ? `zone-${zone}` : ''}" aria-hidden="true">{note?.mark ?? ''}</span>
+          <span class="legend-label">{note?.label ?? zoneLabel(zone)}</span>
         </span>
       {/each}
       {#if awaitingPar}
@@ -423,6 +464,33 @@
       {/if}
     </div>
   {/if}
+{/snippet}
+
+<div
+  class="market-panel"
+  class:is-marked={marked}
+  class:is-short={marked && track.cellH < 34}
+  class:is-narrow={track.cellW < 24}
+  class:has-yellow-par={!!notes['par-green']}
+  data-density={density}
+  style="--price-size: {priceSize}px; --ticker-size: {tickerSize}px; --cell-height: {cellHeight}px;"
+>
+  <div class="market-header">
+    {#if marked}
+      {@render legend()}
+    {:else}
+      <span class="market-kind">{marketKind}</span>
+    {/if}
+    <div class="market-meta">
+      {#if priceSymbol && priceSymbol !== '$'}
+        <span class="market-currency" title="Prices are printed with the variant currency">
+          Prices in {priceSymbol}
+        </span>
+      {/if}
+    </div>
+  </div>
+
+  {#if !marked}{@render legend()}{/if}
 
   <div
     class="market-scroll"
@@ -442,6 +510,7 @@
           <div
             class="market-cell {zoneClass(cell)}"
             class:is-blank={!cell}
+            class:is-closed={isClosed(cell)}
             class:is-par-target={awaitingPar && zoneOf(cell) === 'par'}
             data-row="0"
             data-col={col}
@@ -450,14 +519,7 @@
             data-par-target={awaitingPar && zoneOf(cell) === 'par' ? 'true' : 'false'}
             aria-label={cellLabel(cell, 0, col)}
           >
-            {#if zoneOf(cell) === 'safe'}
-              <span class="zone-badge" title={zoneTitle('safe')} aria-hidden="true">◆</span>
-            {:else if zoneOf(cell) === 'endgame'}
-              <span class="zone-tag-endgame" title={zoneTitle('endgame')}>END</span>
-            {/if}
-            {#if zoneOf(cell) === 'ignore-one-sale'}
-              <span class="zone-marker-ignore" title={zoneTitle('ignore-one-sale')} aria-hidden="true">–</span>
-            {/if}
+            {@render zoneMarks(cell, placed.length > 0)}
             {#if cell}
               <span class="cell-value">{cellValue(cell)}</span>
             {/if}
@@ -506,20 +568,14 @@
             <div
               class="market-cell {zoneClass(cell)}"
               class:is-blank={!cell}
+              class:is-closed={isClosed(cell)}
               data-row={rowIndex}
               data-col={colIndex}
               data-zone={zoneOf(cell) || 'none'}
               data-value={cell?.value ?? ''}
               aria-label={cellLabel(cell, rowIndex, colIndex)}
             >
-              {#if zoneOf(cell) === 'safe'}
-                <span class="zone-badge" title={zoneTitle('safe')} aria-hidden="true">◆</span>
-              {:else if zoneOf(cell) === 'endgame'}
-                <span class="zone-tag-endgame" title={zoneTitle('endgame')}>END</span>
-              {/if}
-              {#if zoneOf(cell) === 'ignore-one-sale'}
-                <span class="zone-marker-ignore" title={zoneTitle('ignore-one-sale')} aria-hidden="true">–</span>
-              {/if}
+              {@render zoneMarks(cell, placed.length > 0)}
               {#if cell}
                 <span class="cell-value">{cellValue(cell)}</span>
               {/if}
@@ -1002,6 +1058,135 @@
     height: 6px;
     border-radius: 2px;
     flex-shrink: 0;
+  }
+
+  /* ── 1849 and 1862: a mark and a color per zone ──────────────────────── */
+  .zone-mark {
+    position: absolute;
+    top: 2px;
+    left: 3px;
+    font-size: clamp(7px, calc(var(--price-size, 15px) * 0.6), 10px);
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.4px;
+    opacity: 0.85;
+  }
+
+  /* Short cells have no room above the price: the mark goes beside it, or
+     makes way for the companies. */
+  .is-short .zone-mark {
+    position: static;
+    align-self: center;
+  }
+
+  .is-short .market-cell:not(:has(.cell-companies)) {
+    flex-direction: row;
+  }
+
+  .is-short .zone-mark.is-hidden {
+    display: none;
+  }
+
+  .is-marked .market-header {
+    align-items: flex-start;
+    flex-wrap: nowrap;
+  }
+
+  .is-marked .market-legend {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .is-marked.is-narrow[data-density='dense'] .company-chip {
+    padding-inline: 0;
+  }
+
+  /* No room for the check beside the name; the dimming stays. */
+  .is-marked.is-narrow .chip-done {
+    display: none;
+  }
+
+  .is-marked .legend-item {
+    gap: 0.3rem;
+    font-size: 0.72rem;
+    color: #44525a;
+  }
+
+  .is-marked .legend-swatch {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 15px;
+    height: 14px;
+    padding: 0 2px;
+    border: 1px solid;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1;
+  }
+
+  .is-marked .zone-par-green {
+    background: #cdebc4;
+    border-color: #4f9a45;
+    color: #1f4d1a;
+  }
+
+  .is-marked .zone-par-brown {
+    background: #e3c3a0;
+    border-color: #935a26;
+    color: #4d2b0c;
+  }
+
+  .is-marked .zone-blue {
+    background: #c3dcf5;
+    border-color: #3f86c8;
+    color: #133f69;
+  }
+
+  .is-marked .zone-repar {
+    background: #ffe3c7;
+    border-color: #dd9550;
+    color: #6b3a08;
+  }
+
+  .is-marked .zone-ignore-one {
+    background: #eef1f3;
+    border-color: #b9c4ca;
+    color: #3d4b53;
+  }
+
+  .is-marked .zone-ignore-two {
+    background: #d6dde1;
+    border-color: #97a5ad;
+    color: #2f3c44;
+  }
+
+  /* 1849 prints its first par cells yellow; blue is another zone there. */
+  .is-marked.has-yellow-par .zone-par {
+    background: #fff3b0;
+    border-color: #cfae1d;
+    box-shadow: none;
+    color: #54460a;
+  }
+
+  .is-marked .is-closed.market-cell,
+  .is-marked .is-closed .legend-swatch {
+    background-image: repeating-linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.72) 0 4px,
+      transparent 4px 7px
+    );
+    border-style: dashed;
+  }
+
+  .is-marked[data-density='dense'] .market-cell {
+    padding-inline: 0;
+  }
+
+  .is-marked .market-cell.zone-endgame {
+    box-shadow: none;
   }
 
   /* ── density steps ───────────────────────────────────────────────────── */

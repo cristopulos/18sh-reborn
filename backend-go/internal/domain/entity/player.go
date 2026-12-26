@@ -18,6 +18,9 @@ type Player struct {
 	Income   int    `json:"income"`
 	Color    string `json:"color"`    // Assigned color from palette (hex)
 	Bankrupt bool   `json:"bankrupt"` // Liquidation left the player unable to cover a deficit
+	// Penalty is the end-of-game score deduction accumulated from rescues
+	// (1849: 750 per rescue).
+	Penalty int `json:"penalty,omitempty"`
 }
 
 // NewPlayer creates a new player with initial cash
@@ -48,5 +51,6 @@ func (p *Player) Clone() *Player {
 		Income:   p.Income,
 		Color:    p.Color,
 		Bankrupt: p.Bankrupt,
+		Penalty:  p.Penalty,
 	}
 }

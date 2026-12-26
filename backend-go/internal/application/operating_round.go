@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
 )
 
@@ -29,6 +30,18 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 		res := game.NewResult(true, fmt.Sprintf("%s already done for this OR", company), false)
 		res.Actor = company
 		return res
+	}
+
+	// 1849: bond interest is due when the company's turn ends (not in the
+	// turn the bond is issued). When neither the company nor its president can
+	// cover it, refuse before any state change.
+	bondCompanyPay, bondPresidentPay := 0, 0
+	if gs.rules().Phases.Enabled && gs.state.Round == game.RoundOR {
+		var refuse string
+		bondCompanyPay, bondPresidentPay, refuse = gs.bondInterest1849(comp)
+		if refuse != "" {
+			return game.NewResult(false, refuse, false)
+		}
 	}
 
 	// Table pattern revenue → interest → done: settle any outstanding
@@ -56,9 +69,41 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 	}
 
 	comp.Done = true
+	if gs.rules().Phases.Enabled {
+		if gs.state.Round == game.RoundOR {
+			comp.OperatedTurns++
+		}
+		if total := bondCompanyPay + bondPresidentPay; total > 0 {
+			comp.AdjustCash(-bondCompanyPay)
+			if bondPresidentPay > 0 {
+				if president := gs.state.Players[comp.President]; president != nil {
+					president.AdjustCash(-bondPresidentPay)
+				}
+				effects = append(effects, fmt.Sprintf("%s pays $%d of the bond interest", comp.President, bondPresidentPay))
+			}
+			effects = append(effects, fmt.Sprintf("%s pays $%d bond interest", company, total))
+		}
+	}
+	// Profiles whose engine skips the dividend step with a zero withhold (1849,
+	// 1862): finishing the turn without a revenue decision counts as operated
+	// and moves the price exactly like a withheld zero (1849: 1 left; 1862:
+	// left 1 = -2 cells). A revenue/dividend command already took the
+	// decision this turn and must not be moved twice.
+	effects = append(effects, gs.applyDoneWithhold(company, comp)...)
 	// Any done event re-evaluates the candidate: the spotlight walks forward
 	// through the frozen queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
+	// 1849: a company at 377 ends the game when it finishes operating.
+	if gs.rules().Phases.Enabled && gs.state.Round == game.RoundOR && comp.MarketPos != game.NotOnMarket {
+		ops := gs.rules().Ops()
+		if ops.Valid() && ops.Zones(comp.MarketPos).Endgame {
+			line, endEffects := gs.finishGame("377 reached")
+			res := game.NewResult(true, line, true)
+			res.Actor = company
+			res.Effects = append(effects, endEffects...)
+			return res
+		}
+	}
 	// The main message is the whole action ("DRG done for OR 2.1"); the done
 	// flag is not repeated as an effect. Interest-settlement effects (auto
 	// loans, the payment) ride along.
@@ -72,6 +117,34 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 // player must appear exactly once; the new order becomes NextSRPlayer's
 // starting point immediately (an order change mid-SR resets the pointer).
 // The operating order is untouched: ActiveCompany stays driven by the queue.
+// applyDoneWithhold finishes a corporation's operating turn for profiles whose
+// engine skips the dividend step with a zero withhold: the corporation counts
+// as operated and its price moves like a withheld zero. It is a no-op when the
+// corporation already took a revenue decision this turn (or its turn already
+// ended through this path).
+func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) []string {
+	if comp == nil || !gs.rules().Market.DoneWithholds || comp.Par <= 0 || !comp.Floated {
+		return nil
+	}
+	if gs.state.SaleBundles[revenueDecisionKey(company)] == gs.setToken() {
+		return nil
+	}
+	comp.Operated = true
+	comp.LastRevenue = 0
+	gs.markRevenueDecision(company)
+	ops := gs.rules().Ops()
+	if ops.Valid() && comp.MarketPos != game.NotOnMarket {
+		oldValue := comp.Value
+		newPos := gs.rules().DividendPosition(comp.MarketPos, 0, oldValue)
+		if newPos != comp.MarketPos {
+			gs.setMarketPos(comp, newPos)
+			comp.Value = ops.Price(newPos)
+			return []string{fmt.Sprintf("%s does not run — withholds $0, price $%d → $%d", company, oldValue, comp.Value)}
+		}
+	}
+	return []string{fmt.Sprintf("%s does not run — withholds $0", company)}
+}
+
 func (gs *GameService) setTurnOrder(params map[string]interface{}) *game.Result {
 	raw, _ := params["players"].([]string)
 	roster := make([]string, 0, len(gs.state.Players))

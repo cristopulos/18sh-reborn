@@ -618,6 +618,8 @@ func (gs *GameService) resetCorporation(company string) []string {
 	comp.Par = 0
 	comp.Value = 0
 	comp.Escrow = 0
+	gs.state.RemoveFromOperatingQueue(company)
+	gs.state.AdvanceActiveCompany()
 	return []string{fmt.Sprintf("%s reset (unparred, unfloated)", company)}
 }
 

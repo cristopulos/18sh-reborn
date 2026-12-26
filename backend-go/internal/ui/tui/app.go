@@ -736,6 +736,32 @@ func (a *App) createHelpModal() tview.Primitive {
 		"[green]M&A[-] (18USA, M&A round)\n" +
 		"  [yellow]NAME[-] [aqua]convert[-]                 Convert 2→5 or 5→10 (new shares → treasury, price kept)\n" +
 		"  [aqua]merge[-] [yellow]A + B[-]                 Merge A into B (merge A B; presidency = largest holder)\n\n" +
+		"[green]1849 ENGINE[-]\n" +
+		"  [aqua]phase[-] [yellow]4H|6H|8H|10H|12H|16H[-]  Move the phase forward (may skip; effects apply)\n" +
+		"  [aqua]corporder[-] [yellow]AFG RCS ...[-]       Starting order ([aqua]corporder random[-]; before the first par)\n" +
+		"  [aqua]option[-] [yellow]bonds|tokens|electric|fivecorps|lateift on|off[-]   Before the first par\n" +
+		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT[-]     20% president cert; twice par in cash (RSA pays)\n" +
+		"  [yellow]NAME[-] [aqua]issue[-] [yellow]n[-] / [aqua]redeem[-] [yellow]n[-]   From the 2nd turn: sell own stock / buy back (once a turn)\n" +
+		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]        Company buys a player's private (6H–12H, 1–2× value)\n" +
+		"  [yellow]NAME[-] [aqua]buys token[-] [yellow]CORP PRICE[-]     Station token (option tokens, from 6H, once a turn)\n" +
+		"  [yellow]NAME[-] [aqua]etoken[-]                 E-token (option electric + bonds + tokens, from 12H)\n" +
+		"  [yellow]NAME[-] [aqua]loan 1[-] / [aqua]repay 1[-]       Bond of $500 (option bonds, from 8H; $50 interest per OR)\n" +
+		"  [aqua]lastcert[-] [yellow]CORP HOLDER[-]          Move the 20% last certificate (player, POOL or the company)\n" +
+		"  [aqua]close[-] [yellow]RSA[-]                    Close a private; [aqua]close[-] [yellow]CORP[-] closes a company\n" +
+		"  [aqua]bankrupt[-] [yellow]CORP[-] / [yellow]PLAYER[-] [aqua]rescue[-]   President cash → company, company closes; rescue +$500 (−$750 score)\n" +
+		"       company at 0 closes; at 377 ends after it operates; empty bank ends at the next SR\n\n" +
+		"[green]1862 ENGINE[-]\n" +
+		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT [[bid N] | unchartered][-]\n" +
+		"       chartered on a p cell with optional Parliament bid; unchartered on r/p cells\n" +
+		"  [yellow]NAME[-] [aqua]tokens[-] [yellow]N[-]              Unchartered tokens at float (2–7, £40 each)\n" +
+		"  [yellow]NAME[-] [aqua]trainless[-]                 Toggle half-value shares (obligations/scores)\n" +
+		"  [yellow]NAME[-] [aqua]hudson[-] [yellow]REVENUE[-]        G Hudson Manoeuvre (revenue + treasury delta)\n" +
+		"  [yellow]NAME[-] [aqua]sells[-] [yellow]n CORP @PRICE flat[-]  Off-market sale (no price move)\n" +
+		"  [yellow]NAME[-] [aqua]refinance[-]                 Refinance exchange (half shares back, 10×original par)\n" +
+		"  [aqua]merge[-] [yellow]A + B [norun][-]           Merge into B; norun = acquisition, B is done\n" +
+		"  [aqua]lner[-]                         Form the LNER (IPO→pool, cert limit, final OR set)\n" +
+		"  [yellow]NAME[-] [aqua]bankrupt[-] / [aqua]close[-] [yellow]NAME[-]   Pay holders and restart / delete company\n" +
+		"  [aqua]next[-] [yellow]SR|OR[-]                   Stock round / operating round transition\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
 		"  [aqua]next[-] [yellow]SR|OR|MA[-]              Advance round (AR/draft retired — record results directly)\n" +
 		"  [yellow]PLAYER[-] [aqua]pass[-]              Pass in the stock round\n" +

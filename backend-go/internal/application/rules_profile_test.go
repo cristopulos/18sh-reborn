@@ -47,9 +47,9 @@ func TestRulesProfileRegistryCompleteness(t *testing.T) {
 		}
 	}
 
-	// The remaining color-palette variants stay in tracker mode (no 1860 in the
-	// variant palette). 1830, 1846 and 1889 are promoted engine profiles.
-	for _, variant := range []string{"18Mex", "1849", "1862"} {
+	// The remaining color-palette variant stays in tracker mode. 1830, 1846,
+	// 1889, 1849 and 1862 are promoted engine profiles.
+	for _, variant := range []string{"18Mex"} {
 		profile := game.ProfileFor(variant)
 		if !profile.TrackerMode() {
 			t.Errorf("%s should be tracker-mode, got market %q", variant, profile.Market.Type)
@@ -203,10 +203,13 @@ func TestRulesProfileBroadcastPayload(t *testing.T) {
 	if !ok {
 		t.Fatal("state payload is missing the rulesProfile summary")
 	}
-	for _, key := range []string{"marketType", "floatMode", "certRule", "presidentRule", "features"} {
+	for _, key := range []string{"marketType", "floatMode", "floatPercent", "certRule", "presidentRule", "features"} {
 		if _, ok := summary[key]; !ok {
 			t.Errorf("rulesProfile is missing %q", key)
 		}
+	}
+	if summary["floatPercent"] != float64(20) {
+		t.Errorf("floatPercent: want 20, got %v", summary["floatPercent"])
 	}
 	if summary["marketType"] != "linear" {
 		t.Errorf("marketType: want linear, got %v", summary["marketType"])
@@ -250,9 +253,9 @@ func TestRulesProfileBroadcastPayload(t *testing.T) {
 // TestTrackerModeDefaultForColorVariants verifies the engine-less variants keep
 // the classic bookkeeping semantics end-to-end.
 func TestTrackerModeDefaultForColorVariants(t *testing.T) {
-	// Tracker-mode variants keep the classic bookkeeping flow. 1889 Shikkoku
-	// is a promoted engine profile since Phase G and is covered separately.
-	for _, variant := range []string{"18Mex", "1849", "1862"} {
+	// Tracker-mode variants keep the classic bookkeeping flow. 1889 Shikkoku,
+	// 1849 and 1862 are promoted engine profiles and are covered separately.
+	for _, variant := range []string{"18Mex"} {
 		t.Run(variant, func(t *testing.T) {
 			tc := testutil.NewContext(t)
 			tc.Execute("variant " + variant)
@@ -391,5 +394,39 @@ func TestParMenusPopulatedAfterPackageLoad(t *testing.T) {
 	}
 	if p1889.Market.ParPrices[0] != 100 {
 		t.Errorf("1889 par menu must start at 100, got %v", p1889.Market.ParPrices)
+	}
+}
+
+// TestRulesProfileSummaryFloatPercent verifies the summary broadcasts the
+// float percentage the frontend uses instead of its own per-game table.
+func TestRulesProfileSummaryFloatPercent(t *testing.T) {
+	want := map[string]int{
+		"1830":          60,
+		"1846":          20,
+		"1849":          20,
+		"1862":          50,
+		"1889 Shikkoku": 50,
+		"18USA":         20,
+	}
+	for variant, pct := range want {
+		profile := game.ProfileFor(variant)
+		summary := profile.Summary()
+		if summary.FloatPercent != pct {
+			t.Errorf("%s Summary.FloatPercent: want %d, got %d", variant, pct, summary.FloatPercent)
+		}
+		raw, err := json.Marshal(summary)
+		if err != nil {
+			t.Fatalf("%s marshal summary: %v", variant, err)
+		}
+		var payload map[string]interface{}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("%s unmarshal summary: %v", variant, err)
+		}
+		if payload["floatPercent"] != float64(pct) {
+			t.Errorf("%s JSON floatPercent: want %d, got %v", variant, pct, payload["floatPercent"])
+		}
+	}
+	if got := game.ProfileFor("18Mex").Summary().FloatPercent; got != 0 {
+		t.Errorf("tracker summary floatPercent: want 0, got %d", got)
 	}
 }

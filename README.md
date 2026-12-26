@@ -2,14 +2,14 @@
 
 A companion tracker for physical 18xx board games. The board game is played at
 the table; one person enters what happens in a terminal app. The same program
-serves a read-only web dashboard for a shared screen or a phone, and for two
-variants a board map that can be edited from a phone.
+serves a read-only web dashboard for a shared screen or a phone, and for
+several variants a board map that can be edited from a phone.
 
 | Screen | How to open it | What it is for |
 |--------|----------------|----------------|
 | Terminal app (TUI) | `./start.sh` | The only place the game is entered. It also runs the WebSocket server and serves the web pages. |
 | Web dashboard | `http://localhost:8080/?game=<name>` | Read-only view of players, companies, stock market and history. |
-| Map page | `http://localhost:8080/map?game=<name>` | Board tracking for 1889 Shikkoku and 18USA. Editable, and kept apart from the game. |
+| Map page | `http://localhost:8080/map?game=<name>` | Board tracking for 1889 Shikkoku, 18USA, 1830, 1846, 1849 and 1862. Editable, and kept apart from the game. |
 
 ## Quick start
 
@@ -111,7 +111,7 @@ anything a player or a company does; the rest are global commands.
 | `player NAME CASH` (`p`) | Add a player with starting cash | `player Alice 600` |
 | `remove NAME` | Remove a player | `remove Alice` |
 | `NAME par PRICE [SIZE] [PRES] [by STARTER]` | Open a company at par and issue its shares (market variants) | `PRR par 100 10 ALICE` |
-| `NAME float CASH [SIZE]` (`f`) | Create a tracker company; in market variants only `float 0 [SIZE]`, before any share is sold | `PRR float 500` |
+| `NAME float CASH [SIZE]` (`f`) | Create an 18Mex tracker company; in 1830, 1846, 1889 and 18USA only `float 0 [SIZE]`, before any share is sold | `PRR float 500` |
 | `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves | `PRR value 90` |
 | `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
 | `NAME done` (`end`) | Finish the company's actions in this operating round | `PRR done` |
@@ -119,19 +119,24 @@ anything a player or a company does; the rest are global commands.
 | `NAME cash ±AMOUNT` (`c`) | Adjust a player's or company's cash | `Alice cash +100` |
 | `FROM give AMOUNT to TO` | Move cash between players and companies | `PRR give 100 to Alice` |
 
-`par` is for market variants only. `SIZE` is the company's share size: 10 in
-1830, 1846 and 1889; 2, 5 or 10 in 18USA. `PRES` names the president. In 1830
-and 1889 that player buys the two-share president certificate as part of par
-(1889 requires 2 × par in cash); in 18USA the player is seated and the company
-floats once the president holds two shares; in 1846 the seat stays open until
-the first share purchase. Par must be a printed par value: 1830 $67–$100, 1846
+`par` is for the six market variants (all but 18Mex). `SIZE` is the company's
+share size: 10 in 1830, 1846, 1889, 1849 and 1862; 2, 5 or 10 in 18USA. `PRES`
+names the president. In 1830 and 1889 that player buys the two-share president
+certificate as part of par (1889 requires 2 × par in cash); in 18USA the player
+is seated and the company floats once the president holds two shares; in 1846
+the seat stays open until the first share purchase; in 1849 the president buys
+the 20% certificate for 2 × par; in 1862 the director certificate is 30% (3 ×
+par), plus any bid. Par must be a printed par value: 1830 $67–$100, 1846
 $40–$150, 1889 $65–$100. 18USA accepts $50–$200 and snaps down to the printed
-cell. `by STARTER` records who opened the auction.
+cell. 1849 accepts L.68 and L.100 (L.144 from 6H, L.216 from 10H). 1862
+chartered par is one of the `p` cells £54–£100 and unchartered par one of the
+`r` or `p` cells £54–£200. `by STARTER` records who opened the auction.
 
 `split` raises the share size and issues the difference; it does not
-re-denominate existing certificates, and 18USA does not allow it. To resize the
-unsold stock of a market-variant company, use `NAME float 0 SIZE` before any
-share has been sold.
+re-denominate existing certificates, and 18USA and 1862 do not allow it. To
+resize the unsold stock of a company in 1830, 1846, 1889 or 18USA, use
+`NAME float 0 SIZE` before any share has been sold. 1849 and 1862 companies
+start with `par` at 10 shares.
 
 ### Shares
 
@@ -139,24 +144,29 @@ share has been sold.
 |---------|--------------|---------|
 | `BUYER buys [n] CO [@price] [from CORP\|BANK]` (`b`) | Buy shares; the buyer may be a player or a company | `Alice buys 2 PRR @100 from PRR` |
 | `SELLER sells [n] CO [@price]` (`s`) | Sell shares to the bank pool | `Bob sells 1 PRR @120` |
-| `PLAYER short n CO [@price]` | Short shares (18USA and tracker variants) | `Charlie short 1 PRR @100` |
+| `PLAYER short n CO [@price]` | Short shares (18USA and 18Mex) | `Charlie short 1 PRR @100` |
 | `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value (18USA M&A round) | `Alice transfer 2 PRR to Bob` |
 
 - `from <CO>` takes the company's own unsold stock. Before the company floats
-  that is the only way to buy its shares.
+  that is the only way to buy its shares. In 1862 chartered IPO shares cost par
+  and the money goes to the bank; an unchartered company's treasury shares cost
+  the market price and pay the company. In 1849 treasury shares cost the market
+  price and pay the company.
 - `from BANK` (or no `from`) takes shares from the bank pool at the market
-  price.
+  price. In 1862 an unprefixed `buys` takes the company's IPO/treasury first,
+  then the pool.
 - Sold shares always go to the bank pool. Unsold shares stay with the company
   after it floats, so buy them with `from <CO>`. In 1830 and 1889 they are the
   initial offering: they cost par, and after the float the bank gets the money.
 - In 1830 and 1889 a president may sell below the two-share president
   certificate only if another player holds two shares and can take over.
-- In the tracker variants (18Mex, 1849, 1862) an unprefixed `buys` takes the
-  company's own stock first, then the pool.
+- In the tracker variant (18Mex) an unprefixed `buys` takes the company's own
+  stock first, then the pool.
 - `short` needs a 5- or 10-share company. In 18USA it cannot be one formed in
-  the same stock round; in the tracker variants it must have operated. Total
-  open shorts cannot exceed the share size.
-- `transfer`, `convert` and `merge` need the M&A round (`next MA`).
+  the same stock round; in 18Mex it must have operated. Total open shorts cannot
+  exceed the share size. 1830, 1846, 1889, 1849 and 1862 have no short selling.
+- `transfer` and `convert` need the 18USA M&A round (`next MA`); 1862 has its
+  own `merge` outside an M&A round.
 
 ### Revenue and income
 
@@ -167,13 +177,13 @@ share has been sold.
 | `CO halfdividends TOTAL` (`half`) | Pay TOTAL as half dividends | `PRR halfdividends 200` |
 | `ENTITY income AMOUNT` (`i`) | Set income paid at the start of every operating round | `PRR income 20` |
 
-- Revenue decisions move the share price by the variant's rules. Tracker
-  variants have no market and never move.
+- Revenue decisions move the share price by the variant's rules. The tracker
+  variant (18Mex) has no market and never moves. 1849 and 1862 have no half
+  dividend.
 - `dividends` and `halfdividends` pay out of the company's treasury, so TOTAL
   cannot be more than the company's cash.
 - `rounding` (see Settings) decides who gets the odd dollar of a half dividend
-  in 1830, 1889 and the tracker variants. 1846 and 18USA use their own
-  half-dividend rules.
+  in 1830, 1889 and 18Mex. 1846 and 18USA use their own half-dividend rules.
 - In 1830 and 1889, bank pool shares pay their dividend to the company's
   treasury. Shares in the initial offering earn nothing; the bank keeps that
   part.
@@ -185,12 +195,13 @@ share has been sold.
 | `buy [NAME] [PLAYER]` or `PLAYER buy [NAME]` | Record a private purchase at face value | `buy P15 Alice` |
 | `closeprivates` (`closeprivs`) | Close every closable private; its income stops | `closeprivates` |
 
-Private companies exist in 1830, 1846, 1889 Shikkoku and 18USA (P1–P30); the
-tracker variants have none. The private auction (1830) and the private draft
-(1846) are played at the table: record the result with `buy`. With no player
-named, the buyer is the player whose turn it is. The face value is taken from
-the buyer, and the private's revenue is added to the buyer's income, paid at
-the start of each operating round. The 1889 private UTF never closes.
+Private companies exist in 1830, 1846, 1889 Shikkoku, 18USA (P1–P30) and 1849
+(SCE, SIGI, CNM, SMS, RSA); 1862 has none. The private auction (1830) and the
+private draft (1846) are played at the table: record the result with `buy`.
+With no player named, the buyer is the player whose turn it is. The face value
+is taken from the buyer, and the private's revenue is added to the buyer's
+income, paid at the start of each operating round. The 1889 private UTF never
+closes. 1849 privates, company purchases and token sales are covered below.
 
 ### 18USA loans and liquidation
 
@@ -250,7 +261,9 @@ Acquisitions and liquidations are recorded directly with `acquire`,
 | `end_game` (`endgame`) | Finish the game and show the scores | `end_game` |
 
 - `next` accepts only `SR`, `OR` and `MA`; `next MA` is 18USA only. `next OR`
-  pays income, re-freezes the operating order and charges loan interest.
+  pays income, re-freezes the operating order and (18USA) charges loan interest.
+  In 1862 `next OR` leaving a stock round prints obligation hints; in 1849 an
+  empty bank ends the game on the next `next SR`.
 - The status bar shows the round as `SR2` or `OR2.1`: stock round 2, operating
   round 1.
 - Every stock-round action, including a company acting through its president,
@@ -258,7 +271,9 @@ Acquisitions and liquidations are recorded directly with `acquire`,
   the turn. The next stock round starts with the priority deal holder.
 - `order` must name every player exactly once.
 - `end_game` scores cash plus share value, minus short liability, plus the face
-  value of open privates. After the game only `undo` works.
+  value of open privates; 1849 also subtracts $100 per share for an outstanding
+  bond and $750 for a rescue, and 1862 values trainless shares at half price.
+  After the game only `undo` works.
 - `undo` also removes the command from the history. It covers the last 200
   commands of the session and is not saved with the game.
 
@@ -267,7 +282,7 @@ Acquisitions and liquidations are recorded directly with `acquire`,
 | Command | What it does | Example |
 |---------|--------------|---------|
 | `banksize AMOUNT` | Set the bank size (0 = unlimited) | `banksize 12000` |
-| `rounding METHOD` | Half-dividend rounding: `default`, `up` or `1837` | `rounding 1837` |
+| `rounding METHOD` | Half-dividend rounding: `default`, `up` or `1837` (1830, 1889 and 18Mex) | `rounding 1837` |
 | `companycredits` | Toggle whether company cash counts against the bank | `companycredits` |
 | `sharestobank on\|off` | Where new stock goes: the bank pool or the company treasury | `sharestobank off` |
 | `variant NAME` (`var`) | Set the variant before the game starts | `variant 18USA` |
@@ -300,14 +315,15 @@ companies named in the palette get their official colour.
 | **1846** | Single-row market. Par $40–$150. Incremental capitalization, floats at 20%. 1846 dividend tiers and price movement. One sale bundle per company per turn; only the president may sell before a company has operated. Certificate limits by company count. Privates count toward the limit. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
 | **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players. | AR, IR, SR, KO, TR, KU, UR |
 | **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
-| **18Mex** | Tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
-| **1849** | Tracker, as above. | AFG, ATA, CTL, IFT, RCS, SFA |
-| **1862** | Tracker, as above. | LH, NB, WVR, YN, LE, ESR, LD, ECR, EUR, ENR, FDR, NGC, EH, WSTI, NS, IB, NE, WF, WNR, SVR |
+| **18Mex** | The only tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
+| **1849** | Market grid in L. Par L.68/L.100, L.144 from 6H and L.216 from 10H. 10 shares, incremental capitalization, float at 20%, 20% president certificate and a 20% last certificate. Privates, phase tracker (4H–16H), company start order, share issues and redemptions, bonds, station-token sales, E-tokens, bankruptcy and rescue. No half dividend, loans or shorts. | AFG, ATA, CTL, IFT, RCS, SFA |
+| **1862** | Zigzag single-row market in £. Chartered (`p` cells, Parliament bid) and unchartered (`r`/`p` cells) 10-share corporations with a 30% director certificate, float at 50%, token choice, treasury and chartered IPO channels, Hudson manoeuvre, trainless toggle, refinancing, mergers and acquisitions, LNER and bankruptcy. No half dividend, loans or shorts; no privates. | LH, NB, WVR, YN, LE, ESR, LD, ECR, EUR, ENR, FDR, NGC, EH, WSTI, NS, IB, NE, WF, WNR, SVR |
 
-Market variants run a stock market model: prices, par, floats, dividends and
-sales move the token, and certificate and ownership limits are checked. Tracker
-variants have no market model; create companies with `float`, set prices with
-`value` and record trades.
+Six variants run a rules engine with a stock market model: prices, par, floats,
+dividends and sales move the token, and the variant's rules and limits are
+checked. 1849 and 1862 are full engines with their own sections below. 18Mex
+is the only tracker variant: create companies with `float`, set prices with
+`value` and record trades by hand.
 
 ### How shares are held
 
@@ -315,21 +331,153 @@ Only players, corporations and the bank hold shares.
 
 - In 1830 and 1889, money paid for a company's unsold stock is kept in the
   company's escrow and released when the company floats; the buyer holds the
-  shares immediately. In 1846 and 18USA the treasury is credited on each sale.
+  shares immediately. In 1846, 18USA and 1849 the treasury is credited on each
+  sale. In 1862 chartered IPO shares cost par and the money goes to the bank;
+  unchartered treasury shares cost market and pay the company.
 - Unsold shares stay with the company after the float: as the initial offering
-  in 1830 and 1889, and as treasury stock in 1846 and 18USA. Shares sold by
-  players go to the bank pool in every variant, and `from BANK` buys from it.
+  in 1830 and 1889, as treasury stock in 1846, 18USA and 1849, and as chartered
+  IPO stock bought at par in 1862 (unchartered 1862 shares are treasury stock).
+  Shares sold by players go to the bank pool in every variant, and `from BANK`
+  buys from it.
 - The 1830 and 1889 bank pool limit counts only shares in the pool, and a
   company is sold out when neither the initial offering nor the pool has any.
 - 1830 and 1889 games saved before this change are not converted: shares moved
   to the bank pool at the float stay there.
-- The president certificate is two shares and counts as one certificate.
-- In the market variants a player may hold at most 60% of a company (70% in a
-  two-player 1846 game). 18USA companies with 2 shares have no such limit.
-- Privates count toward the certificate limit in 1830, 1846 and 1889; in 18USA
-  they do not.
+- The 1830 and 1889 president certificate is two shares and counts as one
+  certificate. 1849 has a two-share president certificate and a two-share last
+  certificate; 1862 has a three-share director certificate.
+- In every market variant except 1862 a player may hold at most 60% of a
+  company (70% in a two-player 1846 game). 1862 allows up to 100%; 18USA
+  companies with 2 shares have no limit.
+- Privates count toward the certificate limit in 1830, 1846, 1849 and 1889; in
+  18USA and 1862 they do not (1862 has none).
 - Old 1889 company tickers (SAN, IYO, TAKA, TER, TKR, AWA, UWA) still map to
   the right colours, so older saves keep theirs.
+
+### 1849 rules
+
+- **Setup**: bank L.7760; starting cash L.500 (3 players), L.375 (4), L.300
+  (5). Certificate limit 12 (3), 11 (4), 9 (5), and 9 at 4 players with
+  `fivecorps`; privates count. Privates (value/income): SCE 20/5, SIGI 45/10,
+  CNM 75/15, SMS 110/20, RSA 150/25. Companies have 10 shares, incremental
+  capitalization and float at 20%. A starting company pays its token fee to
+  the bank: AFG 40, ATA 30, CTL 40, IFT 90, RCS 130, SFA 40.
+- **Options** (`option <name> on|off`, before the first par, saved and
+  undoable): `bonds` (from 8H), `tokens` (from 6H), `electric` (needs `bonds`
+  and `tokens`; from 12H), `fivecorps` (4 players use five companies and a
+  certificate limit of 9), `lateift` (a random order never puts IFT among the
+  first three).
+
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `phase 4H\|6H\|8H\|10H\|12H\|16H` | Set the hand-tracked phase; forward only, and skipped phases apply too | `phase 6H` |
+| `corporder CO ...` / `corporder random` | Set or draw the company starting order before the first par | `corporder random` |
+| `CO par PRICE PRES` | Start a company at L.68 or L.100 (L.144 from 6H, L.216 from 10H) | `AFG par 100 Alice` |
+| `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares (players only) from the company treasury or the pool | `Bob buys 2 AFG from AFG` |
+| `PLAYER sells n CO [@price]` | Sell shares after the company has operated | `Alice sells 2 AFG` |
+| `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `ATA revenue 100 dividend` |
+| `PLAYER buy PRIVATE [PRICE]` / `buy PRIVATE [PLAYER]` | Record a player's private purchase; a price records the auction result | `ALICE buy SCE 25` |
+| `CO buy PRIVATE PRICE` | Company buys a player's private for 1 to 2× its value (6H–12H; not RSA) | `ATA buy SCE 30` |
+| `CO buys token CO PRICE` | Record a station-token payment (tokens option, from 6H, once per turn) | `ATA buys token SFA 100` |
+| `CO issue n` / `CO redeem n` | From the second operating turn, once per turn: sell treasury shares to the pool or redeem one certificate | `ATA issue 2` |
+| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H); not both per turn; L.50 interest is due on `done` | `ATA loan 1` |
+| `CO etoken` | Buy an E-token (electric, bonds and tokens options, from 12H): L.1100/L.800 first, L.800/L.550 later | `ATA etoken` |
+| `lastcert CO HOLDER` | Move the last certificate to a player, POOL or the company | `lastcert ATA ALICE` |
+| `bankrupt CO` / `PLAYER rescue` | Transfer the president's cash and close the company; a shareless president may rescue | `bankrupt ATA` |
+| `close NAME` | Close the RSA private or a company (void certificates, move the company to the end of the start order) | `close RSA` |
+
+**Automatic:** `par` checks the cash (2 × par), certificate limit and starting
+order, buys the 20% president certificate, floats the company at 20% and
+deducts its token fee. With the open RSA and no company started, only the RSA
+owner may start the first company and the bank pays 2 × par. Buying enforces
+the 60% holding limit and the last-certificate purchase rules; selling enforces
+the 50% pool limit, the operated rule and the 20% certificate rules; a
+presidency change swaps two shares for the president's certificate. Dividends
+move one cell right when the total is at least the share price, stay put for a
+lower positive dividend and move one left for nothing paid; each share sold
+moves the price one cell down; at the end of a stock round a fully held company
+moves one up and any pool shares move it one down once. `done` without revenue
+withholds $0 and moves one left; bond interest is settled on `done` (the
+president covers a shortfall; `done` is refused if neither can pay). A price on
+0 closes the company, a company at 377 ends the game when it next finishes
+operating, phase 12H closes all privates, and an empty bank ends the game on the
+next `next SR`.
+
+**Entered by hand:** the phase (`phase 6H` etc.; the tracker does not track
+trains or enforce the operating rounds in a set), the company order if wanted,
+the private auction results, `close RSA` after the first train (12H closes
+privates automatically), the Messina earthquake (announced at 12H; use the map
+page button), station-token purchases (only the payment is checked and
+recorded, not tokens), `close` and `bankrupt`/rescue when they apply, and
+`lastcert` when the players choose the holder. `next OR`, `next SR`, `done`
+and `end_game` are typed as the table plays.
+
+### 1862 rules
+
+- **Setup**: 2–8 players. Bank £15,000 is set by the variant. Starting cash
+  presets are £1,200 (2 players), £800 (3), £600 (4), £480 (5), £400 (6),
+  £345 (7), £300 (8); enter it with `player NAME CASH`, and `banksize`
+  overrides the bank. Certificate limit 25/18/13/11/10/9/8. Twenty corporations,
+  each 10 shares (30% director certificate and seven 10% shares), float at 50%,
+  no ownership cap. There are no privates.
+- **Options**: there is no `option` command in 1862; the optional rules
+  (`eight_tokens`, `short_length`, `long_length`) are not modeled. Parliament
+  bidding, permits, removed corporations, corporation availability by phase
+  and the round sequence (Parliament → Parliament → Stock → OR set, then
+  Parliament → Stock → OR set, …) stay at the table.
+
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `CO par PRICE PRES [bid N]` | Chartered start on a `p` cell £54–£100; director certificate is 3 × par to the bank plus the bid (multiple of £5) | `ECR par 90 Alice bid 105` |
+| `CO par PRICE PRES unchartered` | Unchartered start on an `r` or `p` cell £54–£200; director certificate goes to the treasury | `ESR par 56 Bob unchartered` |
+| `CO tokens N` | After an unchartered company floats, choose 2–7 tokens at £40 each | `ESR tokens 5` |
+| `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares (players only); default takes IPO/treasury first, then the pool | `Bob buys 2 ECR @90` |
+| `PLAYER sells n CO [@price] [flat]` | Sell one bundle per seller and company per stock round; `flat` leaves the price unchanged | `Alice sells 1 ESR @55 flat` |
+| `CO sells n CO [@price]` | Unchartered company sells treasury shares to the pool | `ESR sells 2 ESR @65` |
+| `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `WNR revenue 150 keep` |
+| `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
+| `CO trainless` | Toggle half-price shares for scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
+| `CO refinance` | Half-return exchange; the bank pays 10 × original par | `ESR refinance` |
+| `merge NON + SURV [norun]` | Merge at the start of the survivor's OR turn; `norun` records an acquisition at the end and marks the survivor done | `merge ECR + ESR` |
+| `lner` | Record LNER formation at the end of the OR set where the first H train is bought | `lner` |
+| `CO bankrupt` / `close CO` | Pay holders and restart the company, or delete it for a fresh par | `WNR bankrupt` |
+
+**Automatic:** `par` validates the par cell, cash and certificate limit, and
+the charter bid (a multiple of £5, at most cash − 3 × par); it takes the
+director certificate and sets the original par for refinancing (an unchartered
+original par snaps down to the nearest `p` cell). A company floats at 50%
+player-held: a chartered company receives 10 × par and pays £180 for three
+station tokens; an unchartered company then expects `tokens n`. Buying enforces
+the certificate limit, 100% ownership, no re-buy of a company sold this stock
+round, the 100% pool cap and the rule against buying the director certificate
+from the pool; the presidency goes to the largest holder of at least 30%, or
+the company enters receivership. Selling moves one cell down per share (never
+before the float or after the LNER; non-president sales ignore the first share
+on `i` cells and the first two on `j` cells; `flat` does not move it), and a
+dropped president is replaced or the company enters receivership. Dividends pay
+floor(total/10) per share to players and other companies (not the pool, unsold
+chartered IPO or the paying company's own shares); `revenue AMT dividend` pays
+the same dividend without debiting the company (an unchartered company is still
+credited for its treasury shares), while `dividends AMT` debits what leaves it.
+Paying moves the price 1–4 steps right by total against price, withholding one
+step left; a receivership company must withhold. `hudson` pays the treasury
+delta, pays holders revenue + delta and moves the price on that total.
+`refinance` and `merge` perform the exchange, price, par, presidency and asset
+moves; option-share lines name the exact `sells ... flat` or `cash -` command.
+The 0c cell bankrupts a company automatically, `1000e` ends the game on the next
+`next` command, and three ORs after `lner` end the game on the next transition.
+A bank below £0 before the LNER is only hinted.
+
+**Entered by hand:** starting cash, the removed corporations, permits,
+corporation availability and Parliament priority; the Parliament bidding
+itself (record only the winning `par ... bid`); obligation fines (the hint on
+`next OR` leaving a stock round names the holder and amount, then settle with
+`cash -`, flat sales and `close`); option-share sales and redemptions;
+`trainless` toggles; train and warranty spending (plain `cash` or `give`); the
+LNER trigger (`lner`); `bankrupt` for non-0c bankruptcies; and `end_game` for a
+bank-broken ending. Merger eligibility (both floated, neither in receivership,
+before the LNER, connected on the map), refinance timing, map placement, the
+London link, permits and rust timing are judged at the table.
 
 ## Web dashboard
 
@@ -344,13 +492,14 @@ shows the loan pool and the interest rate. When the game is over it shows the
 final scores.
 
 The page reconnects by itself when the connection drops, and it is laid out for
-phones as well as desktop screens. For 1889 Shikkoku and 18USA the dashboard
-has a **Map** link that opens the map page.
+phones as well as desktop screens. For 1889 Shikkoku, 18USA, 1830, 1846,
+1849 and 1862 the dashboard has a **Map** link that opens the map page.
 
-## Map page (1889 and 18USA)
+## Map page (1889, 18USA, 1830, 1846, 1849 and 1862)
 
-The **Map** link on an 1889 or 18USA dashboard opens `/map?game=<name>`, a copy
-of the board to keep up to date while you play on the physical one. Nothing in
+The **Map** link on the dashboard of any of these games opens
+`/map?game=<name>`, a copy of the board to keep up to date while you play on the
+physical one. Nothing in
 the game waits for the map, and the map never affects cash or shares.
 
 - Tap a hex, then a tile. Only legal tiles are offered, already turned to join
@@ -391,6 +540,71 @@ the TUI's `undo`.
   train and bonus changes on the map.
 - The search stops after five seconds and says so if a better total may exist.
   That happens mostly with Union Switch (P19) on crowded late maps.
+
+### 1830
+
+- New York and the OO tiles have two cities; the double-town tiles carry two
+  separate towns. Blue borders are closed: track never crosses them.
+- **Best routes** covers trains 2 to D as the train rows fill. A 4 rusts the 2s,
+  a 6 the 3s and a D the 4s. There are no route bonuses.
+- Player-set tile colours follow the phase: yellow with the 2, green with the 3
+  and 4, brown from the 5.
+
+### 1846
+
+- Chicago starts as four separate cities on its yellow tile; the green, brown
+  and gray Chicago tiles keep four cities each. The Chicago Connections port
+  only reaches Chicago once the printed Chicago tile is upgraded.
+- **Best routes** handles 3/5, 4/6 and 7/8 trains: they visit up to the larger
+  number and are paid for the best smaller number, with the company's station
+  among the paid stops. East-west routes add the numbers printed at their E and
+  W ends. The 2, 4 and 3/5 become obsolete and get one last run; the page marks
+  them "last run".
+- **Mail Contract** is a switch in **Best routes**; it adds +10 for each visited
+  stop. Meat Packing, Steamboat and Boomtown use company bonuses on their hexes:
+  +30 at I1 or D6, +20 per port symbol at a port (+40 at Holland and Wheeling,
+  which have two port symbols), and +20 at H12. These bonuses stop counting
+  once a 6 or 7/8 is newest.
+- Red borders are closed and river or mountain borders show their cost.
+
+### 1849
+
+- Numbers run across the x axis and letters up the y axis. A train's number is
+  the number of hex edges it may travel: narrow gauge edges count double, and
+  gauge may change only at a city or town. The E-train has no limit, cannot use
+  narrow gauge, and doubles B14, C5, H12 and M13. R6H doubles normal gauge
+  instead of narrow.
+- All cities and towns passed are paid. A route that uses a port needs two
+  other stops, and a port ends a route. Ports are the blue offboard hexes.
+- Gray places at C1, E1, M9 and C15 follow the phase listed on the map.
+  Mediterranean shipping (CNM) is a company bonus of +20 on one port.
+- Once a 12H is newest the **Messina earthquake** button resets Messina to its
+  printed tile and clears its stations. It is not automatic.
+
+### 1862
+
+- Yellow town tiles and the hidden green and brown town versions (`16_1a`,
+  `16_1b`, `16_2`, …) are offered under the parent tile number with a short
+  town hint; the versions share the parent's count. Green or brown tiles that
+  add a town to the same shape pass the source rotation check. Ipswich may
+  relabel `N` → `I` and Harwich `Y` → `H` on brown. Tiles labelled `N` are
+  upgrades only.
+- Offboard values follow three steps: white in phases A–B, gray in C–D and
+  purple in E–H. The impassable borders at Tiptree, Ipswich, Harwich and
+  Felixstowe are closed.
+- **Best routes** handles the 24 A–H Freight/Local/Express trains. Routes of
+  one company may share track and stops, every stop or offboard group pays once
+  per company, all routes join through shared stops and at least one includes
+  the home station. A route may not end in a town, use two red offboards or two
+  ports; local routes use no offboard. Freight trains count hexes, join into
+  end-to-end sets and earn their two terminal stops plus a crow-flies bonus
+  (×20, or ×30 with a port end). Local routes earn 10 per hex not shared with
+  another local route. The **LONDON** switch is the London rail link needed for
+  London offboards. Permits are not entered: any train added may run. The panel
+  shows revenue and the treasury subsidy separately. Warranties keep a starred
+  train after rusting as "last run" until removed.
+- The joint search stops after five seconds and says so when a better
+  combination may exist.
 
 ### Joining by phone
 
@@ -434,7 +648,7 @@ view the game and edit the map.
 │   │   ├── domain/
 │   │   │   ├── entity/      Player, Company, Share
 │   │   │   ├── game/        State, parser, commands, rules profiles, colours
-│   │   │   └── board/       Map data, tiles and best routes (1889, 18USA)
+│   │   │   └── board/       Map data, tiles and best routes (six games)
 │   │   ├── infrastructure/  Persistence, WebSocket hub, HTTP server, logger
 │   │   ├── testutil/        Test helpers
 │   │   └── ui/tui/          Terminal UI (tview)
@@ -515,12 +729,19 @@ connection follows the game that is open in the TUI.
 
 ## Known limits
 
-- Tracker variants (18Mex, 1849, 1862) have no market model: prices and trades
-  are whatever you enter. They have no private companies.
+- The tracker variant (18Mex) has no market model: prices and trades are
+  whatever you enter. It has no private companies.
+- 1849 phases, the company starting order, station-token counts and the
+  Messina earthquake are entered by hand; the tracker does not know trains.
+- 1862 permits, Parliament rounds, obligation fines, train spending and the
+  LNER trigger are at the table; obligation fines are only hinted and
+  `trainless` is a manual toggle.
 - Private company abilities are not tracked; `buy` records the purchase and its
-  revenue. The exceptions are P17, P19 and P30 on the 18USA map page.
+  revenue. The exceptions are the 1849 RSA starting rule, P17, P19 and P30 on
+  the 18USA map page, the 1846 Mail Contract on its map page and the 1862
+  London rail link switch.
 - The 1830 private auction and the 1846 private draft are played at the table.
-- Only 1889 Shikkoku and 18USA have a map page.
+- 1889 Shikkoku, 18USA, 1830, 1846, 1849 and 1862 have a map page.
 - The 18USA station-token exceptions (the 8-token skip and 7-token half-price
   cases) are not modelled; correct them by hand.
 - The best-routes search stops after five seconds and says so when a better
@@ -537,6 +758,6 @@ MIT, see [LICENSE](LICENSE).
 ## Credits
 
 Inspired by [18SH](https://github.com/msaari/18sh) by Mikko Saari. The 1889 and
-18USA map data is transcribed from the MIT-licensed
-[18xx.games](https://github.com/tobymao/18xx) engine; its licence is in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+18USA map data and the maps for 1830, 1846, 1849 and 1862 are transcribed from
+the MIT-licensed [18xx.games](https://github.com/tobymao/18xx) engine; its
+licence is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

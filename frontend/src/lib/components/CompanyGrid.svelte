@@ -3,7 +3,7 @@
   import { gameState, highlightTarget } from '../stores';
   import type { Company } from '../types';
   import { resolveCompanyColors, type CompanyColorEntry } from '../companyColors';
-  import { formatMarketPrice, marketCurrency } from '../rulesProfile';
+  import { BOND, formatMarketPrice, hasBond, lastCertHolder, marketCurrency } from '../rulesProfile';
 
   interface CompanyDisplay {
     name: string;
@@ -126,6 +126,54 @@
   );
 
   let loanState = $derived($gameState?.loanState ?? null);
+  let variant = $derived($gameState?.gameVariant ?? '');
+
+  interface Flag {
+    key: string;
+    label: string;
+    /** For slim and dense cards; the line above the cards explains the signs. */
+    short: string;
+    title: string;
+  }
+
+  /** What is special about a 1849 or 1862 company. */
+  function flags(company: Company): Flag[] {
+    const out: Flag[] = [];
+    const add = (key: string, label: string, short: string, title: string) =>
+      out.push({ key, label, short, title });
+
+    if (variant === '1849') {
+      const holder = lastCertHolder(company);
+      if (holder) {
+        add('last', `Last 20%: ${holder}`, `20%: ${holder}`, `The last 20% certificate is with ${holder}`);
+      }
+      if (company.eToken) add('etoken', 'E-token', 'E', 'Bought an E-token');
+    }
+    if (variant === '1862') {
+      if (!company.par) {
+        if (!$gameState?.lnerFormed) {
+          add('restart', 'Can start again', 'Can start again', 'Closed or merged; it can be started again');
+        }
+        return out;
+      }
+      if (company.receivership) {
+        add('receivership', 'Receivership', 'Receivership', 'No president: nobody holds 30%. It operates, but pays no dividends');
+      }
+      if (company.chartered) {
+        add('charter', 'Chartered', 'C', 'Chartered: unsold shares cost par and pay the bank');
+      } else {
+        add('charter', 'Unchartered', 'U', 'Unchartered: unsold shares cost the market price and pay the company');
+      }
+      if (company.trainless) {
+        add('trainless', 'No trains: half value', '½', 'No trains: its shares count at half price in the final score');
+      }
+      if (company.tokens) {
+        const count = `${company.tokens} station token${company.tokens === 1 ? '' : 's'}`;
+        add('tokens', count, `●${company.tokens}`, `Bought ${count}`);
+      }
+    }
+    return out;
+  }
 
   /**
    * Floated = the engine finished the IPO float. The authoritative `floated`
@@ -288,7 +336,14 @@
   bind:clientHeight={tileHeight}
 >
   {#if showLegend}
-    <div class="dense-legend" aria-hidden="true">share price · shares · revenue</div>
+    <div class="dense-legend" aria-hidden="true">
+      {#if variant === '1862'}
+        <span class="sign-legend">C chartered · U unchartered · ● tokens · ½ no trains, half value</span>
+      {:else if variant === '1849' && companies.some((c) => c.company.eToken)}
+        <span class="sign-legend">E E-token</span>
+      {/if}
+      share price · shares · revenue
+    </div>
   {/if}
   <div
     class="companies"
@@ -300,8 +355,10 @@
     {@const secureKnown = typeof company.secure === 'boolean'}
     {@const hasLoans = typeof company.loans === 'number' && company.loans > 0}
     {@const hasPar = typeof company.par === 'number' && company.par > 0}
-    {@const showPar = hasPar && !(incrementalCap && isFloated(company))}
-    {@const hasMeta = hasPresident || secureKnown || showPar || queuePosition !== null}
+    {@const showPar = hasPar && !((incrementalCap || (variant === '1862' && !company.chartered)) && isFloated(company))}
+    {@const companyFlags = flags(company)}
+    {@const bond = hasBond($gameState, company)}
+    {@const hasMeta = hasPresident || secureKnown || showPar || queuePosition !== null || companyFlags.length > 0}
     {@const isActive = operatingRound && activeCompany === name}
     {@const isDone = operatingRound && !isActive && company.done === true}
     <div
@@ -344,7 +401,7 @@
               <span class="plus"> + </span>
             {/if}
             {#if company.income > 0}
-              <span class="income-value">{company.income.toLocaleString()}{currency}</span><span class="per-turn">/t</span>
+              <span class="income-value">{currency.length > 1 ? currency : ''}{company.income.toLocaleString()}{currency.length > 1 ? '' : currency}</span><span class="per-turn">/t</span>
             {/if}
           {/if}
         </span>
@@ -391,6 +448,11 @@
               <span class="par-value">{parPrice(company.par ?? 0)}</span>
             </span>
           {/if}
+          {#each companyFlags as flag (flag.key)}
+            <span class="meta-chip flag-chip flag-{flag.key}" title={flag.title}>
+              {showLegend ? flag.short : flag.label}
+            </span>
+          {/each}
         </div>
       {/if}
 
@@ -411,7 +473,16 @@
         </div>
       </div>
 
-      {#if hasLoans}
+      {#if bond}
+        <div
+          class="company-loans bond-row"
+          title="A bond costs {currency}{BOND.interest} each operating round and takes {currency}{BOND.perShare} off each share in the final score"
+          style="border-top-color: {colors.text}20;"
+        >
+          <span class="loans-label">Bond {currency}{BOND.value}</span>
+          <span class="loans-value">{currency}{BOND.interest} each OR</span>
+        </div>
+      {:else if hasLoans}
         {#if loanState}
           <div
             class="company-loans debt-row {distressed ? 'is-distress' : ''}"
@@ -790,6 +861,45 @@
     background: rgba(255, 255, 255, 0.94);
   }
 
+  /* 1849 and 1862: what is special about this company. */
+  .flag-chip {
+    flex-shrink: 0;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .flag-trainless,
+  .flag-receivership {
+    background: #ffe2b8;
+    color: #6b3a08;
+  }
+
+  .flag-etoken {
+    background: #fff3b0;
+    color: #54460a;
+  }
+
+  .companies[data-density='slim'] .company-meta,
+  .companies[data-density='dense'] .company-meta {
+    min-width: 0;
+  }
+
+  .companies[data-density='slim'] .company-meta:has(.flag-chip),
+  .companies[data-density='dense'] .company-meta:has(.flag-chip) {
+    flex-wrap: nowrap;
+  }
+
+  .company-meta:has(.flag-chip) .president-chip {
+    min-width: 0;
+  }
+
+  .sign-legend {
+    float: left;
+    letter-spacing: 0.2px;
+    text-transform: none;
+    color: #6d7b82;
+  }
+
   .par-label {
     font-size: 0.6rem;
     text-transform: uppercase;
@@ -1091,7 +1201,7 @@
     margin-bottom: 0.1rem;
   }
 
-  .companies[data-density='slim'] .meta-chip:not(.president-chip) {
+  .companies[data-density='slim'] .meta-chip:not(.president-chip, .flag-chip) {
     display: none;
   }
 
@@ -1192,7 +1302,7 @@
     margin-bottom: 0.08rem;
   }
 
-  .companies[data-density='dense'] .meta-chip:not(.president-chip) {
+  .companies[data-density='dense'] .meta-chip:not(.president-chip, .flag-chip) {
     display: none;
   }
 

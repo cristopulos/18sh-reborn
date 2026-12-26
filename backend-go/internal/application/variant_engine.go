@@ -275,6 +275,14 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		return ""
 	}
 
+	// 1849: only players sell, only after the company operated, 20%
+	// certificates cannot be split and the president needs a successor.
+	if rules.LastCertificate {
+		if msg := gs.saleRestrictions1849(seller, comp, count); msg != "" {
+			return msg
+		}
+	}
+
 	if rules.MAEnabled {
 		if msg := gs.usaSaleRestriction(seller, comp, count); msg != "" {
 			return msg
@@ -558,6 +566,11 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 			"%s floats (%d%% held) — incremental capitalization, treasury $%d",
 			company, rules.Float.Percent, comp.Cash))
 	}
+	// 1849: a company pays its token fee to the bank when it starts (floats).
+	if fee := rules.TokenFees[company]; fee > 0 {
+		comp.AdjustCash(-fee)
+		effects = append(effects, fmt.Sprintf("%s pays $%d token fee to the bank", company, fee))
+	}
 	gs.state.RefreshCertLimit()
 	return append(effects, gs.startingStationTokens(comp)...)
 }
@@ -756,6 +769,9 @@ func (gs *GameService) applyBankPreset(playerCount int) int {
 // replacement for the retired phase bookkeeping. Profiles can exempt privates
 // that never close and privates that stay open while a corporation owns them.
 func (gs *GameService) closeAllPrivates() *game.Result {
+	if gs.rules().Chartered.Enabled {
+		return game.NewResult(false, "1862 has no private companies", false)
+	}
 	rules := gs.rules()
 	closed := 0
 	for _, private := range gs.state.Privates {

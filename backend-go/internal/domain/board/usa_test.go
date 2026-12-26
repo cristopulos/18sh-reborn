@@ -297,7 +297,7 @@ func TestNewYorkStations(t *testing.T) {
 	if token("C", true) == nil || token("C", false) != nil {
 		t.Error("the brown tile has one city with four slots")
 	}
-	if got := b.stationsOn("D28", *usa.Tile("X16"), false); !slices.Equal(got, []string{"A", "C", "B"}) {
+	if got := b.stationsOn("D28", *usa.Tile("X16"), 0); !slices.Equal(got, []string{"A", "C", "B"}) {
 		t.Errorf("stations %v", got)
 	}
 }
@@ -308,7 +308,7 @@ func TestTakeovers(t *testing.T) {
 	b.Trains = map[string][]string{"A": {"2", "3"}, "B": {"4"}}
 	b.Bonuses = map[string][]Bonus{"A15": {{"10", "A"}}}
 	merged := []Takeover{{"A", "B"}}
-	if !b.SyncTakeovers(merged) || b.SyncTakeovers(merged) {
+	if !b.SyncTakeovers(usa, merged) || b.SyncTakeovers(usa, merged) {
 		t.Error("a takeover happens once")
 	}
 	if !slices.Equal(b.Tokens["B8"], []string{"B"}) || !slices.Equal(b.Tokens["B14"], []string{"B"}) || len(b.Tokens["D28/2"]) != 0 {
@@ -317,16 +317,36 @@ func TestTakeovers(t *testing.T) {
 	if !slices.Equal(b.Trains["B"], []string{"4", "2", "3"}) || len(b.Trains["A"]) != 0 || b.Bonuses["A15"][0].Company != "B" {
 		t.Errorf("trains %v, bonuses %v", b.Trains, b.Bonuses)
 	}
-	if !b.SyncTakeovers(nil) || !slices.Equal(b.Tokens["B8"], []string{"A"}) || len(b.Trains["A"]) != 2 {
+	if !b.SyncTakeovers(usa, nil) || !slices.Equal(b.Tokens["B8"], []string{"A"}) || len(b.Trains["A"]) != 2 {
 		t.Errorf("undo must bring A back: %v %v", b.Tokens, b.Trains)
 	}
-	b.SyncTakeovers([]Takeover{{"A", ""}})
+	b.SyncTakeovers(usa, []Takeover{{"A", ""}})
 	if len(b.Tokens["B8"]) != 0 || len(b.Trains["A"]) != 0 || len(b.Bonuses["A15"]) != 0 {
 		t.Error("a liquidated company leaves the map")
 	}
 }
 
-// TestUSARoutesInTime runs the largest fleets on late-game boards.
+func TestTakeoverMovesTheHomeStation(t *testing.T) {
+	def := m1862
+	home, own := def.Homes["ESR"], def.Homes["ECR"]
+	b := New()
+	b.Tokens = map[string][]string{own: {"ESR"}, "C5": {"ESR"}}
+	b.SyncTakeovers(def, []Takeover{{"ESR", "ECR"}})
+	if !slices.Equal(b.Tokens[home], []string{"ECR"}) || !slices.Equal(b.Tokens["C5"], []string{"ECR"}) || len(b.Tokens[own]) != 0 {
+		t.Errorf("stations %v", b.Tokens)
+	}
+	b.SyncTakeovers(def, nil)
+	if len(b.Tokens[home]) != 0 || !slices.Equal(b.Tokens[own], []string{"ESR"}) {
+		t.Errorf("undo: %v", b.Tokens)
+	}
+	b.SyncTakeovers(def, []Takeover{{"ESR", ""}})
+	if len(b.Tokens[home]) != 0 || len(b.Tokens["C5"]) != 0 {
+		t.Errorf("bankrupt: %v", b.Tokens)
+	}
+}
+
+// TestUSARoutesInTime runs the largest fleets on late-game boards. The limit
+// is three times the page's, because the race detector is that much slower.
 func TestUSARoutesInTime(t *testing.T) {
 	def := usaWithReds()
 	def.Homes = map[string]string{"A": ""}
@@ -334,7 +354,7 @@ func TestUSARoutesInTime(t *testing.T) {
 		b := grownBoard(rand.New(rand.NewSource(int64(seed))), def, 65, []string{"yellow", "green", "brown", "brown", "gray"})
 		for _, fleet := range [][]string{{"8", "8"}, {"7", "6"}, {"5", "5", "5"}} {
 			b.Trains["A"], b.Newest = fleet, fleet[0]
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			start := time.Now()
 			got := b.BestRoutes(ctx, def, "A", nil)
 			cancel()

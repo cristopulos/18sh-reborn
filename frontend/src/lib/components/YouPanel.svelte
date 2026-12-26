@@ -2,6 +2,7 @@
   import { gameState } from '../stores';
   import { resolveCompanyColors } from '../companyColors';
   import { buildPlayerSummaries } from '../playerSummary';
+  import { BOND, hasBond } from '../rulesProfile';
 
   /**
    * Phones only: "Who are you?" until a name is picked, then that player's own
@@ -24,6 +25,16 @@
 
   let players = $derived(Object.values($gameState?.players ?? {}));
   let me = $derived(buildPlayerSummaries($gameState).find((s) => s.name === name));
+
+  let variant = $derived($gameState?.gameVariant ?? '');
+
+  /** What is special about a share you hold (1849, 1862). */
+  function shareNote(ticker: string): string {
+    const company = $gameState?.companies?.[ticker];
+    if (variant === '1849' && company?.lastCert === name) return 'with the last 20%';
+    if (variant === '1862' && company?.trainless) return 'counts half';
+    return '';
+  }
 
   let gameOver = $derived($gameState?.gameOver === true);
   let operating = $derived($gameState?.round === 'OR' && !gameOver);
@@ -125,6 +136,7 @@
             <span class="pct">{holding.percentage.toFixed(0)}%</span>
             <span class="role">
               {$gameState?.companies?.[holding.company]?.president === name ? 'President' : ''}
+              {#if shareNote(holding.company)}<span class="note">{shareNote(holding.company)}</span>{/if}
             </span>
             <span class="num">{money(holding.value)}</span>
           </li>
@@ -162,6 +174,11 @@
               {:else if operating && company.done}
                 <span class="tag">Done this round</span>
               {/if}
+              {#if variant === '1862'}
+                <span class="tag">{company.chartered ? 'Chartered' : 'Unchartered'}</span>
+                {#if company.trainless}<span class="tag is-warn">No trains: half value</span>{/if}
+              {/if}
+              {#if company.eToken}<span class="tag">E-token</span>{/if}
               {#if company.status === 'RED'}<span class="tag is-red">Red zone</span>{/if}
             </div>
             <dl class="facts">
@@ -170,7 +187,13 @@
               {#if company.lastRevenue > 0}
                 <div><dt>Last revenue</dt><dd>{money(company.lastRevenue)}</dd></div>
               {/if}
-              {#if company.loans}
+              {#if company.tokens}
+                <div><dt>Tokens</dt><dd>{company.tokens}</dd></div>
+              {/if}
+              {#if hasBond($gameState, company)}
+                <div><dt>Bond</dt><dd>{money(BOND.value)}</dd></div>
+                <div><dt>Interest each OR</dt><dd>{money(BOND.interest)}</dd></div>
+              {:else if company.loans}
                 <div><dt>Loans</dt><dd>{company.loans}</dd></div>
               {/if}
               {#if company.interestDue}
@@ -356,6 +379,16 @@
   .tag.is-red {
     background: #c0392b;
     color: #fff;
+  }
+
+  .tag.is-warn {
+    background: #ffe2b8;
+    color: #6b3a08;
+  }
+
+  .note {
+    font-weight: 500;
+    color: #55636a;
   }
 
   .tag.is-now {

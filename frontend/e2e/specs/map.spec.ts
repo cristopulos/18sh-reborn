@@ -217,3 +217,236 @@ test('built pages join by QR on one port', async ({ page }) => {
   await page.goto('http://localhost:9998/map?game=maptest');
   await expect(hex(page, 'E2 Matsuyama')).toBeVisible();
 });
+test('plays 1830 with two-city New York and a double town', async ({ page }) => {
+  createTestGame('map1830', {
+    gameVariant: '1830', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { NYNH: company('NYNH'), PRR: company('PRR') },
+    orQueue: ['NYNH', 'PRR'], activeCompany: 'NYNH',
+  } as never);
+  await page.goto('/map?game=map1830&host=localhost&port=9998');
+  await expect(hex(page, 'G19 New York & Newark')).toBeVisible();
+  await expect(hex(page, 'H12 Altoona')).toBeVisible();
+  await expect(page.locator('.red-join').first()).toBeAttached();
+
+  // New York & Newark has two cities, each with its own station slots.
+  await hex(page, 'G19 New York & Newark').click();
+  const sheet = page.getByLabel('Edit hex');
+  await expect(sheet.getByText('City 1:')).toBeVisible();
+  await expect(sheet.getByText('City 2:')).toBeVisible();
+  await sheet.getByRole('button', { name: 'PRR', exact: true }).nth(1).click();
+  await expect(sheet.getByRole('button', { name: 'PRR', exact: true }).nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(sheet.getByRole('button', { name: 'PRR', exact: true }).nth(0)).toHaveAttribute('aria-pressed', 'false');
+  await sheet.getByRole('button', { name: 'Close' }).click();
+
+  // New Haven & Hartford is a double town; the 2-train runs from New York through one of them.
+  await layTurned(page, 'F20 New Haven & Hartford', '55', 0);
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  const panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'NYNH' }).click();
+  await panel.getByRole('button', { name: 'Add 2-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $50');
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1830-1500x1250.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1830-390x800.png' });
+});
+
+test('plays 1846 with Chicago, east-west routes and the Mail Contract', async ({ page }) => {
+  createTestGame('map1846', {
+    gameVariant: '1846', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { PRR: company('PRR'), NYC: company('NYC') },
+    orQueue: ['PRR', 'NYC'], activeCompany: 'PRR',
+  } as never);
+  await page.goto('/map?game=map1846&host=localhost&port=9998');
+  await expect(hex(page, 'D6 Chicago')).toBeVisible();
+  await expect(page.locator('.port')).toHaveCount(7);
+  await expect(page.locator('.ew')).toHaveCount(11);
+  await expect(page.locator('.red-join').first()).toBeAttached();
+
+  // Steamboat: +40 is offered at the two-symbol ports Holland and Wheeling.
+  await hex(page, 'B8 Holland').click();
+  await expect(page.getByLabel('Edit hex').getByRole('button', { name: 'Add +40' })).toBeVisible();
+  await page.getByLabel('Edit hex').getByRole('button', { name: 'Close' }).click();
+  await hex(page, 'C5 Chicago Connections').click();
+  await expect(page.getByLabel('Edit hex').getByRole('button', { name: 'Add +40' })).toHaveCount(0);
+  await page.getByLabel('Edit hex').getByRole('button', { name: 'Close' }).click();
+
+  // Chicago starts as four separate cities.
+  await hex(page, 'D6 Chicago').click();
+  const sheet = page.getByLabel('Edit hex');
+  await expect(sheet.getByText('City 4:')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+
+  // Green tiles need a 4-train; its phase still pays the first offboard values.
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  let panel = page.getByLabel('Best routes', { exact: true });
+  await panel.locator('select').selectOption('4');
+  await panel.getByRole('button', { name: 'Close' }).click();
+
+  // C5 W - D6 Chicago - D8 - C9 PRR - C11 - C13 - C15 Detroit - C17 E
+  await layTurned(page, 'D6 Chicago', '298', 0);
+  await layTurned(page, 'D8', '8', 1);
+  await layTurned(page, 'C9 South Bend', '6', 4);
+  await layTurned(page, 'C11', '9', 1);
+  await layTurned(page, 'C13', '9', 1);
+  await layTurned(page, 'C15 Detroit', '294', 0);
+  await hex(page, 'C9 South Bend').click();
+  const station = page.getByLabel('Edit hex');
+  await station.getByRole('button', { name: 'PRR', exact: true }).click();
+  await expect(station.getByRole('button', { name: 'PRR', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await station.getByRole('button', { name: 'Close' }).click();
+
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'PRR' }).click();
+  await panel.getByRole('button', { name: 'Add 3/5-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $160');
+  await panel.getByRole('button', { name: 'Remove 3/5-train' }).click();
+  await panel.getByRole('button', { name: 'Add 4/6-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $250');
+  await panel.getByRole('button', { name: 'Remove 4/6-train' }).click();
+  await panel.getByRole('button', { name: 'Add 5-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $290');
+
+  // Mail Contract adds 10 for each of the five visited stops.
+  await panel.getByRole('button', { name: /Mail Contract/ }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total $340');
+  await expect(panel.getByText('Mail Contract', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1846-1500x1250.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1846-390x800.png' });
+});
+
+test('plays 1849 with ports, narrow gauge, the E-train and the earthquake', async ({ page }) => {
+  createTestGame('map1849', {
+    gameVariant: '1849', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { RCS: company('RCS'), ATA: company('ATA'), CTL: company('CTL') },
+    orQueue: ['RCS', 'ATA', 'CTL'], activeCompany: 'RCS',
+  } as never);
+  await page.goto('/map?game=map1849&host=localhost&port=9998');
+  // Numbers are on the x axis and letters on the y axis, including lower-case rows.
+  await expect(hex(page, 'C5 Palermo')).toBeVisible();
+  await expect(hex(page, 'a12')).toBeVisible();
+  await expect(page.locator('.port')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'Messina earthquake' })).toHaveCount(0);
+
+  // Palermo - plain track at B4 - Partinico, with the A5 port on the other arm.
+  await layTurned(page, 'B4', '7', 5);
+  await layTurned(page, 'D4 Partinico', '58', 1);
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  let panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'RCS' }).click();
+  await panel.getByRole('button', { name: 'Add 4H-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total L.70');
+  await panel.getByRole('button', { name: 'Remove 4H-train' }).click();
+
+  // Siracusa - narrow track at L12 - Ragusa switches to normal track for Vittoria.
+  await layTurned(page, 'L12', '78', 5);
+  await layTurned(page, 'N10 Vittoria', '3', 3);
+  await page.getByLabel('Edit hex').getByRole('button', { name: 'Close' }).click();
+  await panel.getByRole('button', { name: 'ATA' }).click();
+  await panel.getByRole('button', { name: 'Add 4H-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total L.30');
+  await panel.getByRole('button', { name: 'Remove 4H-train' }).click();
+  await panel.getByRole('button', { name: 'Add 6H-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total L.40');
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1849-1500x1250.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1849-390x800.png' });
+
+  // Buying the first 12H enables the E-train and the Messina earthquake button.
+  await panel.locator('select').selectOption('12H');
+  await expect(page.getByRole('button', { name: 'Messina earthquake' })).toBeVisible();
+  await panel.getByRole('button', { name: 'RCS' }).click();
+  await panel.getByRole('button', { name: 'Add E-train' }).click();
+  await expect(page.getByTestId('total')).toHaveText('Total L.120');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await hex(page, 'B14 Messina').click();
+  const sheet = page.getByLabel('Edit hex');
+  await sheet.getByRole('button', { name: 'CTL', exact: true }).click();
+  await expect(sheet.getByRole('button', { name: 'CTL', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Messina earthquake' }).click();
+  await hex(page, 'B14 Messina').click();
+  await expect(sheet.getByRole('button', { name: 'CTL', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: '/tmp/opencode/map-desktop.png' });
+});
+
+test('plays 1862 with joint routes, subsidy, London link and hidden towns', async ({ page }) => {
+  createTestGame('map1862', {
+    gameVariant: '1862', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { 'WStI': company('WStI'), 'N&E': company('N&E') },
+    orQueue: ['WStI', 'N&E'], activeCompany: 'WStI',
+  } as never);
+  await page.goto('/map?game=map1862&host=localhost&port=9998');
+  await expect(page.locator('.port')).toHaveCount(16);
+  await expect(page.locator('.red-join').first()).toBeAttached();
+
+  // N&E at Bishop's Stortford next to the London offboards: needs the rail link.
+  await layTurned(page, "B13 Bishop's Stortford", '57', 2);
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  let panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'N&E', exact: true }).click();
+  await panel.getByRole('button', { name: 'Add 2E*-train' }).click();
+  await expect(page.getByTestId('total')).toContainText('Total £0');
+  await panel.getByRole('button', { name: /London rail link/ }).click();
+  await expect(page.getByTestId('total')).toContainText('Total £120');
+  await expect(page.getByTestId('total')).toContainText('Revenue £120');
+  await expect(page.getByTestId('total')).toContainText('Subsidy £0');
+  await expect(page.getByTestId('route')).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Close' }).click();
+
+  // WStI: Wisbech - March - Cambridge, local 3L pays 80 and earns 30 subsidy.
+  await layTurned(page, 'B5 Wisbech', '57', 0);
+  await layTurned(page, 'B7 March', '57', 0);
+  await layTurned(page, 'B9 Cambridge', '790', 0);
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'WStI', exact: true }).click();
+  await panel.getByRole('button', { name: 'Add 3L-train' }).click();
+  await expect(page.getByTestId('total')).toContainText('Total £110');
+  await expect(page.getByTestId('total')).toContainText('Revenue £80');
+  await expect(page.getByTestId('total')).toContainText('Subsidy £30');
+  await expect(page.getByTestId('route')).toHaveCount(1);
+  await expect(panel).toContainText('Wisbech – March – Cambridge');
+
+  // The starred N&E train keeps its last run after the newer 3L is bought.
+  await panel.getByRole('button', { name: 'N&E', exact: true }).click();
+  await expect(panel.getByText('2E* (last run)', { exact: false })).toBeVisible();
+  await panel.getByRole('button', { name: 'Close' }).click();
+
+  // Hidden town tiles share parent 18 and are shown under the parent number.
+  await hex(page, 'D3 Hunstanton').click();
+  await page.getByRole('button', { name: 'Tile 8852' }).click();
+  await expect(hex(page, 'D3 Hunstanton')).toHaveAttribute('data-tile', /^8852\//);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await hex(page, 'D3 Hunstanton').click();
+  const firstTown = page.getByRole('button', { name: 'Tile 18_1a' });
+  await expect(firstTown).toBeVisible();
+  await expect(firstTown).toContainText('#18');
+  await expect(firstTown).toContainText('1 town');
+  await expect(page.getByRole('button', { name: 'Tile 18_2' })).toHaveCount(0);
+  await firstTown.click();
+  await expect(hex(page, 'D3 Hunstanton')).toHaveAttribute('data-tile', /^18_1a\//);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await hex(page, 'D3 Hunstanton').click();
+  const secondTown = page.getByRole('button', { name: 'Tile 18_2' });
+  await expect(secondTown).toBeVisible();
+  await expect(secondTown).toContainText('#18');
+  await expect(secondTown).toContainText('2 towns');
+  await secondTown.click();
+  await expect(hex(page, 'D3 Hunstanton')).toHaveAttribute('data-tile', /^18_2\//);
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  panel = page.getByLabel('Best routes', { exact: true });
+  await panel.getByRole('button', { name: 'WStI', exact: true }).click();
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1862-1500x1250.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1862-390x800.png' });
+});

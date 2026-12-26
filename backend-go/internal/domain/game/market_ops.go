@@ -38,6 +38,70 @@ type LinearMarket struct {
 	// CloseZone is the broadcast zone name of a liquidation cell ("liquidation"
 	// for 18USA, "close" for 1846).
 	CloseZone string
+	// Zones optionally overrides the per-cell flags (1862: repar, ignore-one,
+	// ignore-two, close, endgame). Nil keeps the MarketCell-derived zones.
+	Zones []CellZones
+	// Zigzag switches the market to the 1862 ledge movement: right +2 cells,
+	// left -2, up +1, down -1, clamped to the row.
+	Zigzag bool
+}
+
+// ZonesAt returns the cell flags at a position. When the market carries an
+// explicit Zones table it wins; otherwise the flags derive from the printed
+// MarketCell (18USA / 1846).
+func (m *LinearMarket) ZonesAt(pos int) CellZones {
+	if m == nil || len(m.Cells) == 0 {
+		return CellZones{}
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	if pos >= len(m.Cells) {
+		pos = len(m.Cells) - 1
+	}
+	if len(m.Zones) == len(m.Cells) {
+		return m.Zones[pos]
+	}
+	cell := m.Cells[pos]
+	return CellZones{Par: cell.Par, Close: cell.Liquidation, SafePar: cell.Safe, Acquisition: cell.Acquisition}
+}
+
+// MoveZigzag applies the 1862 ledge movement: right advances two cells, left
+// retreats two, up advances one, down retreats one, each clamped to the row.
+func (m *LinearMarket) MoveZigzag(pos int, dir string, n int) int {
+	if m == nil || len(m.Cells) == 0 || n <= 0 {
+		return pos
+	}
+	last := len(m.Cells) - 1
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > last {
+		pos = last
+	}
+	switch dir {
+	case MoveRight:
+		pos += 2 * n
+		if pos > last {
+			pos = last
+		}
+	case MoveLeft:
+		pos -= 2 * n
+		if pos < 0 {
+			pos = 0
+		}
+	case MoveUp:
+		pos += n
+		if pos > last {
+			pos = last
+		}
+	case MoveDown:
+		pos -= n
+		if pos < 0 {
+			pos = 0
+		}
+	}
+	return pos
 }
 
 // linearMarkets is the registry of named single-row markets.
@@ -202,6 +266,24 @@ func (m *LinearMarket) SnapPar(price int) (int, int, bool) {
 
 // opsLinear adapts a single-row market to MarketOps.
 func opsLinear(market *LinearMarket) MarketOps {
+	if market.Zigzag {
+		// 1862 ledge market: zigzag movement, explicit zone table.
+		return MarketOps{
+			Layout: market.ID,
+			Price:  market.Price,
+			Left:   func(pos int, n int) int { return market.MoveZigzag(pos, MoveLeft, n) },
+			Right:  func(pos int, n int) int { return market.MoveZigzag(pos, MoveRight, n) },
+			Up:     func(pos int, n int) int { return market.MoveZigzag(pos, MoveUp, n) },
+			Down:   func(pos int, n int) int { return market.MoveZigzag(pos, MoveDown, n) },
+			ForcedMove: func(pos int, dir string, n int) int {
+				return market.MoveZigzag(pos, dir, n)
+			},
+			SnapPar:  market.SnapPar,
+			SnapDown: market.SnapDown,
+			Nearest:  market.Nearest,
+			Zones:    market.ZonesAt,
+		}
+	}
 	return MarketOps{
 		Layout: market.ID,
 		Price:  market.Price,
@@ -222,10 +304,7 @@ func opsLinear(market *LinearMarket) MarketOps {
 		SnapPar:  market.SnapPar,
 		SnapDown: market.SnapDown,
 		Nearest:  market.Nearest,
-		Zones: func(pos int) CellZones {
-			cell := market.CellAt(pos)
-			return CellZones{Par: cell.Par, Close: cell.Liquidation, SafePar: cell.Safe, Acquisition: cell.Acquisition}
-		},
+		Zones:    market.ZonesAt,
 	}
 }
 
@@ -311,9 +390,65 @@ func (p RulesProfile) Ops() MarketOps {
 		return opsLinear(market)
 	}
 	if grid := GridMarketFor(p.Market.Layout); grid != nil {
-		return opsGrid(grid)
+		ops := opsGrid(grid)
+		if p.Market.PhaseGated {
+			p.applyPhaseGate(grid, &ops)
+		}
+		return ops
 	}
 	return MarketOps{}
+}
+
+// phaseOrStart returns the live phase, falling back to the profile's first
+// phase when no phase is set.
+func (p RulesProfile) phaseOrStart() string {
+	if p.Phase != "" {
+		return p.Phase
+	}
+	return p.Phases.Start
+}
+
+// applyPhaseGate wraps a grid market's movement and par lookup with the
+// phase-limited rules (1849): blue cells are closed until the blue phase,
+// `RightUpBeforeBlue` cells step up instead of right, and the green/brown par
+// cells only open from their phases.
+func (p RulesProfile) applyPhaseGate(grid *GridMarket, ops *MarketOps) {
+	order := p.Phases.Order
+	phase := p.phaseOrStart()
+	blueOpen := PhaseAtLeast(order, phase, p.Market.BluePhase)
+	greenOpen := PhaseAtLeast(order, phase, p.Market.ParGreenPhase)
+	brownOpen := PhaseAtLeast(order, phase, p.Market.ParBrownPhase)
+	ops.Left = func(pos int, n int) int {
+		return Grid1849Move(grid, pos, MoveLeft, n, blueOpen)
+	}
+	ops.Right = func(pos int, n int) int {
+		return Grid1849Move(grid, pos, MoveRight, n, blueOpen)
+	}
+	ops.Up = func(pos int, n int) int {
+		return Grid1849Move(grid, pos, MoveUp, n, blueOpen)
+	}
+	ops.Down = func(pos int, n int) int {
+		return Grid1849Move(grid, pos, MoveDown, n, blueOpen)
+	}
+	ops.SnapPar = func(price int) (int, int, bool) {
+		return Grid1849SnapPar(grid, price, greenOpen, brownOpen)
+	}
+}
+
+// ParMenu returns the legal par values for the current phase (phase-gated
+// variants) or the profile's static par menu.
+func (p RulesProfile) ParMenu() []int {
+	if !p.Market.PhaseGated {
+		return p.Market.ParPrices
+	}
+	grid := GridMarketFor(p.Market.Layout)
+	if grid == nil {
+		return p.Market.ParPrices
+	}
+	phase := p.phaseOrStart()
+	greenOpen := PhaseAtLeast(p.Phases.Order, phase, p.Market.ParGreenPhase)
+	brownOpen := PhaseAtLeast(p.Phases.Order, phase, p.Market.ParBrownPhase)
+	return Grid1849ParPrices(grid, greenOpen, brownOpen)
 }
 
 func opsGrid(grid *GridMarket) MarketOps {
@@ -368,6 +503,36 @@ func (p RulesProfile) DividendPosition(pos, payout, price int) int {
 			return ops.Left(pos, -spaces)
 		}
 		return pos
+	case DividendRule1849:
+		// 1849: total at least the share price → 1 right; a lower dividend
+		// above zero → no move; nothing paid → 1 left.
+		if payout <= 0 {
+			spaces := p.Market.WithholdSpaces
+			if spaces <= 0 {
+				spaces = 1
+			}
+			return ops.Left(pos, spaces)
+		}
+		if payout >= price {
+			return ops.Right(pos, 1)
+		}
+		return pos
+	case DividendRule1862:
+		// 1862: revenue compared with the share price (1–4 right), nothing
+		// paid → 1 left (-2 cells on the zigzag row).
+		spaces := DividendSpaces1862(payout, price)
+		switch {
+		case spaces > 0:
+			return ops.Right(pos, spaces)
+		case spaces < 0:
+			left := -spaces
+			if p.Market.WithholdSpaces > 0 {
+				left = p.Market.WithholdSpaces
+			}
+			return ops.Left(pos, left)
+		default:
+			return pos
+		}
 	default:
 		return pos
 	}
@@ -387,7 +552,7 @@ func (p RulesProfile) SalePosition(pos, count, shareSize int, isPresident bool) 
 	}
 	m := p.Market
 	switch m.SaleMode {
-	case SaleModePerShare:
+	case SaleModePerShare, SaleModePerShareDown:
 		return ops.Down(pos, count*max(1, m.SaleDropPerShare)), true
 	case SaleModePer10Percent:
 		if shareSize <= 0 {
@@ -451,6 +616,10 @@ func (p RulesProfile) PoolDropPosition(pos, poolShares int) (int, bool) {
 		}
 	} else if dir == "" {
 		dir = MoveRight
+	}
+	if p.Market.PoolDropOnce {
+		// 1849: one move regardless of how many shares sit in the pool.
+		poolShares = 1
 	}
 	newPos := ops.Move(pos, dir, spaces*poolShares)
 	return newPos, newPos != pos

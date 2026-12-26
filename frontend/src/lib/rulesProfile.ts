@@ -14,7 +14,7 @@
  *
  * Everything is optional and unknown tokens degrade to "nothing to show".
  */
-import type { RulesProfile } from './types';
+import type { Company, GameState, RulesProfile } from './types';
 
 export interface FeatureBadge {
   key: string;
@@ -39,7 +39,13 @@ export type ZoneKind =
   | 'liquidation'
   | 'acquisition'
   | 'endgame'
-  | 'ignore-one-sale';
+  | 'ignore-one-sale'
+  | 'par-green'
+  | 'par-brown'
+  | 'blue'
+  | 'repar'
+  | 'ignore-one'
+  | 'ignore-two';
 
 /** Long names and engine one-letter tokens both resolve. */
 const ZONE_ALIASES: Record<string, ZoneKind> = {
@@ -57,6 +63,12 @@ const ZONE_ALIASES: Record<string, ZoneKind> = {
   ignore_one_sale: 'ignore-one-sale',
   'ignore-sale': 'ignore-one-sale',
   ignoresale: 'ignore-one-sale',
+  'par-green': 'par-green',
+  'par-brown': 'par-brown',
+  blue: 'blue',
+  repar: 'repar',
+  'ignore-one': 'ignore-one',
+  'ignore-two': 'ignore-two',
 };
 
 /** Normalize a raw zone token; unrecognised values stay neutral. */
@@ -73,6 +85,12 @@ const ZONE_LABELS: Record<Exclude<ZoneKind, ''>, string> = {
   acquisition: 'Acquisition',
   endgame: 'Endgame',
   'ignore-one-sale': 'Ignore one sale',
+  'par-green': 'Par from 6H',
+  'par-brown': 'Par from 10H',
+  blue: 'Blue zone from 16H',
+  repar: 'Par, unchartered only',
+  'ignore-one': 'First share sold: price stays',
+  'ignore-two': 'First two sold: price stays',
 };
 
 const ZONE_TITLES: Record<Exclude<ZoneKind, ''>, string> = {
@@ -83,6 +101,12 @@ const ZONE_TITLES: Record<Exclude<ZoneKind, ''>, string> = {
   acquisition: 'Acquisition cell',
   endgame: 'Game-ending cell — hitting this price ends the game',
   'ignore-one-sale': 'First share sold here does not move the price',
+  'par-green': 'Companies can par here from phase 6H',
+  'par-brown': 'Companies can par here from phase 10H',
+  blue: 'Prices can only enter these cells from phase 16H',
+  repar: 'Only unchartered companies can par here',
+  'ignore-one': 'The first share sold here does not move the price, unless the president sells',
+  'ignore-two': 'The first two shares sold here do not move the price, unless the president sells',
 };
 
 export function zoneLabel(zone: ZoneKind): string {
@@ -91,6 +115,117 @@ export function zoneLabel(zone: ZoneKind): string {
 
 export function zoneTitle(zone: ZoneKind): string {
   return zone ? ZONE_TITLES[zone] : '';
+}
+
+// --- 1849 and 1862 ----------------------------------------------------------
+
+/** 1849 phases, in order. */
+const PHASES = ['4H', '6H', '8H', '10H', '12H', '16H'];
+
+/** The phase, or that the LNER has formed; '' when the game has neither. */
+export function stageLabel(state: GameState | null | undefined): string {
+  if (state?.gameVariant === '1849' && state.phase) return `Phase ${state.phase}`;
+  if (state?.gameVariant === '1862' && state.lnerFormed) return 'LNER formed';
+  return '';
+}
+
+export function stageTitle(state: GameState | null | undefined): string {
+  if (state?.gameVariant === '1862') {
+    return 'The LNER has formed: selling no longer moves prices, and the game ends after operating round 3 of this set';
+  }
+  return 'Current phase';
+}
+
+/** A 1849 bond arrives as the company's one loan; its amounts are fixed. */
+export const BOND = { value: 500, interest: 50, perShare: 100 };
+
+export function hasBond(state: GameState | null | undefined, company: Company): boolean {
+  return state?.gameVariant === '1849' && (company.loans ?? 0) > 0;
+}
+
+/** Who holds the last 20% certificate; '' while the company still has it. */
+export function lastCertHolder(company: Company): string {
+  if (!company.lastCert || company.lastCert === company.name) return '';
+  return company.lastCert === 'POOL' ? 'bank pool' : company.lastCert;
+}
+
+/** How a market zone looks on the 1849 and 1862 boards. */
+export interface ZoneNote {
+  /** Short text in the cell and in the legend, so color is never the only sign. */
+  mark: string;
+  label: string;
+  /** Not open in the current phase. */
+  closed?: boolean;
+}
+
+export function zoneNotes(
+  state: GameState | null | undefined
+): Partial<Record<ZoneKind, ZoneNote>> {
+  const close: ZoneNote = { mark: '✕', label: 'Company closes' };
+  const endgame: ZoneNote = { mark: 'END', label: 'Ends the game' };
+  if (state?.gameVariant === '1849') {
+    const now = PHASES.indexOf(state.phase ?? '');
+    const from = (phase: string, what: string, openMark: string): ZoneNote =>
+      now >= PHASES.indexOf(phase)
+        ? { mark: openMark, label: `${what}, ${phase}: open` }
+        : { mark: phase, label: `${what}, ${phase}: not yet`, closed: true };
+    return {
+      par: { mark: 'P', label: 'Par' },
+      'par-green': from('6H', 'Par', 'P'),
+      'par-brown': from('10H', 'Par', 'P'),
+      blue: from('16H', 'Blue zone', '16H'),
+      close,
+      endgame,
+    };
+  }
+  if (state?.gameVariant === '1862') {
+    return {
+      par: { mark: 'C', label: 'Par, any company' },
+      repar: { mark: 'U', label: ZONE_LABELS.repar },
+      'ignore-one': { mark: '•', label: ZONE_LABELS['ignore-one'] },
+      'ignore-two': { mark: '••', label: ZONE_LABELS['ignore-two'] },
+      close,
+      endgame,
+    };
+  }
+  return {};
+}
+
+const OPTION_BADGES: Record<string, { label: string; title: string }> = {
+  bonds: { label: 'Bonds', title: 'From phase 8H each company may issue one bond of L.500' },
+  tokens: { label: 'Station tokens', title: 'From phase 6H a company may buy a station token from another company' },
+  electric: { label: 'E-trains', title: 'From phase 12H each company may buy one E-token' },
+  fivecorps: { label: 'Five companies', title: 'Four players use only five companies' },
+  lateift: { label: 'IFT later', title: 'IFT is never among the first three companies to start' },
+};
+
+/** The 1849 optional rules that are on. */
+export function buildOptionBadges(state: GameState | null | undefined): FeatureBadge[] {
+  if (state?.gameVariant !== '1849') return [];
+  return Object.entries(OPTION_BADGES)
+    .filter(([key]) => state.options?.[key])
+    .map(([key, badge]) => ({ key, ...badge }));
+}
+
+export interface StartSlot {
+  name: string;
+  status: 'started' | 'next' | 'later';
+}
+
+/** The 1849 company order; empty once every company has started. */
+export function startOrder(state: GameState | null | undefined): StartSlot[] {
+  if (state?.gameVariant !== '1849') return [];
+  let nextFound = false;
+  const slots = (state.startOrder ?? []).map((name): StartSlot => {
+    const company = state.companies?.[name];
+    if (company && (company.par ?? 0) > 0 && company.status !== 'LIQUIDATED') {
+      return { name, status: 'started' };
+    }
+    const status = nextFound ? 'later' : 'next';
+    nextFound = true;
+    return { name, status };
+  });
+  return nextFound ? slots : [];
 }
 
 // --- Currency -------------------------------------------------------------
@@ -225,6 +360,20 @@ export function certRuleInfo(profile: RulesProfile | null | undefined): CertRule
         'Certificates held / 1846 limit — the limit depends on the number of corporations in play and the player count',
     };
   }
+  if (variant === '1849') {
+    return {
+      badge: 'by count',
+      title:
+        'Certificates held / limit — 12 with 3 players, 11 with 4 (9 when four players use five companies), 9 with 5; privates count, 20% certificates count once',
+    };
+  }
+  if (variant === '1862') {
+    return {
+      badge: 'by count',
+      title:
+        'Certificates held / limit — 25, 18, 13, 11, 10, 9 or 8 with 2 to 8 players; the 30% director certificate counts once; the limit changes when the LNER forms',
+    };
+  }
   if (rule === 'table') {
     return {
       badge: 'by count',
@@ -240,21 +389,60 @@ export function certRuleInfo(profile: RulesProfile | null | undefined): CertRule
   return null;
 }
 
+/**
+ * Fallback percentages for older servers that predate the summary's
+ * `floatPercent` field. New payloads always take the backend value.
+ */
+const LEGACY_FLOAT_PERCENT: Record<string, number> = {
+  '1830': 60,
+  '1846': 20,
+  '1849': 20,
+  '1862': 50,
+  '1889 Shikkoku': 50,
+};
+
+type RulesProfileWithFloatPercent = RulesProfile & { floatPercent?: number };
+
 function floatFact(profile: RulesProfile): RuleFact | null {
+  const embedded = (profile as RulesProfileWithFloatPercent).floatPercent;
+  const percent =
+    profile.variant === '18USA'
+      ? 0 // 18USA floats on the president's certificate, not a raw percentage
+      : typeof embedded === 'number' && embedded > 0
+        ? embedded
+        : (LEGACY_FLOAT_PERCENT[profile.variant ?? ''] ?? 0);
+  const floats = percent
+    ? `the company floats at ${percent}% sold`
+    : profile.variant === '18USA'
+      ? "the company floats when the president's certificate is bought"
+      : 'the company floats';
+  const label = percent ? `Floats at ${percent}%` : 'Floats';
+  if (profile.variant === '1849') {
+    return {
+      key: 'float',
+      label,
+      title: `Incremental capitalization — ${floats}; it is paid for its shares as they are bought`,
+    };
+  }
+  if (profile.variant === '1862') {
+    return {
+      key: 'float',
+      label,
+      title: `Chartered: ${floats} and the bank pays it 10× par. Unchartered: ${floats} and is paid for its shares as they are bought`,
+    };
+  }
   switch ((profile.floatMode ?? '').toLowerCase()) {
     case 'full':
       return {
         key: 'float',
         label: 'Full cap',
-        title:
-          'Full capitalization — the company floats at 60% sold and its treasury receives 10× par',
+        title: `Full capitalization — ${floats} and its treasury receives 10× par`,
       };
     case 'incremental':
       return {
         key: 'float',
         label: 'Incremental cap',
-        title:
-          'Incremental capitalization — the company floats at 60% sold; treasury shares are issued as they are bought',
+        title: `Incremental capitalization — ${floats}; treasury shares are issued as they are bought`,
       };
     default:
       return null;
@@ -294,6 +482,13 @@ function certFact(profile: RulesProfile): RuleFact | null {
 }
 
 function presidencyFact(profile: RulesProfile): RuleFact | null {
+  if (profile.variant === '1862') {
+    return {
+      key: 'presidency',
+      label: '30% director cert',
+      title: 'The president holds a 30% director certificate; without a holder of 30% the company is in receivership',
+    };
+  }
   switch ((profile.presidentRule ?? '').toLowerCase()) {
     case '60-security':
     case '60%-secure':

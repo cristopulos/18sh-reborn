@@ -18,19 +18,36 @@
   } = $props();
 
   let newest = $derived(def.trains.findIndex((t) => t.name === board.newest));
+  const isObsolete = (t: { obsolete?: string }) =>
+    !!t.obsolete && newest >= def.trains.findIndex((o) => o.name === t.obsolete);
   let usable = $derived(
-    def.trains.filter((t) => !t.car && (!t.rusts || newest < def.trains.findIndex((o) => o.name === t.rusts)))
+    def.trains.filter(
+      (t) => !t.car && (!t.rusts || newest < def.trains.findIndex((o) => o.name === t.rusts)) && !isObsolete(t)
+    )
   );
   const kind = (name: string) => def.trains.find((t) => t.name === name);
   const isUsable = (name: string) => usable.some((t) => t.name === name);
   let owned = $derived(
-    (board.trains[company] ?? []).filter((name) => isUsable(name) || kind(name)?.lingers || kind(name)?.car)
+    (board.trains[company] ?? []).filter(
+      (name) => isUsable(name) || kind(name)?.lingers || kind(name)?.car || (kind(name) && isObsolete(kind(name)!))
+    )
   );
   let cars = $derived(def.trains.filter((t) => t.car && !owned.includes(t.name)));
   const powerNames: Record<string, string> = {
-    P17: 'Great Northern', P19: 'Union Switch', P30: 'Double Heading',
+    P17: 'Great Northern', P19: 'Union Switch', P30: 'Double Heading', MAIL: 'Mail Contract',
+    LONDON: 'London rail link',
   };
-  const place = (coord: string) => def.hexes.find((h) => h.coord === coord)?.name ?? coord;
+  const groupNames: Record<string, string> = {
+    North0: 'North', North1: 'North', North: 'North', NorthEast: 'North East',
+    East: 'East', Denmark: 'Denmark', Holland: 'Holland', Midlands: 'Midlands',
+    West: 'The West', London: 'London',
+  };
+  const place = (coord: string) => {
+    const hex = def.hexes.find((h) => h.coord === coord);
+    if (!hex) return coord;
+    if (hex.name) return hex.name;
+    return def.jointRoutes && hex.group ? (groupNames[hex.group] ?? hex.group) : coord;
+  };
 </script>
 
 <section class="sheet" aria-label="Best routes">
@@ -93,17 +110,26 @@
             <strong>{route.train}</strong>
             {#if route.stops.length}
               <strong>{money(route.value)}</strong>
+              {#if route.subsidy}<em>{money(route.subsidy)} subsidy (treasury)</em>{/if}
               <span>{route.stops.map(place).join(' – ')}</span>
               {#if route.pullman}<em>with Pullman</em>{/if}
               {#if route.skips}<em>skips {place(route.skips)}</em>{/if}
               {#if route.extra}<em>one extra stop</em>{/if}
+              {#if route.mail}<em>Mail Contract</em>{/if}
             {:else}
               <span>no route</span>
             {/if}
           </li>
         {/each}
       </ol>
-      <p data-testid="total"><strong>Total {money(routes.total)}</strong></p>
+      <p data-testid="total">
+        <strong>Total {money(routes.total)}</strong>
+        {#if def.jointRoutes || routes.subsidy !== undefined || routes.revenue !== undefined}
+          <span class="split">
+            Revenue {money(routes.revenue ?? routes.total - (routes.subsidy ?? 0))} · Subsidy {money(routes.subsidy ?? 0)}
+          </span>
+        {/if}
+      </p>
       {#if !routes.proven}<p class="warning">Time ran out: a better combination may exist.</p>{/if}
     {/if}
   {/if}
@@ -139,4 +165,5 @@
   .swatch { width: 1.5rem; height: 0.5rem; border-radius: 0.25rem; }
   p { margin: 0; }
   .warning { color: #8a5a00; }
+  .split { margin-left: 0.75rem; }
 </style>

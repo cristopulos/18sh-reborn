@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"math/bits"
 	"math/rand"
 	"slices"
 	"strconv"
@@ -19,11 +20,14 @@ func randomBoard(r *rand.Rand, def *Def, colors []string, stations int) *Board {
 	left := map[string]int{}
 	for _, tile := range def.Tiles {
 		left[tile.ID] = tile.Count
+		if left[tile.ID] == 0 {
+			left[tile.ID] = 99 // unlimited
+		}
 	}
 	for range 3 {
 		for _, i := range r.Perm(len(def.Hexes)) {
 			hex := &def.Hexes[i]
-			if hex.Tile.Color == "gray" || hex.Tile.Color == "red" {
+			if hex.Tile.Color == "gray" || hex.Tile.Color == "red" || hex.Tile.Color == "blue" {
 				continue
 			}
 			best, score := Placed{}, 0
@@ -59,17 +63,43 @@ func randomBoard(r *rand.Rand, def *Def, colors []string, stations int) *Board {
 		}
 	}
 	companies := []string{"AR", "IR", "SR", "KO", "TR", "KU", "UR"}
+	if _, ok := def.Homes["AR"]; !ok {
+		companies = companies[:0]
+		for name, home := range def.Homes {
+			if home != "" {
+				companies = append(companies, name)
+			}
+		}
+		slices.Sort(companies)
+	}
 	for range stations {
 		hex := &def.Hexes[r.Intn(len(def.Hexes))]
-		if hex.Tile.Kind == "city" {
-			_ = b.setToken(def, hex, companies[r.Intn(7)], true, false)
+		if hex.Tile.Kind == "city" && len(companies) > 0 {
+			_ = b.setToken(def, hex, companies[r.Intn(len(companies))], true, 0)
 		}
 	}
 	return b
 }
 
+// stopsOf lists a tile's stops without using the solver's helpers.
+func stopsOf(tile Tile) []TileStop {
+	return append([]TileStop{{Kind: tile.Kind, Revenue: tile.Revenue, Slots: tile.Slots, Edges: tile.Edges, Narrow: tile.Narrow, Dual: tile.Dual, Group: tile.Group}}, tile.More...)
+}
+
+func stopKey(coord string, slot int) string {
+	if slot == 0 {
+		return coord
+	}
+	return coord + "/" + strconv.Itoa(slot+1)
+}
+
 func hasExit(tile Tile, edge int) bool {
-	return slices.Contains(tile.Edges, edge) || slices.Contains(tile.Second, edge) || slices.ContainsFunc(tile.Paths, func(p [2]int) bool { return p[0] == edge || p[1] == edge })
+	for _, st := range stopsOf(tile) {
+		if slices.Contains(st.Edges, edge) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(tile.Paths, func(p [2]int) bool { return p[0] == edge || p[1] == edge })
 }
 
 // TestRoutesOnSmallMap checks totals worked out by hand on the line
@@ -226,25 +256,237 @@ func addWalkValues(dst *[4]int, revenue string, extra int) {
 	}
 }
 
+// testStopInfo is a visited stop as the brute force sees it, without the
+// solver's helpers.
+type testStopInfo struct {
+	coord        string
+	slot         int
+	kind         string
+	revenue      string
+	extra        int
+	station      bool
+	east, west   bool
+	ew           int
+	double, port bool
+}
+
+type testLinkInfo struct {
+	edges int
+	gauge uint8
+}
+
+func testEdgeGauge(tile Tile, slot, edge int) uint8 {
+	st := stopsOf(tile)[slot]
+	if slices.Contains(st.Narrow, edge) {
+		return gaugeNarrow
+	}
+	if slices.Contains(st.Dual, edge) {
+		return gaugeDual
+	}
+	return gaugeBroad
+}
+
+func testPathGauge(tile Tile, a, b int) uint8 {
+	pair := func(p [2]int) bool { return p[0] == a && p[1] == b || p[0] == b && p[1] == a }
+	for _, p := range tile.NarrowPaths {
+		if pair(p) {
+			return gaugeNarrow
+		}
+	}
+	for _, p := range tile.DualPaths {
+		if pair(p) {
+			return gaugeDual
+		}
+	}
+	return gaugeBroad
+}
+
+// testGaugeKind turns accumulated gauge bits into one gauge, or 0 when broad
+// and narrow tracks meet away from a stop.
+func testGaugeKind(g uint8) uint8 {
+	broad, narrow := g&gaugeBroad != 0, g&gaugeNarrow != 0
+	if broad && narrow {
+		return 0
+	}
+	if narrow {
+		return gaugeNarrow
+	}
+	if broad {
+		return gaugeBroad
+	}
+	return gaugeDual
+}
+
+// specialRoutes reports whether a map has rules the older maps lack: 1846's
+// east-west bonus and a/b trains, or 1849's distance and gauges.
+func specialRoutes(def *Def) bool {
+	if def.EdgeCost {
+		return true
+	}
+	return slices.ContainsFunc(def.Hexes, func(h Hex) bool { return h.EW > 0 })
+}
+
+// testRouteBase values a route under 1846/1849 rules on its own, checking
+// gauge, distance, ports, paid stops and east-west.
+func testRouteBase(b *Board, def *Def, train Train, w struct {
+	sides         map[string]bool
+	values, track [4]int
+	stops         int
+	places        []string
+	skipped       bool
+	infos         []testStopInfo
+	links         []testLinkInfo
+	linkGauge     uint8
+	linkEdges     int
+}) (int, bool) {
+	step := testValueStep(def, b.Newest, train.Name)
+	if def.EdgeCost {
+		dist := 0
+		for _, l := range w.links {
+			kind := testGaugeKind(l.gauge)
+			if kind == 0 {
+				return 0, false
+			}
+			if train.NoNarrow && kind == gaugeNarrow {
+				return 0, false
+			}
+			e := l.edges
+			if train.Double == "broad" && kind == gaugeBroad || train.Double == "narrow" && kind == gaugeNarrow {
+				e *= 2
+			}
+			dist += e
+		}
+		if train.Distance > 0 && dist > train.Distance {
+			return 0, false
+		}
+		hasPort := false
+		for _, inf := range w.infos {
+			if inf.port {
+				hasPort = true
+			}
+		}
+		if hasPort && len(w.infos) < 3 {
+			return 0, false
+		}
+	}
+	stopValue := func(inf testStopInfo) int {
+		base := testStopValue(def, b, train.Name, inf.revenue)
+		if train.DoubleStops && inf.double {
+			return base*2 + inf.extra
+		}
+		return base + inf.extra
+	}
+	if train.Pay > 0 {
+		n := len(w.infos)
+		if train.Visit > 0 && n > train.Visit {
+			return 0, false
+		}
+		best := -1
+		for mask := 1; mask < 1<<n; mask++ {
+			if bits.OnesCount(uint(mask)) > train.Pay {
+				continue
+			}
+			own, east, west := false, false, false
+			val, ew := 0, 0
+			for bit := 0; bit < n; bit++ {
+				if mask&(1<<bit) == 0 {
+					continue
+				}
+				inf := w.infos[bit]
+				val += stopValue(inf)
+				if inf.station {
+					own = true
+				}
+				if inf.east && !east {
+					east = true
+					ew += inf.ew
+				}
+				if inf.west && !west {
+					west = true
+					ew += inf.ew
+				}
+			}
+			if !own {
+				continue
+			}
+			if east && west {
+				val += ew
+			}
+			best = max(best, val)
+		}
+		if best < 0 {
+			return 0, false
+		}
+		return best + w.track[step], true
+	}
+	val := w.track[step]
+	east, west := false, false
+	ew := 0
+	for _, inf := range w.infos {
+		val += stopValue(inf)
+		if inf.east && !east {
+			east = true
+			ew += inf.ew
+		}
+		if inf.west && !west {
+			west = true
+			ew += inf.ew
+		}
+	}
+	if east && west {
+		val += ew
+	}
+	return val, true
+}
+
 // bruteForce tries every combination of every route, walking hex by hex
 // without the solver's shortcuts. All companies are taken to have their homes.
+func testClosed(def *Def, coord string, edge int) bool {
+	if h := def.Hex(coord); h != nil && slices.Contains(h.Closed, edge) {
+		return true
+	}
+	if h := def.Hex(def.neighbor(coord, edge)); h != nil && slices.Contains(h.Closed, (edge+3)%6) {
+		return true
+	}
+	return false
+}
+
 func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 	type walk struct {
-		sides   map[string]bool
-		values  [4]int // stop revenue by off-board phase step
-		stops   int
-		places  []string // hexes that count, not a skipped one
-		skipped bool
+		sides     map[string]bool
+		values    [4]int // stop revenue by off-board phase step
+		track     [4]int // bonuses earned on plain track between stops
+		stops     int
+		places    []string // hexes that count, not a skipped one
+		skipped   bool
+		infos     []testStopInfo
+		links     []testLinkInfo
+		linkGauge uint8
+		linkEdges int
 	}
 	side := func(coord string, edge int) string {
 		return min(coord+" "+def.neighbor(coord, edge), def.neighbor(coord, edge)+" "+coord)
 	}
 	tokens := func(coord string) (sum int) {
+		newest := Train{}
+		for _, t := range def.Trains {
+			if t.Name == b.Newest {
+				newest = t
+			}
+		}
+		if newest.EndsBonuses {
+			return 0
+		}
 		for _, bonus := range b.Bonuses[coord] {
 			if bonus.Company == "" || bonus.Company == company {
-				sum += map[string]int{"10": 10, "20": 20, "10/20": 10}[bonus.Value]
-				if bonus.Value == "10/20" && slices.Contains([]string{"5", "6", "7", "8"}, b.Newest) {
+				if bonus.Value == "10/20" {
 					sum += 10
+					if slices.Contains([]string{"5", "6", "7", "8"}, b.Newest) {
+						sum += 10
+					}
+				} else {
+					v, _ := strconv.Atoi(bonus.Value)
+					sum += v
 				}
 			}
 		}
@@ -253,41 +495,66 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 	canSkip := slices.Contains(powers, UnionSwitch)
 
 	var all []walk
-	var from func(coord string, second bool, w walk, visited []string, own bool)
+	var from func(coord string, slot int, w walk, visited []string, own bool)
 	var move func(at string, edge int, w walk, visited []string, own bool)
-	from = func(coord string, second bool, w walk, visited []string, own bool) {
+	from = func(coord string, slot int, w walk, visited []string, own bool) {
 		tile := b.tileOn(def, def.Hex(coord))
-		edges, slots, stations := tile.Edges, tile.Slots, slices.Clone(b.Tokens[coord])
-		if second {
-			edges, slots, stations = tile.Second, 1, b.Tokens[coord+"/2"]
-		} else if len(tile.Second) == 0 {
-			stations = append(stations, b.Tokens[coord+"/2"]...)
+		st := stopsOf(tile)[slot]
+		if len(w.infos) > 0 {
+			w.links = append(slices.Clone(w.links), testLinkInfo{w.linkEdges, w.linkGauge})
+		}
+		w.linkGauge, w.linkEdges = 0, 0
+		edges, slots, stations := st.Edges, st.Slots, slices.Clone(b.Tokens[stopKey(coord, slot)])
+		if slot == 0 && len(tile.More) == 0 {
+			for n := 1; n < 8; n++ {
+				stations = append(stations, b.Tokens[stopKey(coord, n)]...)
+			}
+		}
+		if st.Kind == "city" && slots == 0 {
+			slots = 1
 		}
 		for name, home := range def.Homes {
-			if home == coord {
+			hs := 0
+			if def.HomeStop != nil {
+				hs = def.HomeStop[name]
+			}
+			if home == coord && hs == slot {
 				stations = append(stations, name)
 			}
 		}
-		mine := tile.Kind == "city" && slices.Contains(stations, company)
+		mine := st.Kind == "city" && slices.Contains(stations, company)
 		extra := tokens(coord)
 		if tile.Label == "C.T." && !mine {
 			extra -= 10
 		}
-		addWalkValues(&w.values, tile.Revenue, extra)
+		hex := def.Hex(coord)
+		info := testStopInfo{coord: coord, slot: slot, kind: st.Kind, revenue: st.Revenue, extra: extra, station: mine}
+		if hex != nil {
+			info.east, info.west, info.ew = hex.Group == "E", tile.Label == "W", hex.EW
+			info.double, info.port = hex.Double, hex.Port
+		}
+		w.infos = append(slices.Clone(w.infos), info)
+		addWalkValues(&w.values, st.Revenue, extra)
 		w.stops++
 		w.places = append(slices.Clone(w.places), coord)
 		own = own || mine
 		if w.stops > 1 && own {
 			all = append(all, w)
 		}
-		if w.stops > 1 && (tile.Kind == "offboard" || tile.Kind == "city" && !mine && len(stations) >= slots) {
+		if w.stops > 1 && (st.Kind == "offboard" || st.Kind == "city" && !mine && len(stations) >= slots) {
 			return
 		}
 		for _, edge := range edges {
-			move(coord, edge, w, visited, own)
+			next := w
+			next.linkGauge = testEdgeGauge(tile, slot, edge)
+			next.linkEdges = 0
+			move(coord, edge, next, visited, own)
 		}
 	}
 	move = func(at string, edge int, w walk, visited []string, own bool) {
+		if testClosed(def, at, edge) {
+			return
+		}
 		next, in, key := def.neighbor(at, edge), (edge+3)%6, side(at, edge)
 		hex := def.Hex(next)
 		if hex == nil || slices.Contains(visited, next) {
@@ -299,52 +566,64 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 			crossed[k] = true
 		}
 		w.sides = crossed
+		w.linkEdges++
 		there := b.tileOn(def, hex)
-		for i, edges := range [][]int{there.Edges, there.Second} {
-			if !slices.Contains(edges, in) {
+		matched := false
+		for i, st := range stopsOf(there) {
+			if !slices.Contains(st.Edges, in) {
 				continue
 			}
-			from(next, i == 1, w, visited, own)
-			if canSkip && !w.skipped && there.Kind != "offboard" {
+			matched = true
+			inside := w
+			inside.linkGauge |= testEdgeGauge(there, i, in)
+			from(next, i, inside, visited, own)
+			if canSkip && !w.skipped && st.Kind != "offboard" {
 				past := w
 				past.skipped = true
-				for _, out := range edges {
+				for _, out := range st.Edges {
 					if out != in {
 						move(next, out, past, visited, own)
 					}
 				}
 			}
 		}
-		w.places = append(slices.Clone(w.places), next)
-		extra := tokens(next)
-		if there.Label == "R.J." {
-			extra += 10
-		}
-		addWalkValues(&w.values, "", extra)
-		for _, p := range there.Paths {
-			if p[0] == in {
-				move(next, p[1], w, visited, own)
+		if !matched {
+			w.places = append(slices.Clone(w.places), next)
+			extra := tokens(next)
+			if there.Label == "R.J." {
+				extra += 10
 			}
-			if p[1] == in {
-				move(next, p[0], w, visited, own)
+			addWalkValues(&w.values, "", extra)
+			addWalkValues(&w.track, "", extra)
+			for _, p := range there.Paths {
+				if p[0] == in {
+					goOn := w
+					goOn.linkGauge |= testPathGauge(there, p[0], p[1])
+					move(next, p[1], goOn, visited, own)
+				}
+				if p[1] == in {
+					goOn := w
+					goOn.linkGauge |= testPathGauge(there, p[0], p[1])
+					move(next, p[0], goOn, visited, own)
+				}
 			}
 		}
 	}
 	for _, hex := range def.Hexes {
 		tile := b.tileOn(def, &hex)
-		if len(tile.Edges) > 0 {
-			from(hex.Coord, false, walk{}, place(def, &hex), false)
-		}
-		if len(tile.Second) > 0 {
-			from(hex.Coord, true, walk{}, place(def, &hex), false)
+		for slot, st := range stopsOf(tile) {
+			if len(st.Edges) > 0 {
+				from(hex.Coord, slot, walk{}, place(def, &hex), false)
+			}
 		}
 	}
 
 	trains := b.Running(def, company)
 	best := 0
-	// helps left: Pullman, Union Switch, Great Northern, Double Heading
-	var assign func(i int, used map[string]bool, total, south int, left [4]bool)
-	assign = func(i int, used map[string]bool, total, south int, left [4]bool) {
+	// helps left: Pullman, Union Switch, Great Northern, Double Heading, Mail
+	special := specialRoutes(def)
+	var assign func(i int, used map[string]bool, total, south int, left [5]bool)
+	assign = func(i int, used map[string]bool, total, south int, left [5]bool) {
 		best = max(best, total)
 		if i == len(trains) {
 			return
@@ -359,7 +638,7 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 				}
 				after[1] = false
 			}
-			if w.stops > trains[i].reach() {
+			if !def.EdgeCost && w.stops > trains[i].reach() {
 				if !left[3] || trains[i].Rusts == "" || w.stops > trains[i].reach()+1 {
 					continue
 				}
@@ -389,26 +668,45 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 					north = 60
 				}
 			}
+			base := 0
+			if special {
+				v, ok := testRouteBase(b, def, trains[i], w)
+				if !ok {
+					continue
+				}
+				base = v
+			} else {
+				base = w.values[testValueStep(def, b.Newest, trains[i].Name)]
+			}
 			for _, pullman := range []bool{false, true} {
 				for _, line := range []bool{false, true} {
 					if pullman && !left[0] || line && (!left[2] || north == 0) {
 						continue
 					}
-					value, rest := w.values[testValueStep(def, b.Newest, trains[i].Name)], after
-					if pullman {
-						value += 20 * w.stops
-						rest[0] = false
+					for _, mail := range []bool{false, true} {
+						if mail && !left[4] {
+							continue
+						}
+						value, rest := base, after
+						if pullman {
+							value += 20 * w.stops
+							rest[0] = false
+						}
+						if line {
+							value += north
+							rest[2] = false
+						}
+						if mail {
+							value += 10 * w.stops
+							rest[4] = false
+						}
+						assign(i+1, together, total+value, ends, rest)
 					}
-					if line {
-						value += north
-						rest[2] = false
-					}
-					assign(i+1, together, total+value, ends, rest)
 				}
 			}
 		}
 	}
-	assign(0, nil, 0, 0, [4]bool{slices.Contains(b.Trains[company], "P"), canSkip, slices.Contains(powers, GreatNorthern), slices.Contains(powers, DoubleHeading)})
+	assign(0, nil, 0, 0, [5]bool{slices.Contains(b.Trains[company], "P"), canSkip, slices.Contains(powers, GreatNorthern), slices.Contains(powers, DoubleHeading), slices.Contains(powers, MailContract)})
 	return best
 }
 
@@ -449,7 +747,7 @@ func checkRoutes(t *testing.T, b *Board, def *Def, got Routes) {
 			tile := b.tileOn(def, def.Hex(coord))
 			value += testStopValue(def, b, route.Train, tile.Revenue)
 		}
-		helped := route.Pullman || route.Skips != "" || len(b.Bonuses)+len(b.Powers) > 0
+		helped := route.Pullman || route.Skips != "" || len(b.Bonuses)+len(b.Powers) > 0 || specialRoutes(def)
 		if value != route.Value && !helped {
 			t.Errorf("%v is worth %d, not %d", route.Stops, value, route.Value)
 		}
@@ -467,7 +765,7 @@ func checkRoutes(t *testing.T, b *Board, def *Def, got Routes) {
 			}
 			if s.From == Stop || s.To == Stop {
 				ends++
-				if !slices.Contains(slices.Concat(tile.Edges, tile.Second), max(s.From, s.To)) {
+				if !hasExit(tile, max(s.From, s.To)) {
 					t.Errorf("no track for %+v", s)
 				}
 			} else if s.Hex != route.Skips && !slices.Contains(tile.Paths, [2]int{s.From, s.To}) && !slices.Contains(tile.Paths, [2]int{s.To, s.From}) {

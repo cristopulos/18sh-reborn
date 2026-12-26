@@ -36,17 +36,40 @@ func (m *LinearMarket) BuildLayout() *MarketLayout {
 	row := make([]MarketCellPayload, len(m.Cells))
 	for i, cell := range m.Cells {
 		zone := ""
-		switch {
-		case cell.Safe:
-			// Safe-par cells are par-able too (auction path); keep their
-			// informational marker, matching 18xx.games' rendering.
-			zone = "safe"
-		case cell.Par:
-			zone = "par"
-		case cell.Liquidation:
-			zone = m.CloseZone
-		case cell.Acquisition:
-			zone = "acquisition"
+		if len(m.Zones) == len(m.Cells) {
+			// Explicit zone table (1862): repar, ignore-one/two, close, endgame.
+			z := m.Zones[i]
+			switch {
+			case z.Endgame:
+				zone = "endgame"
+			case z.Close:
+				zone = "close"
+			case z.Par:
+				zone = "par"
+			case z.Repar:
+				zone = "repar"
+			case z.IgnoreOne:
+				zone = "ignore-one"
+			case z.IgnoreTwo:
+				zone = "ignore-two"
+			case z.SafePar:
+				zone = "safe"
+			case z.Acquisition:
+				zone = "acquisition"
+			}
+		} else {
+			switch {
+			case cell.Safe:
+				// Safe-par cells are par-able too (auction path); keep their
+				// informational marker, matching 18xx.games' rendering.
+				zone = "safe"
+			case cell.Par:
+				zone = "par"
+			case cell.Liquidation:
+				zone = m.CloseZone
+			case cell.Acquisition:
+				zone = "acquisition"
+			}
 		}
 		row[i] = MarketCellPayload{Value: cell.Value, Zone: zone}
 	}
@@ -62,7 +85,7 @@ func (g *GridMarket) BuildLayout() *MarketLayout {
 	for r, cells := range g.Rows {
 		rows[r] = make([]MarketCellPayload, len(cells))
 		for c, cell := range cells {
-			if cell.Value == 0 {
+			if cell.Value == 0 && !cell.Zones.Close {
 				continue
 			}
 			zone := ""
@@ -73,6 +96,12 @@ func (g *GridMarket) BuildLayout() *MarketLayout {
 				zone = "close"
 			case cell.Zones.Par:
 				zone = "par"
+			case cell.Zones.ParGreen:
+				zone = "par-green"
+			case cell.Zones.ParBrown:
+				zone = "par-brown"
+			case cell.Zones.Blue:
+				zone = "blue"
 			case cell.Zones.SafePar:
 				zone = "safe"
 			}

@@ -117,11 +117,14 @@ func TestUnfloatedColoredCompaniesEmptyCases(t *testing.T) {
 		t.Errorf("map-less variant must return no candidates, got %v", tickers(got))
 	}
 
-	state := coloredState("1849")
-	for _, ticker := range []string{"AFG", "ATA", "CTL", "IFT", "RCS", "SFA"} {
+	state := coloredState("1862")
+	for _, ticker := range []string{
+		"LH", "NB", "WVR", "YN", "LE", "ESR", "LD", "ECR", "EUR", "ENR",
+		"FDR", "NGC", "EH", "WSTI", "NS", "IB", "NE", "WF", "WNR", "SVR",
+	} {
 		state.AddCompany(&entity.Company{Name: ticker, ShareSize: 10})
 	}
-	if got := UnfloatedColoredCompanies("1849", state); len(got) != 0 {
+	if got := UnfloatedColoredCompanies("1862", state); len(got) != 0 {
 		t.Errorf("all-floated variant must return no candidates, got %v", tickers(got))
 	}
 }

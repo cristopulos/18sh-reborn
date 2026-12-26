@@ -46,6 +46,24 @@ const (
 	// Player rotation order for the stock round.
 	CmdSetTurnOrder CommandType = "set_turn_order" // order <p1> <p2> ...
 	CmdPass         CommandType = "pass"           // <player> pass (stock round)
+	// 1849 engine commands.
+	CmdSetPhase          CommandType = "set_phase"           // phase 6H
+	CmdCorpOrder         CommandType = "corp_order"          // corporder AFG ... | corporder random
+	CmdSetOption         CommandType = "set_option"          // option bonds on|off
+	CmdIssueShares       CommandType = "issue_shares"        // <CO> issue <n>
+	CmdRedeemShares      CommandType = "redeem_shares"       // <CO> redeem <n>
+	CmdBuyPrivateCompany CommandType = "buy_private_company" // <CO> buy <private> <price>
+	CmdBuyToken          CommandType = "buy_token"           // <CO> buys token <CO> <price>
+	CmdEToken            CommandType = "e_token"             // <CO> etoken
+	CmdBankrupt          CommandType = "bankrupt"            // bankrupt <CO>
+	CmdRescue            CommandType = "rescue"              // <player> rescue
+	CmdLastCert          CommandType = "last_cert"           // lastcert <CO> <holder>
+	// 1862 engine commands.
+	CmdTokens    CommandType = "tokens"    // <CO> tokens <n>
+	CmdTrainless CommandType = "trainless" // <CO> trainless
+	CmdHudson    CommandType = "hudson"    // <CO> hudson <revenue>
+	CmdRefinance CommandType = "refinance" // <CO> refinance
+	CmdLNER      CommandType = "lner"      // lner
 	// CmdInvalid is a recognised command with a malformed argument; it carries
 	// the reason in Params["error"] and is always rejected.
 	CmdInvalid CommandType = "invalid"

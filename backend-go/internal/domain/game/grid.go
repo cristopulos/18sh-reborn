@@ -33,6 +33,22 @@ type CellZones struct {
 	// Endgame marks an `e` cell: a corporation's price landing here triggers
 	// the endgame (the variant's EndgameTiming decides when the game stops).
 	Endgame bool
+	// ParGreen marks an `x` cell (1849: par from phase 6H), ParBrown a `z`
+	// cell (1849: par from phase 10H).
+	ParGreen bool
+	ParBrown bool
+	// Blue marks a `u` cell (1849: the blue zone, only entered from phase 16H).
+	Blue bool
+	// RightUpBeforeBlue marks an 1849 cell (218, 240, 276) whose right move
+	// steps up instead while the blue zone is still closed.
+	RightUpBeforeBlue bool
+	// Repar marks an 1862 `r` cell: legal for an unchartered par (together
+	// with the `p` cells).
+	Repar bool
+	// IgnoreOne / IgnoreTwo mark 1862 `i` / `j` cells: a non-president sale
+	// ignores the first one / two shares when moving the price.
+	IgnoreOne bool
+	IgnoreTwo bool
 }
 
 // GridCell is one cell of a two-dimensional market. Value 0 means the cell
@@ -156,7 +172,10 @@ func (g *GridMarket) exists(row, col int) bool {
 	if col < 0 || col >= len(g.Rows[row]) {
 		return false
 	}
-	return g.Rows[row][col].Value > 0
+	cell := g.Rows[row][col]
+	// Value 0 marks padding, except the printed close cell (1849 `0c`), which
+	// is a real destination.
+	return cell.Value > 0 || cell.Zones.Close
 }
 
 // CellAt returns the cell at a grid position (zero value = no cell).

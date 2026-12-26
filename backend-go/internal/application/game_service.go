@@ -151,7 +151,25 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 		return game.NewResult(false, "The game is over — only undo is available", false)
 	}
 
+	// 1849: snapshot before the command so a command that would break the
+	// last-certificate invariant can be refused with no state change.
+	var before1849 *game.State
+	if gs.rules().LastCertificate && cmd.Type != game.CmdUndo {
+		before1849 = gs.state.Clone()
+	}
 	result := gs.executeCommand(cmd)
+	if before1849 != nil && result.Success && result.StateChanged {
+		if problem := gs.state.LastCertProblem(); problem != "" {
+			gs.state = before1849
+			result = game.NewResult(false, "Refused — it would break the last certificate rules ("+problem+")", false)
+		}
+	}
+	if result.Success && result.StateChanged && gs.rules().Phases.Enabled && cmd.Type != game.CmdUndo {
+		gs.afterCommand1849(result)
+	}
+	if result.Success && result.StateChanged && gs.rules().Chartered.Enabled && cmd.Type != game.CmdUndo {
+		gs.afterCommand1862(result)
+	}
 	gs.useCurrency(result)
 	if result.Success && result.StateChanged {
 		result.Effects = append(result.Effects, gs.collectStationTokens()...)
@@ -226,6 +244,13 @@ func commandActor(cmd *game.Command, result *game.Result) string {
 	if result.Actor != "" {
 		return result.Actor
 	}
+	// Game-level commands have no acting player or company. Their params may
+	// carry a game identifier (option's `name`, phase, company order) that
+	// must not leak into the log's Actor column.
+	switch cmd.Type {
+	case game.CmdSetOption, game.CmdSetPhase, game.CmdCorpOrder:
+		return ""
+	}
 	for _, key := range []string{"buyer", "seller", "player", "entity", "from", "name", "company"} {
 		if v, ok := cmd.Params[key].(string); ok && v != "" {
 			return strings.ToUpper(v)
@@ -259,6 +284,19 @@ var companyTokenParams = map[game.CommandType][]string{
 	game.CmdPayDividends:   {"company"},
 	game.CmdPayRevenue:     {"company"},
 	game.CmdMerge:          {"absorbed", "survivor"},
+	// 1849 commands
+	game.CmdIssueShares:       {"company"},
+	game.CmdRedeemShares:      {"company"},
+	game.CmdBuyPrivateCompany: {"buyer"},
+	game.CmdBuyToken:          {"company", "target"},
+	game.CmdEToken:            {"company"},
+	game.CmdBankrupt:          {"company"},
+	game.CmdLastCert:          {"company"},
+	// 1862 commands
+	game.CmdTokens:    {"company"},
+	game.CmdTrainless: {"company"},
+	game.CmdHudson:    {"company"},
+	game.CmdRefinance: {"company"},
 }
 
 // mixedEntityTokenParams lists parameters that may name a player OR a
@@ -369,6 +407,12 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 	case game.CmdConvert:
 		return gs.convertCompany(cmd.Params)
 	case game.CmdMerge:
+		if gs.rules().Chartered.Enabled {
+			return gs.merge1862(cmd.Params)
+		}
+		if getBool(cmd.Params, "norun") {
+			return game.NewResult(false, "The norun keyword is only available in 1862", false)
+		}
 		return gs.mergeCompanies(cmd.Params)
 	case game.CmdTransferShares:
 		return gs.transferShares(cmd.Params)
@@ -405,6 +449,43 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.closeAllPrivates()
 	case game.CmdSetTurnOrder:
 		return gs.setTurnOrder(cmd.Params)
+	// 1849 engine commands
+	case game.CmdSetPhase:
+		return gs.setPhase1849(cmd.Params)
+	case game.CmdCorpOrder:
+		return gs.corporder(cmd.Params)
+	case game.CmdSetOption:
+		return gs.setOption(cmd.Params)
+	case game.CmdIssueShares:
+		return gs.issueShares(cmd.Params)
+	case game.CmdRedeemShares:
+		return gs.redeemShares(cmd.Params)
+	case game.CmdBuyPrivateCompany:
+		return gs.buyPrivateCompany(cmd.Params)
+	case game.CmdBuyToken:
+		return gs.buyToken(cmd.Params)
+	case game.CmdEToken:
+		return gs.buyEToken(cmd.Params)
+	case game.CmdBankrupt:
+		if gs.rules().Chartered.Enabled {
+			return gs.bankrupt1862(cmd.Params)
+		}
+		return gs.bankrupt1849(cmd.Params)
+	case game.CmdRescue:
+		return gs.rescue1849(cmd.Params)
+	case game.CmdLastCert:
+		return gs.lastCert1849(cmd.Params)
+	// 1862 engine commands
+	case game.CmdTokens:
+		return gs.tokens1862(cmd.Params)
+	case game.CmdTrainless:
+		return gs.trainless1862(cmd.Params)
+	case game.CmdHudson:
+		return gs.hudson1862(cmd.Params)
+	case game.CmdRefinance:
+		return gs.refinance1862(cmd.Params)
+	case game.CmdLNER:
+		return gs.lner1862(cmd.Params)
 	default:
 		return game.NewResult(false, "Unknown command", false)
 	}
@@ -481,10 +562,21 @@ func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result 
 
 	gs.state.RemovePlayer(name)
 
+	// 1862: the 30% presidency threshold replaces the generic holder refresh.
+	if gs.rules().Chartered.Enabled {
+		res := game.NewResult(true, fmt.Sprintf("Player %s removed", name), true)
+		res.Effects = gs.repairPresidencies1862(name)
+		return res
+	}
+
 	// POOL move: shares leaving a player can change presidencies.
 	var effects []string
 	for companyName := range gs.state.Companies {
 		effects = append(effects, gs.refreshCompanyHoldings(companyName)...)
+	}
+	if gs.rules().LastCertificate {
+		// 1849: a removed last-certificate holder hands the designation on.
+		gs.state.RepairLastCert()
 	}
 
 	res := game.NewResult(true, fmt.Sprintf("Player %s removed", name), true)
@@ -561,6 +653,18 @@ func (gs *GameService) companyNameTaken(name string) string {
 // shares and otherwise explains that floating is automatic.
 func (gs *GameService) floatCompanyMarket(name string, cash, shareSize int) *game.Result {
 	comp := gs.state.Companies[name]
+
+	// 1862: a corporation starts and floats with par (and the token choice at
+	// 50%), never through the tracker's float command.
+	if gs.rules().Chartered.Enabled {
+		return game.NewResult(false, fmt.Sprintf("%s starts and floats with par — use: %s par <price> <president> [unchartered]", name, name), false)
+	}
+
+	// 1849: a company starts and floats with its par (president certificate),
+	// never through the tracker's float command.
+	if gs.rules().LastCertificate {
+		return game.NewResult(false, fmt.Sprintf("%s starts and floats with par — use: %s par <price> <president>", name, name), false)
+	}
 
 	// F18: every rejection must be decided BEFORE any shell mutation. A
 	// rejected command is not snapshotted, so resetting the shell first would
@@ -731,6 +835,12 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, "par is only available in market variants (18USA, 1830, 1846)", false)
 	}
 
+	// 1862 runs its own par flow: chartered (p cells) vs unchartered (r∪p),
+	// bid, 30% director certificate and unchartered treasury.
+	if rules.Chartered.Enabled {
+		return gs.setPar1862(company, params, rules)
+	}
+
 	minPar := rules.Market.MinPar
 	if minPar <= 0 {
 		minPar = game.MinParPrice
@@ -779,7 +889,13 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	idx, par, ok := ops.SnapPar(amount)
 	if !ok {
 		return game.NewResult(false, fmt.Sprintf("%s par must be one of %s", rules.Variant,
-			formatParMenu(rules.Market.ParPrices)), false)
+			formatParMenu(rules.ParMenu())), false)
+	}
+
+	// 1849 runs its own par flow: president certificate, token fee, RSA, start
+	// order and the phase-limited par menu.
+	if rules.LastCertificate {
+		return gs.setPar1849(company, params, rules, idx, par)
 	}
 
 	// 1889: opening a corporation means buying the 20% president certificate
@@ -1014,6 +1130,10 @@ func (gs *GameService) takeLoan(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
 
+	// 1849: the `loan` verb issues the fixed-value bond.
+	if gs.rules().Bonds.Enabled {
+		return gs.takeBond1849(params)
+	}
 	if !gs.rules().LoansEnabled {
 		return game.NewResult(false, "Loans are only available in 18USA", false)
 	}
@@ -1074,6 +1194,10 @@ func (gs *GameService) repayLoan(params map[string]interface{}) *game.Result {
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
 
+	// 1849: the `repay` verb redeems the fixed-value bond.
+	if gs.rules().Bonds.Enabled {
+		return gs.repayBond1849(params)
+	}
 	if !gs.rules().LoansEnabled {
 		return game.NewResult(false, "Loans are only available in 18USA", false)
 	}
@@ -1280,14 +1404,25 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 func (gs *GameService) computeScores() map[string]int {
 	scores := make(map[string]int, len(gs.state.Players))
 
+	bondRules := gs.rules().Bonds
 	for name, player := range gs.state.Players {
-		worth := player.Cash
+		worth := player.Cash - player.Penalty
 		for _, share := range gs.state.Shares {
 			if share.Owner != name || share.Count <= 0 {
 				continue
 			}
 			if comp, ok := gs.state.Companies[share.Company]; ok {
-				worth += share.Count * comp.Value
+				value := comp.Value
+				// 1862: trainless corporations' shares count at half price.
+				if gs.rules().Chartered.Enabled && comp.Trainless {
+					value = game.EffectivePrice1862(comp.Value, true)
+				}
+				worth += share.Count * value
+				// 1849: an outstanding bond takes 100 per share off each
+				// holder's worth.
+				if bondRules.Enabled && comp.Loans > 0 && bondRules.LiabilityPerShare > 0 {
+					worth -= share.Count * comp.Loans * bondRules.LiabilityPerShare
+				}
 			}
 		}
 		for _, short := range gs.state.Shorts {
@@ -1403,6 +1538,14 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 				"`<CO> red` / `<CO> liquidate <bid> [<buyer>]`", false)
 	}
 
+	// 1862: the LNER final operating round set has finished (three ORs).
+	if gs.lnerFinalRoundFinished() {
+		line, effects := gs.finishGame("the LNER final operating round set is over")
+		res := game.NewResult(true, line, true)
+		res.Effects = effects
+		return res
+	}
+
 	// Phase G: an `e` market cell ends the game at the end of the current OR
 	// set for `current_or`-style variants.
 	if gs.state.EndgameTriggered && gs.rules().EndgameTiming == "current_or" {
@@ -1422,6 +1565,16 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	default:
 		return game.NewResult(false, fmt.Sprintf("Unknown round type: %s (use SR, OR or MA)", roundType), false)
 	}
+
+	// 1849: an empty bank ends the game when the next stock round would start.
+	if roundType == game.RoundSR && gs.state.BankBroken && gs.rules().Phases.Enabled {
+		line, effects := gs.finishGame("the bank is empty")
+		res := game.NewResult(true, line, true)
+		res.Effects = effects
+		return res
+	}
+
+	leavingSR := gs.state.Round == game.RoundSR
 
 	lockEffects := gs.lockRoster()
 	gs.settlePriorityDeal()
@@ -1468,6 +1621,9 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		if len(interestEffects) > 0 {
 			res.Effects = append(res.Effects, interestEffects...)
 		}
+		if leavingSR && gs.rules().Chartered.Enabled {
+			res.Effects = append(res.Effects, gs.obligationHints1862()...)
+		}
 		return attachSREnd(res, srEndEffects)
 
 	case game.RoundSR:
@@ -1476,6 +1632,9 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		gs.state.Round = game.RoundSR
 		gs.state.RoundNumber++
 		gs.state.ORNumber = 1
+		if gs.rules().Market.PreserveSaleOrder {
+			gs.snapshotSaleOrder1849()
+		}
 
 		// H8b: every stock round starts with the bank closing its shorts
 		// (engine g_1817#stock_round → #close_bank_shorts).
@@ -1572,6 +1731,9 @@ func (gs *GameService) setBankSize(params map[string]interface{}) *game.Result {
 }
 
 func (gs *GameService) splitShares(params map[string]interface{}) *game.Result {
+	if gs.rules().Chartered.Enabled {
+		return game.NewResult(false, "split is not available in 1862", false)
+	}
 	company := strings.ToUpper(getString(params, "company"))
 	newSize := getInt(params, "newSize")
 
@@ -1616,6 +1778,18 @@ func (gs *GameService) setSharesToBank(params map[string]interface{}) *game.Resu
 
 func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result {
 	name := strings.ToUpper(getString(params, "name"))
+
+	// 1862: `close X` unconditionally deletes the corporation; parring it
+	// again recreates it fresh.
+	if gs.rules().Chartered.Enabled {
+		return gs.close1862(name)
+	}
+
+	// 1849: `close X` closes a private (RSA) or a company; it never deletes
+	// the record, so a closed company can start again later.
+	if gs.rules().Phases.Enabled {
+		return gs.close1849(name)
+	}
 
 	if _, exists := gs.state.Companies[name]; !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
@@ -1780,6 +1954,13 @@ func (gs *GameService) refreshCompanyHoldings(company string) []string {
 	if newPresident, ok := gs.state.MayTransferPresidency(company); ok {
 		old := comp.President
 		comp.President = newPresident
+		if gs.rules().LastCertificate {
+			// 1849: the incoming president swaps two shares for the
+			// president's certificate (the last certificate if they hold it).
+			// The president field is already updated so RepairLastCert checks
+			// the new president's 4-share requirement.
+			effects = append(effects, gs.syncPresidency1849(comp, old, newPresident)...)
+		}
 		effects = append(effects, fmt.Sprintf("Presidency of %s: %s → %s", company, old, newPresident))
 	}
 	wasSecure := comp.Secure

@@ -41,6 +41,31 @@ type Company struct {
 	// order: two corporations on the same printed price operate in the order
 	// they reached it (oldest first). 0 = never stamped (legacy saves).
 	MarketSince uint64 `json:"marketSince,omitempty"`
+	// LastCert is the holder of the variant's last certificate (1849: the 20%
+	// "last" certificate): the company itself, POOL or a player. "" = unused.
+	LastCert string `json:"lastCert,omitempty"`
+	// EToken marks that the company bought an E-token (1849 electric option).
+	EToken bool `json:"eToken,omitempty"`
+	// OperatedTurns counts the operating turns the company has finished
+	// (1849: from its second operating turn it may issue or redeem shares).
+	OperatedTurns int `json:"operatedTurns,omitempty"`
+	// Chartered marks a 1862 chartered corporation (started in Parliament):
+	// unsold shares are bank-held IPO stock, later IPO buys cost par and pay
+	// the bank, and the first float pays the company 10×par minus its tokens.
+	Chartered bool `json:"chartered,omitempty"`
+	// Trainless marks an 1862 corporation without trains: its shares count at
+	// half price for obligation fines, bankruptcy payouts and final scores.
+	Trainless bool `json:"trainless,omitempty"`
+	// Receivership marks an 1862 corporation without a president (its
+	// director certificate sits in the pool): it still operates, revenue is
+	// withheld automatically, and it cannot pay dividends.
+	Receivership bool `json:"receivership,omitempty"`
+	// Tokens is the number of station tokens the 1862 corporation bought
+	// (chartered: 3 at float; unchartered: 2–7 chosen at float).
+	Tokens int `json:"tokens,omitempty"`
+	// OriginalPar is the 1862 par used for refinance payouts: unchartered
+	// pars snap down to the nearest chartered p cell at par time.
+	OriginalPar int `json:"originalPar,omitempty"`
 }
 
 // MarketCoords is a row/column pair on a two-dimensional stock market.
@@ -98,27 +123,35 @@ func cloneCoords(in *MarketCoords) *MarketCoords {
 // Clone creates a deep copy of the company
 func (c *Company) Clone() *Company {
 	return &Company{
-		Name:        c.Name,
-		Cash:        c.Cash,
-		Value:       c.Value,
-		ShareSize:   c.ShareSize,
-		Income:      c.Income,
-		LastRevenue: c.LastRevenue,
-		Operated:    c.Operated,
-		Floated:     c.Floated,
-		MarketPos:   c.MarketPos,
-		Par:         c.Par,
-		President:   c.President,
-		Secure:      c.Secure,
-		Loans:       c.Loans,
-		InterestDue: c.InterestDue,
-		TokensDue:   c.TokensDue,
-		Status:      c.Status,
-		Color:       c.Color,
-		TextColor:   c.TextColor,
-		Escrow:      c.Escrow,
-		MarketCell:  cloneCoords(c.MarketCell),
-		Done:        c.Done,
-		MarketSince: c.MarketSince,
+		Name:          c.Name,
+		Cash:          c.Cash,
+		Value:         c.Value,
+		ShareSize:     c.ShareSize,
+		Income:        c.Income,
+		LastRevenue:   c.LastRevenue,
+		Operated:      c.Operated,
+		Floated:       c.Floated,
+		MarketPos:     c.MarketPos,
+		Par:           c.Par,
+		President:     c.President,
+		Secure:        c.Secure,
+		Loans:         c.Loans,
+		InterestDue:   c.InterestDue,
+		TokensDue:     c.TokensDue,
+		Status:        c.Status,
+		Color:         c.Color,
+		TextColor:     c.TextColor,
+		Escrow:        c.Escrow,
+		MarketCell:    cloneCoords(c.MarketCell),
+		Done:          c.Done,
+		MarketSince:   c.MarketSince,
+		LastCert:      c.LastCert,
+		EToken:        c.EToken,
+		OperatedTurns: c.OperatedTurns,
+		Chartered:     c.Chartered,
+		Trainless:     c.Trainless,
+		Receivership:  c.Receivership,
+		Tokens:        c.Tokens,
+		OriginalPar:   c.OriginalPar,
 	}
 }

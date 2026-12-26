@@ -8,10 +8,30 @@ import (
 
 // Train is a kind of train, listed in Def from the first to the last.
 type Train struct {
-	Name  string `json:"name"`
-	Stops int    `json:"stops,omitempty"` // 0: no limit
+	Name string `json:"name"`
+	// Kind is "freight", "local" or "express" in 1862; empty in other games.
+	Kind string `json:"kind,omitempty"`
+	// Letter is the 1862 train letter A-H (its phase and rust group).
+	Letter string `json:"letter,omitempty"`
+	Stops  int    `json:"stops,omitempty"` // 0: no limit
+	// Visit and Pay describe an a/b train: it visits up to Visit stops and is
+	// paid for the best Pay of them (one of them must hold its station).
+	Visit int `json:"visit,omitempty"`
+	Pay   int `json:"pay,omitempty"`
+	// Distance is the most hex edges the train may travel when Def.EdgeCost is
+	// set; 0 means no limit.
+	Distance int `json:"distance,omitempty"`
+	// Double names the gauge ("narrow" or "broad") whose links count double.
+	Double string `json:"double,omitempty"`
+	// NoNarrow forbids narrow-gauge track (1849 E-train).
+	NoNarrow bool `json:"noNarrow,omitempty"`
+	// DoubleStops doubles the revenue of stops marked Hex.Double.
+	DoubleStops bool `json:"doubleStops,omitempty"`
 	// Rusts names the train whose first purchase removes this one.
 	Rusts string `json:"rusts,omitempty"`
+	// Obsolete names the train whose purchase makes this one obsolete: it runs
+	// once more ("last run") and the players remove it.
+	Obsolete string `json:"obsolete,omitempty"`
 	// Step selects the offboard value once this train is on the table.
 	Step int `json:"step,omitempty"`
 	// Diesel marks the final offboard value as its own: while it is on the
@@ -21,13 +41,23 @@ type Train struct {
 	Lingers bool `json:"lingers,omitempty"`
 	// Car marks the Pullman car, which adds to the run of another train.
 	Car bool `json:"car,omitempty"`
+	// EndsBonuses ends company hex bonuses when this train is newest.
+	EndsBonuses bool `json:"endsBonuses,omitempty"`
+	// Colors are the tile colours that may be laid when this train is newest.
+	Colors []string `json:"colors,omitempty"`
 }
 
 func (t Train) reach() int {
-	if t.Stops == 0 {
-		return math.MaxInt
+	if t.Visit > 0 {
+		return t.Visit
 	}
-	return t.Stops
+	if t.Stops > 0 {
+		return t.Stops
+	}
+	if t.Distance > 0 {
+		return t.Distance
+	}
+	return math.MaxInt
 }
 
 func (d *Def) train(name string) int {
@@ -80,8 +110,44 @@ func (b *Board) setTrain(def *Def, company, name string, on bool) error {
 	if def.Trains[i].Car && slices.Contains(b.Trains[company], name) {
 		return fmt.Errorf("%s already has a Pullman car", company)
 	}
-	if len(b.Running(def, company)) >= 6 {
+	limit := 6
+	if def.MaxTrains > 0 {
+		limit = def.MaxTrains
+	}
+	running := b.Running(def, company)
+	if len(running) >= limit {
 		return fmt.Errorf("%s has too many trains", company)
+	}
+	if def.JointRoutes {
+		letter := "A"
+		if b.Newest != "" {
+			if newest := def.train(b.Newest); newest >= 0 {
+				letter = def.Trains[newest].Letter
+			}
+		}
+		if letter == "" {
+			letter = "A"
+		}
+		if letter >= "G" {
+			if len(running) >= 3 {
+				return fmt.Errorf("%s has too many trains", company)
+			}
+		} else {
+			perKind := 3
+			if letter >= "E" {
+				perKind = 2
+			}
+			kind := def.Trains[i].Kind
+			inKind := 0
+			for _, t := range running {
+				if t.Kind == kind {
+					inKind++
+				}
+			}
+			if inKind >= perKind || len(running) >= perKind*3 {
+				return fmt.Errorf("%s has too many trains", company)
+			}
+		}
 	}
 	b.Trains[company] = append(b.Trains[company], name)
 	if i > b.newest(def) && !def.Trains[i].Car {

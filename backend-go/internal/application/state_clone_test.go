@@ -63,36 +63,49 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.Takeovers = []game.Takeover{{Company: "SP", By: "UP"}}
 	s.ORQueue = []string{"PRR", "B&O"}
 	s.MarketClock = 77
+	s.Phase = "6H"
+	s.Options = map[string]bool{"bonds": true, "electric": false}
+	s.StartOrder = []string{"AFG", "ATA"}
+	s.BankBroken = true
+	s.LNERFormed = true
 
 	s.Players = map[string]*entity.Player{
-		"ALICE": {Name: "ALICE", Cash: 1234, Income: 90, Color: "#C45C5C", Bankrupt: true},
-		"BOB":   {Name: "BOB", Cash: 567, Income: 40, Color: "#4A6FA5", Bankrupt: false},
+		"ALICE": {Name: "ALICE", Cash: 1234, Income: 90, Color: "#C45C5C", Bankrupt: true, Penalty: 750},
+		"BOB":   {Name: "BOB", Cash: 567, Income: 40, Color: "#4A6FA5", Bankrupt: false, Penalty: 0},
 	}
 
 	s.Companies = map[string]*entity.Company{
 		"PRR": {
-			Name:        "PRR",
-			Cash:        800,
-			Value:       100,
-			ShareSize:   10,
-			Income:      60,
-			LastRevenue: 250,
-			Operated:    true,
-			Floated:     true,
-			MarketPos:   42,
-			MarketSince: 77,
-			Par:         90,
-			President:   "ALICE",
-			Secure:      true,
-			Loans:       2,
-			InterestDue: 30,
-			TokensDue:   150,
-			Status:      "RED",
-			Color:       "#C45C5C",
-			TextColor:   "#FFFFFF",
-			Escrow:      135,
-			MarketCell:  &entity.MarketCoords{Row: 4, Col: 2},
-			Done:        true,
+			Name:          "PRR",
+			Cash:          800,
+			Value:         100,
+			ShareSize:     10,
+			Income:        60,
+			LastRevenue:   250,
+			Operated:      true,
+			Floated:       true,
+			MarketPos:     42,
+			MarketSince:   77,
+			Par:           90,
+			President:     "ALICE",
+			Secure:        true,
+			Loans:         2,
+			InterestDue:   30,
+			TokensDue:     150,
+			Status:        "RED",
+			Color:         "#C45C5C",
+			TextColor:     "#FFFFFF",
+			Escrow:        135,
+			MarketCell:    &entity.MarketCoords{Row: 4, Col: 2},
+			Done:          true,
+			LastCert:      "POOL",
+			EToken:        true,
+			OperatedTurns: 3,
+			Chartered:     true,
+			Trainless:     true,
+			Receivership:  true,
+			Tokens:        3,
+			OriginalPar:   68,
 		},
 	}
 
@@ -137,6 +150,7 @@ func newCloneFixture(t *testing.T) *game.State {
 		MarketType:    "grid",
 		MarketLayout:  "1830-grid",
 		FloatMode:     "percent",
+		FloatPercent:  60,
 		CertRule:      "cert-limit",
 		PresidentRule: "president-60",
 		Features:      []string{"market", "par", "loans"},
@@ -198,6 +212,8 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.Log[0].Effects[0] = "corrupted"
 	clone.Privates[0].FaceValue = -1
 	clone.SaleBundles["ALICE"] = "mutated"
+	clone.Options["bonds"] = false
+	clone.StartOrder[0] = "mutated"
 	clone.CertCounts["ALICE"] = -1
 	clone.Shorts[0].Count = -1
 	clone.FinalScores["ALICE"] = -1
@@ -206,11 +222,25 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.RulesProfile.Features[0] = "mutated"
 	clone.RulesProfile.StartingCash[2] = -1
 	clone.MarketLayout.Rows[0][0].Value = -1
+	clone.Companies["PRR"].Tokens = -1
+	clone.LNERFormed = false
 
 	if original.Players["ALICE"].Cash != 1234 ||
 		original.Log[0].Effects[0] != "PRR.cash +250" ||
 		original.Privates[0].FaceValue != 40 ||
 		original.SaleBundles["ALICE"] != "SR3" ||
+		!original.Options["bonds"] ||
+		original.StartOrder[0] != "AFG" ||
+		original.Players["ALICE"].Penalty != 750 ||
+		original.Companies["PRR"].LastCert != "POOL" ||
+		original.Companies["PRR"].EToken != true ||
+		original.Companies["PRR"].OperatedTurns != 3 ||
+		original.Companies["PRR"].Chartered != true ||
+		original.Companies["PRR"].Trainless != true ||
+		original.Companies["PRR"].Receivership != true ||
+		original.Companies["PRR"].Tokens != 3 ||
+		original.Companies["PRR"].OriginalPar != 68 ||
+		original.LNERFormed != true ||
 		original.CertCounts["ALICE"] != 6 ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||

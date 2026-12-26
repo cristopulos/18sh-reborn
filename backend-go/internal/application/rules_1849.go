@@ -1,0 +1,1418 @@
+// internal/application/rules_1849.go
+//
+// The 1849 engine commands and rules. Everything here is gated by the
+// RulesProfile (phases, last certificate, bonds, E-tokens, company order) so
+// the shared handlers only carry small hooks; every other variant keeps its
+// exact previous behavior.
+//
+// Spec: docs/1849-rules-plan.md.
+package application
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"sort"
+	"strconv"
+	"strings"
+
+	"18sh-backend/internal/domain/entity"
+	"18sh-backend/internal/domain/game"
+	"18sh-backend/internal/domain/game/variants"
+)
+
+// 1849 phase names (the profile's Phases.Order).
+const (
+	phase4H  = "4H"
+	phase6H  = "6H"
+	phase8H  = "8H"
+	phase10H = "10H"
+	phase12H = "12H"
+	phase16H = "16H"
+)
+
+// Per-turn / per-round markers stored in State.SaleBundles (setToken style).
+func issueKey(company string) string      { return "issue|" + company }
+func tokenBuyKey(company string) string   { return "token|" + company }
+func bondTurnKey(company string) string   { return "bondturn|" + company }
+func bondIssuedKey(company string) string { return "bondissued|" + company }
+func bondRepaidKey(company string) string { return "bondrepaid|" + company }
+func closedKey(company string) string     { return "closed|" + company }
+
+// revenueDecisionKey marks a corporation that already took its revenue /
+// dividend decision in the current turn, so `done` knows to run the
+// zero-revenue withhold only when no decision was recorded.
+func revenueDecisionKey(company string) string { return "revdecision|" + company }
+
+// markRevenueDecision records that the company took its revenue/dividend
+// decision in the current operating turn. Only profiles whose engine runs a
+// zero-withhold when a turn finishes without revenue need the marker, so every
+// other variant's persisted state is untouched.
+func (gs *GameService) markRevenueDecision(company string) {
+	if !gs.rules().Market.DoneWithholds {
+		return
+	}
+	gs.state.SaleBundles[revenueDecisionKey(company)] = gs.setToken()
+}
+
+// Per-stock-round sale reordering (1849 reorder_corps).
+func saleOrderSnapshotKey(round int) string { return "saleorder|" + strconv.Itoa(round) }
+func saleOrderRankKey(round int, company string) string {
+	return "saleorder|" + strconv.Itoa(round) + "|" + company
+}
+func saleMovedKey(round int, company string) string {
+	return "salemoved|" + strconv.Itoa(round) + "|" + company
+}
+
+// ---------------------------------------------------------------------------
+// Gates and small helpers
+// ---------------------------------------------------------------------------
+
+// is1849 reports whether the current variant runs the 1849 engine. The phase
+// tracker is the profile marker unique to it.
+func (gs *GameService) is1849() bool { return gs.rules().Phases.Enabled }
+
+// require1849 rejects a command outside 1849 with a clear message.
+func (gs *GameService) require1849(feature string) *game.Result {
+	if gs.is1849() {
+		return nil
+	}
+	return game.NewResult(false, fmt.Sprintf("%s is only available in 1849", feature), false)
+}
+
+// currentPhase returns the live phase (or the profile's first phase).
+func (gs *GameService) currentPhase() string {
+	rules := gs.rules()
+	if rules.Phase != "" {
+		return rules.Phase
+	}
+	return rules.Phases.Start
+}
+
+// phaseAtLeast reports whether the current phase is at or after target.
+func (gs *GameService) phaseAtLeast(target string) bool {
+	rules := gs.rules()
+	return game.PhaseAtLeast(rules.Phases.Order, gs.currentPhase(), target)
+}
+
+// anyCompanyStarted reports whether any 1849 company has been parred (the
+// "first par" boundary for options and the company order).
+func (gs *GameService) anyCompanyStarted() bool {
+	rules := gs.rules()
+	for _, name := range rules.CompanyOrder {
+		if gs.companyStarted(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// companyStarted reports whether a company is in play (parred and not closed).
+func (gs *GameService) companyStarted(name string) bool {
+	comp := gs.state.Companies[name]
+	return comp != nil && comp.Par > 0 && comp.Status != game.CompanyStatusLiquidated
+}
+
+// nextCompanyInOrder returns the first company of the starting order that has
+// not started yet (closed companies count as not started).
+func (gs *GameService) nextCompanyInOrder() string {
+	for _, name := range gs.state.StartOrder {
+		if !gs.companyStarted(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// companyLimit1849 returns how many companies take part for a roster/options.
+func companyLimit1849(rules game.RulesProfile, players int, options map[string]bool) int {
+	for _, rule := range rules.CorpCountRules {
+		if rule.Players != players {
+			continue
+		}
+		if rule.Option != "" && !options[rule.Option] {
+			continue
+		}
+		return rule.Count
+	}
+	return len(rules.CompanyOrder)
+}
+
+func containsName(list []string, name string) bool {
+	for _, item := range list {
+		if item == name {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedCompanyNames(companies map[string]*entity.Company) []string {
+	names := make([]string, 0, len(companies))
+	for name := range companies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (gs *GameService) playerHoldsAnyShares(player string) bool {
+	for _, share := range gs.state.Shares {
+		if share.Owner == player && share.Count > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// phase <4H|6H|8H|10H|12H|16H>
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) setPhase1849(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("Phase tracking"); res != nil {
+		return res
+	}
+	rules := gs.rules()
+	target := strings.ToUpper(strings.TrimSpace(getString(params, "phase")))
+	targetIndex := game.PhaseIndex(rules.Phases.Order, target)
+	if targetIndex < 0 {
+		return game.NewResult(false, fmt.Sprintf("Unknown phase %q — use %s",
+			getString(params, "phase"), strings.Join(rules.Phases.Order, ", ")), false)
+	}
+	current := gs.currentPhase()
+	currentIndex := game.PhaseIndex(rules.Phases.Order, current)
+	if targetIndex <= currentIndex {
+		return game.NewResult(false, fmt.Sprintf("Phase can only move forward (now %s)", current), false)
+	}
+
+	gs.state.Phase = rules.Phases.Order[targetIndex]
+	var effects []string
+	for i := currentIndex + 1; i <= targetIndex; i++ {
+		switch rules.Phases.Order[i] {
+		case phase6H:
+			effects = append(effects, "6H: par 144 is now available; companies may buy privates from players")
+		case phase8H:
+			effects = append(effects, "8H: bonds are available (option bonds)")
+		case phase10H:
+			effects = append(effects, "10H: par 216 is now available")
+		case phase12H:
+			effects = append(effects, "12H: private companies close; companies can no longer buy privates")
+			effects = append(effects, "Messina earthquake: B14 goes back to yellow, its stations leave the game")
+		case phase16H:
+			effects = append(effects, "16H: the blue zone is open")
+		}
+	}
+	if rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
+		effects = append(effects, gs.closeAllPrivates1849()...)
+	}
+	if perSet := rules.Phases.ORsPerSet[gs.state.Phase]; perSet > 0 {
+		effects = append(effects, fmt.Sprintf("%d %s per set from now on", perSet, plural(perSet, "operating round", "operating rounds")))
+	}
+
+	res := game.NewResult(true, fmt.Sprintf("Phase %s", gs.state.Phase), true)
+	res.Effects = effects
+	return res
+}
+
+// closeAllPrivates1849 marks every 1849 private closed at phase 12H. The
+// roster is materialised first so unbought privates are closed too.
+func (gs *GameService) closeAllPrivates1849() []string {
+	if len(gs.state.Privates) == 0 {
+		gs.state.Privates = variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
+	}
+	closed := 0
+	for _, private := range gs.state.Privates {
+		if !private.Closed {
+			private.Closed = true
+			closed++
+		}
+	}
+	if closed == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("%d %s closed", closed, plural(closed, "private company", "private companies"))}
+}
+
+// ---------------------------------------------------------------------------
+// option <name> on|off
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) setOption(params map[string]interface{}) *game.Result {
+	rules := gs.rules()
+	if len(rules.GameOptions) == 0 {
+		return game.NewResult(false, "Options are only available in 1849", false)
+	}
+	name := strings.ToLower(getString(params, "name"))
+	on := getBool(params, "on")
+	rule, ok := rules.GameOptions[name]
+	if !ok {
+		names := make([]string, 0, len(rules.GameOptions))
+		for key := range rules.GameOptions {
+			names = append(names, key)
+		}
+		sort.Strings(names)
+		return game.NewResult(false, fmt.Sprintf("Unknown option %q — options: %s", name, strings.Join(names, ", ")), false)
+	}
+	if gs.anyCompanyStarted() {
+		return game.NewResult(false, "Options can only be changed before the first par", false)
+	}
+	if on {
+		for _, required := range rule.Requires {
+			if !gs.state.Options[required] {
+				return game.NewResult(false, fmt.Sprintf("The %s option needs %s on", name, strings.Join(rule.Requires, " and ")), false)
+			}
+		}
+	} else {
+		others := make([]string, 0, len(rules.GameOptions))
+		for other := range rules.GameOptions {
+			others = append(others, other)
+		}
+		sort.Strings(others)
+		for _, other := range others {
+			if !gs.state.Options[other] {
+				continue
+			}
+			for _, required := range rules.GameOptions[other].Requires {
+				if required == name {
+					return game.NewResult(false, fmt.Sprintf("The %s option needs %s — turn %s off first",
+						other, strings.Join(rules.GameOptions[other].Requires, " and "), other), false)
+				}
+			}
+		}
+	}
+
+	if gs.state.Options == nil {
+		gs.state.Options = make(map[string]bool)
+	}
+	gs.state.Options[name] = on
+	if gs.state.PlayerCount > 0 && rules.Certs.Rule == game.CertRuleTable {
+		gs.state.CertLimit = rules.Certs.LimitForWith(gs.state.PlayerCount, gs.state.Options)
+	}
+	status := "off"
+	if on {
+		status = "on"
+	}
+	return game.NewResult(true, fmt.Sprintf("Option %s %s", name, status), true)
+}
+
+// ---------------------------------------------------------------------------
+// corporder AFG RCS ... | corporder random
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) corporder(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("The company order"); res != nil {
+		return res
+	}
+	rules := gs.rules()
+	if gs.anyCompanyStarted() {
+		return game.NewResult(false, "The company order can only be set before the first par", false)
+	}
+
+	var order []string
+	if getBool(params, "random") {
+		order = append([]string(nil), rules.CompanyOrder...)
+		rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+		if gs.state.Options["lateift"] {
+			index := -1
+			for i, name := range order {
+				if name == "IFT" {
+					index = i
+					break
+				}
+			}
+			// A random draw never puts IFT among the first three.
+			if index >= 0 && index < 3 && len(order) > 3 {
+				order[index], order[3] = order[3], order[index]
+			}
+		}
+	} else {
+		raw, _ := params["companies"].([]string)
+		if len(raw) == 0 {
+			return game.NewResult(false, "corporder needs company names or `random`", false)
+		}
+		seen := make(map[string]bool, len(raw))
+		for _, token := range raw {
+			name := strings.ToUpper(token)
+			if resolved, _, ok := gs.state.ResolveCompanyToken(token); ok {
+				name = resolved
+			}
+			if !containsName(rules.CompanyOrder, name) {
+				return game.NewResult(false, fmt.Sprintf("%s is not an 1849 company — use %s",
+					strings.ToUpper(token), strings.Join(rules.CompanyOrder, ", ")), false)
+			}
+			if seen[name] {
+				return game.NewResult(false, fmt.Sprintf("%s appears twice in the company order", name), false)
+			}
+			seen[name] = true
+			order = append(order, name)
+		}
+	}
+
+	var effects []string
+	if limit := companyLimit1849(rules, gs.state.PlayerCountForLimit(), gs.state.Options); limit > 0 && len(order) > limit {
+		dropped := order[limit:]
+		order = order[:limit]
+		effects = append(effects, fmt.Sprintf("%s out of play — %d companies take part", strings.Join(dropped, ", "), limit))
+	}
+	gs.state.StartOrder = order
+	res := game.NewResult(true, fmt.Sprintf("Company order: %s", strings.Join(order, " → ")), true)
+	res.Effects = effects
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// Last-certificate purchase and sale rules
+// ---------------------------------------------------------------------------
+
+// lastCertBuy1849 validates a stock-round purchase against the last
+// certificate rule. It returns whether the purchase takes the last certificate.
+// In the treasury and in the pool the last certificate can only be bought when
+// it is the only one left there, and then only as two shares.
+func (gs *GameService) lastCertBuy1849(comp *entity.Company, source string, count int) (bool, string) {
+	holder := game.PoolOwner
+	if source == comp.Name {
+		holder = comp.Name
+	}
+	if comp.LastCert != holder {
+		return false, ""
+	}
+	held := gs.state.GetSharesHeld(holder, comp.Name)
+	tens := held - game.LastCertShares
+	if count <= tens {
+		return false, ""
+	}
+	if held == game.LastCertShares && count == game.LastCertShares {
+		return true, ""
+	}
+	return false, fmt.Sprintf("%s's last certificate can only be bought when it is the only certificate left there — and then only as 2 shares", comp.Name)
+}
+
+// saleRestrictions1849 validates a 1849 share sale before any state change:
+// only players sell, the company must have operated, 20% certificates cannot
+// be split (10% certificates are sold first, then the last certificate whole),
+// and a president who loses the president's certificate must have a successor.
+func (gs *GameService) saleRestrictions1849(seller string, comp *entity.Company, count int) string {
+	if _, isPlayer := gs.state.Players[seller]; !isPlayer {
+		return "Only players may sell shares in 1849"
+	}
+	if comp.Status == game.CompanyStatusLiquidated {
+		return fmt.Sprintf("%s is closed — its shares are void", comp.Name)
+	}
+	if !comp.Operated {
+		return fmt.Sprintf("%s has not operated yet — its shares cannot be sold", comp.Name)
+	}
+	held := gs.state.GetSharesHeld(seller, comp.Name)
+	if held < count {
+		return fmt.Sprintf("%s only has %d %s %s", seller, held, comp.Name, plural(held, "share", "shares"))
+	}
+	isPresident := comp.President == seller
+	holdsLast := comp.LastCert == seller
+	if ok, _ := game.SaleUsesLastCert(held, count, isPresident, holdsLast); !ok {
+		// 1849: a president holding only the 20% president's certificate may
+		// sell half of it (1 share) when another player holding at least 20%
+		// then takes over the seat (g_1849 dumpable_on?).
+		if isPresident && !holdsLast && count == 1 && held == game.PresidentCertShares(comp.ShareSize) {
+			if gs.nextPresidentAfterSale1849(seller, comp, held-count) == "" {
+				return fmt.Sprintf("%s cannot sell 1 share of %s — no other player holds at least 20%% to take over the presidency", seller, comp.Name)
+			}
+		} else {
+			return fmt.Sprintf("%s cannot sell %d %s — a 20%% certificate cannot be split (sell 10%% certificates first)", seller, count, comp.Name)
+		}
+	}
+	if isPresident {
+		after := held - count
+		if after < game.PresidentCertShares(comp.ShareSize) {
+			// The president's certificate leaves the president: somebody must
+			// be able to take over the seat.
+			if gs.nextPresidentAfterSale1849(seller, comp, after) == "" {
+				return fmt.Sprintf("%s cannot sell the president's certificate of %s — no other player holds enough shares to take over", seller, comp.Name)
+			}
+		}
+	}
+	return ""
+}
+
+// nextPresidentAfterSale1849 returns the successor of a president who drops
+// below the president's certificate, or "" when no player qualifies.
+func (gs *GameService) nextPresidentAfterSale1849(seller string, comp *entity.Company, after int) string {
+	bestName, bestHeld := "", after
+	for _, name := range gs.state.ClockwiseFrom(seller) {
+		if name == seller {
+			continue
+		}
+		held := gs.state.GetSharesHeld(name, comp.Name)
+		if held > bestHeld && held >= game.PresidentCertShares(comp.ShareSize) {
+			bestName, bestHeld = name, held
+		}
+	}
+	return bestName
+}
+
+// saleSellsLastCert reports whether a sale takes the seller's last
+// certificate given the holding before the sale.
+func (gs *GameService) saleSellsLastCert(seller string, comp *entity.Company, count, heldBefore int) bool {
+	if comp.LastCert != seller {
+		return false
+	}
+	ok, sellsLast := game.SaleUsesLastCert(heldBefore, count, comp.President == seller, true)
+	return ok && sellsLast
+}
+
+// syncPresidency1849 applies the 1849 presidency swap after a presidency
+// change: the incoming president gives two shares for the president's
+// certificate (the last certificate if they have it, otherwise two tens), to
+// the old president — or to the pool when the president's certificate was
+// sold. Share counts do not change; only the last certificate can move.
+func (gs *GameService) syncPresidency1849(comp *entity.Company, oldPresident, newPresident string) []string {
+	if comp == nil || !gs.rules().LastCertificate || oldPresident == "" {
+		return nil
+	}
+	if comp.LastCert != newPresident {
+		return nil
+	}
+	oldHeld := gs.state.GetSharesHeld(oldPresident, comp.Name)
+	if oldHeld >= game.PresidentCertShares(comp.ShareSize) {
+		comp.LastCert = oldPresident
+		return []string{fmt.Sprintf("%s's last certificate goes to %s for the president's certificate", comp.Name, oldPresident)}
+	}
+	comp.LastCert = game.PoolOwner
+	// The old president may hold only one share (half of the president's
+	// certificate sold): the pool cannot hold the last certificate either.
+	// RepairLastCert keeps the pool when it is valid and otherwise picks the
+	// company or the largest qualifying player so the invariant always holds.
+	gs.state.RepairLastCert()
+	if comp.LastCert != game.PoolOwner {
+		return []string{fmt.Sprintf("%s's last certificate goes to %s for the president's certificate", comp.Name, comp.LastCert)}
+	}
+	return []string{fmt.Sprintf("%s's last certificate goes to the bank pool for the president's certificate", comp.Name)}
+}
+
+// ---------------------------------------------------------------------------
+// setPar1849 — par with the president's certificate, RSA and token fee
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) setPar1849(company string, params map[string]interface{}, rules game.RulesProfile, idx, par int) *game.Result {
+	s := gs.state
+	if !containsName(rules.CompanyOrder, company) {
+		return game.NewResult(false, fmt.Sprintf("%s is not an 1849 company — use %s",
+			company, strings.Join(rules.CompanyOrder, ", ")), false)
+	}
+	if len(s.StartOrder) > 0 {
+		if !containsName(s.StartOrder, company) {
+			return game.NewResult(false, fmt.Sprintf("%s is not in the company starting order (%s)",
+				company, strings.Join(s.StartOrder, " → ")), false)
+		}
+		eligible := gs.nextCompanyInOrder()
+		if eligible == "" {
+			return game.NewResult(false, "Every company in the company order has already started", false)
+		}
+		if eligible != company {
+			return game.NewResult(false, fmt.Sprintf("Only %s may start now — company order: %s",
+				eligible, strings.Join(s.StartOrder, " → ")), false)
+		}
+	}
+
+	president := strings.ToUpper(getString(params, "president"))
+	comp, exists := s.Companies[company]
+	if exists && comp.Status != game.CompanyStatusLiquidated {
+		if comp.Par == par && comp.MarketPos == idx && comp.Value == par && comp.President == president {
+			res := game.NewResult(true, fmt.Sprintf("%s par already set to $%d", company, par), false)
+			res.Actor = company
+			return res
+		}
+		return game.NewResult(false, fmt.Sprintf(
+			"%s is already trading — its par cannot change (use: %s value <price> to correct the price)", company, company), false)
+	}
+	if exists && s.Round == game.RoundSR && s.SaleBundles[closedKey(company)] == strconv.Itoa(s.RoundNumber) {
+		return game.NewResult(false, fmt.Sprintf("%s closed this stock round — it can start again from the next stock round", company), false)
+	}
+
+	if president == "" {
+		return game.NewResult(false, fmt.Sprintf("%s par: name the president — %s par %d <player>", company, company, par), false)
+	}
+	player := s.Players[president]
+	if player == nil {
+		return game.NewResult(false, fmt.Sprintf("Player %s not found", president), false)
+	}
+	if player.Bankrupt {
+		return game.NewResult(false, fmt.Sprintf("%s is out of the game", president), false)
+	}
+
+	// RSA: while no company has started and a player owns the open RSA, only
+	// that player may start the first company. They pay nothing; the bank pays
+	// the company twice the par.
+	bankPays := false
+	if !gs.anyCompanyStarted() {
+		if rsa := s.GetPrivate("RSA"); rsa != nil && !rsa.Closed {
+			if owner := s.Players[rsa.Owner]; owner != nil {
+				if owner.Name != president {
+					return game.NewResult(false, fmt.Sprintf("%s owns RSA — only %s may start the first company", owner.Name, owner.Name), false)
+				}
+				bankPays = true
+			}
+		}
+	}
+
+	cert := game.PresidentCertShares(10)
+	if !bankPays && player.Cash < par*cert {
+		return game.NewResult(false, fmt.Sprintf(
+			"%s needs $%d to open %s at par $%d (president certificate = %d × par)",
+			president, par*cert, company, par, cert), false)
+	}
+	if limit := gs.effectiveCertLimit(); limit > 0 {
+		if after := s.GetCertCount(president) + 1; after > limit {
+			return game.NewResult(false, fmt.Sprintf("%s would hold %d certificates (currently %d, limit %d)",
+				president, after, s.GetCertCount(president), limit), false)
+		}
+	}
+
+	// All checks passed — mutate.
+	s.LockVariant()
+	if exists {
+		// A closed company starts over as a fresh corporation.
+		comp.Cash = 0
+		comp.Value = 0
+		comp.Income = 0
+		comp.LastRevenue = 0
+		comp.Operated = false
+		comp.Floated = false
+		comp.Par = 0
+		comp.President = ""
+		comp.Secure = false
+		comp.Loans = 0
+		comp.InterestDue = 0
+		comp.TokensDue = 0
+		comp.Escrow = 0
+		comp.Status = ""
+		comp.LastCert = ""
+		comp.EToken = false
+		comp.OperatedTurns = 0
+		comp.Done = false
+		comp.ShareSize = 10
+		s.ClearCompanyShares(company)
+		s.ClearCompanyShorts(company)
+	} else {
+		comp = entity.NewCompany(company, 0, 10)
+		s.AddCompany(comp)
+	}
+	s.IssueInitialShares(comp)
+	comp.ShareSize = 10
+	comp.LastCert = company // new companies: the company itself holds the last certificate
+	gs.setMarketPos(comp, idx)
+	comp.Par = par
+	comp.Value = par
+
+	var colorEffects []string
+	if !s.AssignVariantColor(comp) {
+		colorEffects = append(colorEffects, fmt.Sprintf("%s is not an official %s ticker — no canonical color", company, rules.Variant))
+	}
+	lockEffects := gs.lockRoster()
+	if s.Round == game.RoundSR {
+		s.SaleBundles[formedKey(company)] = gs.roundToken()
+	}
+
+	// The president buys the 20% certificate; the company receives twice the
+	// par (from the president, or from the bank when RSA paid).
+	s.AddShares(company, company, -cert)
+	s.AddShares(president, company, cert)
+	comp.President = president
+	comp.AdjustCash(par * cert)
+	if !bankPays {
+		player.AdjustCash(-par * cert)
+	}
+	comp.Floated = true // the president certificate is 20%: the company floats
+
+	res := game.NewResult(true, fmt.Sprintf("%s par set to $%d", company, par), true)
+	res.Actor = company
+	res.Effects = append(res.Effects, lockEffects...)
+	res.Effects = append(res.Effects, colorEffects...)
+	res.Effects = append(res.Effects, fmt.Sprintf("%s opens at market position %d", company, idx))
+	res.Effects = append(res.Effects, fmt.Sprintf("%s becomes president of %s", president, company))
+	if bankPays {
+		res.Effects = append(res.Effects, fmt.Sprintf("The bank pays %s $%d for the president certificate (RSA)", company, par*cert))
+	}
+	res.Effects = append(res.Effects, fmt.Sprintf("%s floats (20%% held) — incremental capitalization, treasury $%d", company, comp.Cash))
+	if fee := rules.TokenFees[company]; fee > 0 {
+		comp.AdjustCash(-fee)
+		res.Effects = append(res.Effects, fmt.Sprintf("%s pays $%d token fee to the bank", company, fee))
+	}
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// issue / redeem
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) issueShares(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("Share issues"); res != nil {
+		return res
+	}
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", company), false)
+	}
+	if count <= 0 {
+		return game.NewResult(false, "Issue count must be positive", false)
+	}
+	comp := gs.state.Companies[company]
+	if comp.Done {
+		return game.NewResult(false, fmt.Sprintf("%s's turn is over — shares can only be issued during its operating turn", company), false)
+	}
+	if comp.OperatedTurns < 1 {
+		return game.NewResult(false, fmt.Sprintf("%s can only issue shares from its second operating turn", company), false)
+	}
+	if gs.state.SaleBundles[issueKey(company)] == gs.setToken() {
+		return game.NewResult(false, fmt.Sprintf("%s already issued or redeemed shares this turn", company), false)
+	}
+	pool := gs.state.GetPoolShares(company)
+	if pool+count > 5 {
+		return game.NewResult(false, fmt.Sprintf("The bank pool can hold at most five %s shares (%d already there)", company, pool), false)
+	}
+	treasury := gs.state.GetSharesHeld(company, company)
+	if count > treasury {
+		return game.NewResult(false, fmt.Sprintf("%s has only %d %s in its treasury", company, treasury, plural(treasury, "share", "shares")), false)
+	}
+	holdsLast := comp.LastCert == company
+	tens := game.LastCertTens(treasury, false, holdsLast)
+	sellsLast := false
+	if count > tens {
+		if holdsLast && count == treasury && treasury == tens+game.LastCertShares {
+			sellsLast = true
+		} else {
+			return game.NewResult(false, fmt.Sprintf(
+				"%s's last certificate can only be issued when it is the only certificate left in the treasury (then as 2 shares)", company), false)
+		}
+	}
+
+	price := comp.Value
+	proceeds := price * count
+	comp.AdjustCash(proceeds)
+	gs.state.AddShares(company, company, -count)
+	gs.state.AddShares(game.PoolOwner, company, count)
+	if sellsLast {
+		comp.LastCert = game.PoolOwner
+	}
+	gs.state.SaleBundles[issueKey(company)] = gs.setToken()
+
+	res := game.NewResult(true, fmt.Sprintf("%s issues %d %s to the bank pool at $%d (+$%d)",
+		company, count, plural(count, "share", "shares"), price, proceeds), true)
+	res.Actor = company
+	if line, moved := gs.moveDown1849(comp, count, "issue"); moved {
+		res.Effects = append(res.Effects, line)
+	}
+	return res
+}
+
+func (gs *GameService) redeemShares(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("Share redemption"); res != nil {
+		return res
+	}
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", company), false)
+	}
+	if count <= 0 {
+		return game.NewResult(false, "Redeem count must be positive", false)
+	}
+	comp := gs.state.Companies[company]
+	if comp.Done {
+		return game.NewResult(false, fmt.Sprintf("%s's turn is over — shares can only be redeemed during its operating turn", company), false)
+	}
+	if comp.OperatedTurns < 1 {
+		return game.NewResult(false, fmt.Sprintf("%s can only redeem shares from its second operating turn", company), false)
+	}
+	if gs.state.SaleBundles[issueKey(company)] == gs.setToken() {
+		return game.NewResult(false, fmt.Sprintf("%s already issued or redeemed shares this turn", company), false)
+	}
+	pool := gs.state.GetPoolShares(company)
+	if pool == 0 {
+		return game.NewResult(false, fmt.Sprintf("The bank pool holds no %s shares to redeem", company), false)
+	}
+
+	// 1849 redeemable_shares: one certificate per turn — a single 10% share,
+	// or the last certificate (20%, 2 shares) only when it is alone in the
+	// pool. `redeem 1` buys a 10% (or the lone last certificate); `redeem 2`
+	// is accepted only for the lone last certificate.
+	price := comp.Value
+	last := comp.LastCert == game.PoolOwner
+	shares, certs := 0, 0
+	tookLast := false
+	if last && pool == game.LastCertShares {
+		if count != 1 && count != game.LastCertShares {
+			return game.NewResult(false, fmt.Sprintf(
+				"The bank pool holds only %s's last certificate — redeem 1 or redeem 2 buys that one certificate (one certificate per turn)",
+				company), false)
+		}
+		shares = game.LastCertShares
+		certs = 1
+		tookLast = true
+	} else {
+		if count != 1 {
+			return game.NewResult(false, fmt.Sprintf(
+				"%s redeems one certificate per turn — use `%s redeem 1` for a 10%% certificate", company, company), false)
+		}
+		tens := pool
+		if last {
+			tens -= game.LastCertShares
+		}
+		if tens <= 0 {
+			return game.NewResult(false, fmt.Sprintf(
+				"The bank pool holds no 10%% %s certificate to redeem (the last certificate is redeemed only when it is alone in the pool)", company), false)
+		}
+		shares = 1
+		certs = 1
+	}
+	cost := shares * price
+	if comp.Cash < cost {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d to redeem %d %s from the bank pool (has $%d)",
+			company, cost, certs, plural(certs, "certificate", "certificates"), comp.Cash), false)
+	}
+
+	comp.AdjustCash(-cost)
+	gs.state.AddShares(game.PoolOwner, company, -shares)
+	gs.state.AddShares(company, company, shares)
+	if tookLast {
+		comp.LastCert = company
+	}
+	gs.state.SaleBundles[issueKey(company)] = gs.setToken()
+
+	res := game.NewResult(true, fmt.Sprintf("%s redeems %d %s from the bank pool (-$%d)",
+		company, certs, plural(certs, "certificate", "certificates"), cost), true)
+	res.Actor = company
+	return res
+}
+
+// moveDown1849 applies the per-share sale price movement (1 down per share).
+func (gs *GameService) moveDown1849(comp *entity.Company, count int, reason string) (string, bool) {
+	rules := gs.rules()
+	ops := rules.Ops()
+	if !ops.Valid() || comp.MarketPos == game.NotOnMarket {
+		return "", false
+	}
+	newPos, moved := rules.SalePosition(comp.MarketPos, count, comp.ShareSize, false)
+	if !moved || newPos == comp.MarketPos {
+		return "", false
+	}
+	old := comp.Value
+	gs.setMarketPos(comp, newPos)
+	comp.Value = ops.Price(newPos)
+	return fmt.Sprintf("%s price $%d → $%d (%s)", comp.Name, old, comp.Value, reason), true
+}
+
+// ---------------------------------------------------------------------------
+// Company buys a private: <CO> buy <private> <price>
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) buyPrivateCompany(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("A company buying a private"); res != nil {
+		return res
+	}
+	rules := gs.rules()
+	buyer := strings.ToUpper(getString(params, "buyer"))
+	privateName := strings.ToUpper(getString(params, "private"))
+	price := getInt(params, "price")
+
+	if !containsName(rules.CompanyOrder, buyer) {
+		return game.NewResult(false, fmt.Sprintf("%s is not an 1849 company — use %s",
+			buyer, strings.Join(rules.CompanyOrder, ", ")), false)
+	}
+	if !gs.companyStarted(buyer) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", buyer), false)
+	}
+	// RSA cannot be sold to a company at any phase — check it before the
+	// phase gate so the refusal names the real reason.
+	if privateName == "RSA" {
+		return game.NewResult(false, "RSA cannot be sold to a company", false)
+	}
+	if rules.PrivateBuyPhase != "" && !gs.phaseAtLeast(rules.PrivateBuyPhase) {
+		return game.NewResult(false, fmt.Sprintf("Companies can only buy privates from phase %s", rules.PrivateBuyPhase), false)
+	}
+	if rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
+		return game.NewResult(false, fmt.Sprintf("Companies can no longer buy privates from phase %s", rules.PrivateClosePhase), false)
+	}
+	private := gs.state.GetPrivate(privateName)
+	if private == nil {
+		return game.NewResult(false, fmt.Sprintf("Private %s is not owned by a player (record ownership first: buy %s <player>)", privateName, privateName), false)
+	}
+	if private.Closed {
+		return game.NewResult(false, fmt.Sprintf("%s is closed", private.Name), false)
+	}
+	owner := gs.state.Players[private.Owner]
+	if owner == nil {
+		if private.Owner == "" {
+			return game.NewResult(false, fmt.Sprintf("%s is not owned by a player", private.Name), false)
+		}
+		return game.NewResult(false, fmt.Sprintf("%s is owned by %s, not a player — companies can only buy a player's private", private.Name, private.Owner), false)
+	}
+	value := private.FaceValue
+	if price < 1 || price > 2*value {
+		return game.NewResult(false, fmt.Sprintf("The price for %s must be $1 to $%d (1 to twice its $%d value)", private.Name, 2*value, value), false)
+	}
+	comp := gs.state.Companies[buyer]
+	if comp.Cash < price {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, private.Name, comp.Cash), false)
+	}
+
+	comp.AdjustCash(-price)
+	owner.AdjustCash(price)
+	private.Owner = buyer
+	private.SoldFor = price
+	if private.Revenue > 0 {
+		owner.Income -= private.Revenue
+		comp.Income += private.Revenue
+	}
+	res := game.NewResult(true, fmt.Sprintf("%s buys %s from %s for $%d", buyer, private.Name, owner.Name, price), true)
+	res.Actor = buyer
+	if private.Revenue > 0 {
+		res.Effects = append(res.Effects, fmt.Sprintf("%s income $%d → %s", private.Name, private.Revenue, buyer))
+	}
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// <CO> buys token <CO> <price>
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) buyToken(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("Buying a station token"); res != nil {
+		return res
+	}
+	buyer := strings.ToUpper(getString(params, "company"))
+	target := strings.ToUpper(getString(params, "target"))
+	price := getInt(params, "price")
+
+	if !gs.state.Options["tokens"] {
+		return game.NewResult(false, "The tokens option is off — station tokens cannot be bought", false)
+	}
+	if !gs.phaseAtLeast(phase6H) {
+		return game.NewResult(false, "Station tokens can be bought from phase 6H", false)
+	}
+	if !gs.companyStarted(buyer) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", buyer), false)
+	}
+	if buyer == target {
+		return game.NewResult(false, fmt.Sprintf("%s cannot buy its own station token", buyer), false)
+	}
+	seller, exists := gs.state.Companies[target]
+	if !exists || !gs.companyStarted(target) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", target), false)
+	}
+	if seller.President == "" {
+		return game.NewResult(false, fmt.Sprintf("%s has no president — its station token cannot be bought", target), false)
+	}
+	if price <= 0 {
+		return game.NewResult(false, "The token price must be positive", false)
+	}
+	if gs.state.SaleBundles[tokenBuyKey(buyer)] == gs.setToken() {
+		return game.NewResult(false, fmt.Sprintf("%s already bought a station token this turn", buyer), false)
+	}
+	comp := gs.state.Companies[buyer]
+	if comp.Cash < price {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d for the station token (has $%d)", buyer, price, comp.Cash), false)
+	}
+
+	comp.AdjustCash(-price)
+	seller.AdjustCash(price)
+	gs.state.SaleBundles[tokenBuyKey(buyer)] = gs.setToken()
+	res := game.NewResult(true, fmt.Sprintf("%s buys a station token from %s for $%d", buyer, target, price), true)
+	res.Actor = buyer
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// <CO> etoken
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) buyEToken(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("E-tokens"); res != nil {
+		return res
+	}
+	rules := gs.rules()
+	company := strings.ToUpper(getString(params, "company"))
+	for _, option := range []string{"electric", "bonds", "tokens"} {
+		if !gs.state.Options[option] {
+			return game.NewResult(false, "E-tokens need the electric, bonds and tokens options on", false)
+		}
+	}
+	phase := gs.currentPhase()
+	if !gs.phaseAtLeast(phase12H) {
+		return game.NewResult(false, "E-tokens are available from phase 12H", false)
+	}
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", company), false)
+	}
+	comp := gs.state.Companies[company]
+	if comp.EToken {
+		return game.NewResult(false, fmt.Sprintf("%s already has an E-token", company), false)
+	}
+	first := true
+	for _, other := range gs.state.Companies {
+		if other != nil && other.EToken {
+			first = false
+			break
+		}
+	}
+	price, ok := eTokenPrice1849(rules, phase, first)
+	if !ok {
+		return game.NewResult(false, "E-tokens are not available in this phase", false)
+	}
+	if comp.Cash < price {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d for an E-token (has $%d)", company, price, comp.Cash), false)
+	}
+
+	comp.AdjustCash(-price)
+	comp.EToken = true
+	res := game.NewResult(true, fmt.Sprintf("%s buys an E-token for $%d", company, price), true)
+	res.Actor = company
+	return res
+}
+
+// eTokenPrice1849 returns the E-token price at a phase: the first one sold and
+// every later one.
+func eTokenPrice1849(rules game.RulesProfile, phase string, first bool) (int, bool) {
+	chosen := -1
+	for i, entry := range rules.EToken.Prices {
+		if game.PhaseAtLeast(rules.Phases.Order, phase, entry.Phase) {
+			chosen = i
+		}
+	}
+	if chosen < 0 {
+		return 0, false
+	}
+	if first {
+		return rules.EToken.Prices[chosen].First, true
+	}
+	return rules.EToken.Prices[chosen].Later, true
+}
+
+// ---------------------------------------------------------------------------
+// Bonds through `loan` / `repay`
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) takeBond1849(params map[string]interface{}) *game.Result {
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	rules := gs.rules()
+	if !gs.state.Options["bonds"] {
+		return game.NewResult(false, "The bonds option is off — bonds cannot be issued", false)
+	}
+	if !gs.phaseAtLeast(phase8H) {
+		return game.NewResult(false, "Bonds can be issued from phase 8H", false)
+	}
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", company), false)
+	}
+	comp := gs.state.Companies[company]
+	if count != 1 {
+		return game.NewResult(false, fmt.Sprintf("%s can issue one bond only — use: %s loan 1", company, company), false)
+	}
+	if comp.Loans >= rules.Bonds.MaxPerCompany {
+		return game.NewResult(false, fmt.Sprintf("%s already has a bond outstanding", company), false)
+	}
+	if gs.state.SaleBundles[bondTurnKey(company)] == gs.setToken() {
+		return game.NewResult(false, fmt.Sprintf("%s already issued or repaid its bond this turn", company), false)
+	}
+
+	value := rules.Bonds.Value
+	comp.Loans++
+	comp.AdjustCash(value)
+	gs.state.SaleBundles[bondTurnKey(company)] = gs.setToken()
+	gs.state.SaleBundles[bondIssuedKey(company)] = gs.setToken()
+
+	res := game.NewResult(true, fmt.Sprintf("%s issues a $%d bond (+$%d)", company, value, value), true)
+	res.Actor = company
+	if line, moved := gs.moveMarketPrice(comp, -rules.Bonds.MoveSpaces); moved {
+		res.Effects = append(res.Effects, line)
+	}
+	return res
+}
+
+func (gs *GameService) repayBond1849(params map[string]interface{}) *game.Result {
+	company := strings.ToUpper(getString(params, "company"))
+	count := getInt(params, "count")
+	rules := gs.rules()
+	if !gs.state.Options["bonds"] {
+		return game.NewResult(false, "The bonds option is off — bonds cannot be repaid", false)
+	}
+	if !gs.phaseAtLeast(phase8H) {
+		return game.NewResult(false, "Bonds can be repaid from phase 8H", false)
+	}
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", company), false)
+	}
+	comp := gs.state.Companies[company]
+	if count != 1 {
+		return game.NewResult(false, fmt.Sprintf("%s can repay one bond only — use: %s repay 1", company, company), false)
+	}
+	if comp.Loans <= 0 {
+		return game.NewResult(false, fmt.Sprintf("%s has no bond to repay", company), false)
+	}
+	if gs.state.SaleBundles[bondTurnKey(company)] == gs.setToken() {
+		return game.NewResult(false, fmt.Sprintf("%s already issued or repaid its bond this turn", company), false)
+	}
+	value := rules.Bonds.Value
+	if comp.Cash < value {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d to repay its bond (has $%d)", company, value, comp.Cash), false)
+	}
+
+	comp.AdjustCash(-value)
+	comp.Loans--
+	gs.state.SaleBundles[bondTurnKey(company)] = gs.setToken()
+	gs.state.SaleBundles[bondRepaidKey(company)] = gs.setToken()
+
+	res := game.NewResult(true, fmt.Sprintf("%s repays its $%d bond (-$%d)", company, value, value), true)
+	res.Actor = company
+	if line, moved := gs.moveMarketPrice(comp, rules.Bonds.MoveSpaces); moved {
+		res.Effects = append(res.Effects, line)
+	}
+	return res
+}
+
+// bondInterest1849 computes the interest due when a company's turn ends. It is
+// not charged in the turn the bond is issued. A company that is short hands
+// the rest to its president; when even the president cannot cover it, the
+// turn cannot end (refuse before any state change).
+func (gs *GameService) bondInterest1849(comp *entity.Company) (companyPay, presidentPay int, refuse string) {
+	rules := gs.rules()
+	if !rules.Bonds.Enabled || !gs.state.Options["bonds"] {
+		return 0, 0, ""
+	}
+	if gs.state.SaleBundles[bondIssuedKey(comp.Name)] == gs.setToken() {
+		return 0, 0, "" // issued this turn: interest starts next turn
+	}
+	loans := comp.Loans
+	if gs.state.SaleBundles[bondRepaidKey(comp.Name)] == gs.setToken() {
+		// The interest step comes before the bond step (g_1849/game.rb
+		// 511-512): a bond repaid this turn still owed this turn's interest.
+		loans++
+	}
+	if loans <= 0 {
+		return 0, 0, ""
+	}
+	due := rules.Bonds.Interest * loans
+	if due <= 0 {
+		return 0, 0, ""
+	}
+	if comp.Cash >= due {
+		return due, 0, ""
+	}
+	companyPay = comp.Cash
+	rest := due - companyPay
+	president := gs.state.Players[comp.President]
+	if president == nil {
+		return 0, 0, fmt.Sprintf("%s cannot pay its $%d bond interest and has no president to cover the rest", comp.Name, due)
+	}
+	if president.Cash < rest {
+		return 0, 0, fmt.Sprintf("%s cannot cover the rest of %s's $%d bond interest (has $%d, needs $%d)",
+			president.Name, comp.Name, due, president.Cash, rest)
+	}
+	return companyPay, rest, ""
+}
+
+// ---------------------------------------------------------------------------
+// close: `close RSA` closes a private, `close ATA` closes a company
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) close1849(name string) *game.Result {
+	if private := gs.state.GetPrivate(name); private != nil {
+		if private.Closed {
+			res := game.NewResult(true, fmt.Sprintf("%s is already closed", private.Name), false)
+			res.Actor = name
+			return res
+		}
+		private.Closed = true
+		res := game.NewResult(true, fmt.Sprintf("%s closed", private.Name), true)
+		res.Actor = name
+		return res
+	}
+	if comp, exists := gs.state.Companies[name]; exists {
+		if comp.Status == game.CompanyStatusLiquidated {
+			return game.NewResult(false, fmt.Sprintf("%s is already closed", name), false)
+		}
+		effects := gs.closeCompany1849(comp)
+		res := game.NewResult(true, fmt.Sprintf("%s closed", name), true)
+		res.Actor = name
+		res.Effects = effects
+		return res
+	}
+	return game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
+}
+
+// closeCompany1849 closes a corporation (price 0, bankruptcy or `close <CO>`):
+// every certificate becomes void, the treasury returns to the bank, the company
+// leaves the starting order's front and goes to its end, and it may not start
+// again in the same stock round.
+func (gs *GameService) closeCompany1849(comp *entity.Company) []string {
+	name := comp.Name
+	s := gs.state
+	s.ClearCompanyShares(name)
+	s.ClearCompanyShorts(name)
+	comp.Cash = 0
+	comp.President = ""
+	comp.Secure = false
+	comp.LastCert = ""
+	comp.EToken = false
+	comp.Loans = 0
+	comp.InterestDue = 0
+	comp.TokensDue = 0
+	comp.Income = 0
+	comp.Escrow = 0
+	comp.Floated = false
+	comp.Operated = false
+	comp.OperatedTurns = 0
+	comp.Done = true
+	comp.Par = 0
+	comp.Value = 0
+	comp.MarketPos = game.NotOnMarket
+	comp.MarketCell = nil
+	comp.Status = game.CompanyStatusLiquidated
+	s.Takeovers = append(s.Takeovers, game.Takeover{Company: name})
+	s.RemoveFromOperatingQueue(name)
+	s.AdvanceActiveCompany()
+	if s.Round == game.RoundSR {
+		s.SaleBundles[closedKey(name)] = strconv.Itoa(s.RoundNumber)
+	}
+	// A closed company goes to the end of the starting order.
+	if len(s.StartOrder) > 0 {
+		order := make([]string, 0, len(s.StartOrder))
+		for _, item := range s.StartOrder {
+			if item != name {
+				order = append(order, item)
+			}
+		}
+		if containsName(s.StartOrder, name) {
+			order = append(order, name)
+		}
+		s.StartOrder = order
+	}
+	return []string{fmt.Sprintf("%s closed — its certificates are void", name)}
+}
+
+// ---------------------------------------------------------------------------
+// bankrupt / rescue
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) bankrupt1849(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("Bankruptcy"); res != nil {
+		return res
+	}
+	company := strings.ToUpper(getString(params, "company"))
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s is not in play", company), false)
+	}
+	comp := gs.state.Companies[company]
+	president := gs.state.Players[comp.President]
+	if president == nil {
+		return game.NewResult(false, fmt.Sprintf("%s has no president to bankrupt", company), false)
+	}
+
+	cash := president.Cash
+	president.AdjustCash(-cash)
+	comp.AdjustCash(cash)
+	effects := gs.closeCompany1849(comp)
+	if cash > 0 {
+		effects = append([]string{fmt.Sprintf("%s pays $%d to %s", president.Name, cash, company)}, effects...)
+	}
+	msg := fmt.Sprintf("%s bankrupt: %s's cash goes to the company and %s closes", company, president.Name, company)
+	if !gs.playerHoldsAnyShares(president.Name) {
+		president.Bankrupt = true
+		effects = append(effects, fmt.Sprintf("%s is out of the game — use `%s rescue` for $500 from the bank ($750 off the final score)", president.Name, president.Name))
+	}
+	res := game.NewResult(true, msg, true)
+	res.Actor = company
+	res.Effects = effects
+	return res
+}
+
+func (gs *GameService) rescue1849(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("Rescue"); res != nil {
+		return res
+	}
+	player := strings.ToUpper(getString(params, "player"))
+	p := gs.state.Players[player]
+	if p == nil {
+		return game.NewResult(false, fmt.Sprintf("Player %s not found", player), false)
+	}
+	if gs.playerHoldsAnyShares(player) {
+		return game.NewResult(false, fmt.Sprintf("%s still holds shares — rescue is for a president left without shares", player), false)
+	}
+	p.Bankrupt = false
+	p.AdjustCash(500)
+	p.Penalty += 750
+	res := game.NewResult(true, fmt.Sprintf("%s rescues: +$500 from the bank, $750 off the final score", player), true)
+	res.Actor = player
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// lastcert <CO> <holder>
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) lastCert1849(params map[string]interface{}) *game.Result {
+	if res := gs.require1849("The last certificate command"); res != nil {
+		return res
+	}
+	company := strings.ToUpper(getString(params, "company"))
+	holder := strings.ToUpper(getString(params, "holder"))
+	if !gs.companyStarted(company) {
+		return game.NewResult(false, fmt.Sprintf("%s is not in play", company), false)
+	}
+	comp := gs.state.Companies[company]
+	if comp.LastCert == holder {
+		return game.NewResult(false, fmt.Sprintf("%s already holds the last certificate of %s", holder, company), false)
+	}
+	if holder != comp.Name && holder != game.PoolOwner && gs.state.Players[holder] == nil {
+		return game.NewResult(false, fmt.Sprintf("Holder %s not found — use a player, POOL or %s", holder, company), false)
+	}
+	need := game.LastCertNeeded(holder, comp.President)
+	held := gs.state.GetSharesHeld(holder, company)
+	if held < need {
+		return game.NewResult(false, fmt.Sprintf("%s holds %d %s %s — the last certificate needs at least %d",
+			holder, held, company, plural(held, "share", "shares"), need), false)
+	}
+	old := comp.LastCert
+	comp.LastCert = holder
+	res := game.NewResult(true, fmt.Sprintf("%s last certificate: %s → %s", company, old, holder), true)
+	res.Actor = company
+	return res
+}
+
+// ---------------------------------------------------------------------------
+// Sale reordering (1849 reorder_corps): corporations moved through sales that
+// land on the same price cell keep their relative operating order from before
+// the stock round, and follow the unmoved corporations of that cell.
+// ---------------------------------------------------------------------------
+
+// snapshotSaleOrder1849 records the operating order at the start of the stock
+// round (lazily, before the first sale movement of the round).
+func (gs *GameService) snapshotSaleOrder1849() {
+	round := gs.state.RoundNumber
+	if gs.state.SaleBundles[saleOrderSnapshotKey(round)] == "set" {
+		return
+	}
+	names := make([]string, 0, len(gs.state.Companies))
+	for name, comp := range gs.state.Companies {
+		if comp != nil && comp.Par > 0 {
+			names = append(names, name)
+		}
+	}
+	gs.state.SortByOperatingOrder(names)
+	for rank, name := range names {
+		gs.state.SaleBundles[saleOrderRankKey(round, name)] = strconv.Itoa(rank)
+	}
+	gs.state.SaleBundles[saleOrderSnapshotKey(round)] = "set"
+}
+
+// reorderCorps1849 reorders every price cell whose corporations moved through
+// sales this stock round: unmoved corporations keep their current order, then
+// the moved ones follow in their pre-round operating order.
+func (gs *GameService) reorderCorps1849() {
+	s := gs.state
+	round := s.RoundNumber
+	// 1849 reorder_corps: nothing happens unless more than one corporation
+	// moved through sales in the round.
+	movedTotal := 0
+	for name := range s.Companies {
+		if s.SaleBundles[saleMovedKey(round, name)] == "1" {
+			movedTotal++
+		}
+	}
+	if movedTotal <= 1 {
+		return
+	}
+	groups := make(map[int][]string)
+	for name, comp := range s.Companies {
+		if comp == nil || comp.Par == 0 || !comp.Floated || comp.MarketPos == game.NotOnMarket {
+			continue
+		}
+		groups[comp.MarketPos] = append(groups[comp.MarketPos], name)
+	}
+	for _, names := range groups {
+		if len(names) < 2 {
+			continue
+		}
+		s.SortByOperatingOrder(names)
+		var unmoved, moved []string
+		for _, name := range names {
+			if s.SaleBundles[saleMovedKey(round, name)] == "1" {
+				moved = append(moved, name)
+			} else {
+				unmoved = append(unmoved, name)
+			}
+		}
+		if len(moved) == 0 {
+			continue
+		}
+		rank := func(name string) int {
+			value := s.SaleBundles[saleOrderRankKey(round, name)]
+			if value == "" {
+				return 1 << 30
+			}
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return 1 << 30
+			}
+			return n
+		}
+		sort.SliceStable(moved, func(i, j int) bool { return rank(moved[i]) < rank(moved[j]) })
+		desired := append(unmoved, moved...)
+		same := true
+		for i := range desired {
+			if desired[i] != names[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			continue
+		}
+		for _, name := range desired {
+			s.MarketClock++
+			s.Companies[name].MarketSince = s.MarketClock
+		}
+	}
+}
+
+// applySaleReorder1849 records a sale-driven price move and re-applies the
+// 1849 same-cell operating order.
+func (gs *GameService) applySaleReorder1849(company string, moved bool) {
+	if !gs.rules().Market.PreserveSaleOrder {
+		return
+	}
+	if !moved {
+		return
+	}
+	gs.snapshotSaleOrder1849()
+	gs.state.SaleBundles[saleMovedKey(gs.state.RoundNumber, company)] = "1"
+	gs.reorderCorps1849()
+}
+
+// ---------------------------------------------------------------------------
+// After-command hook: companies at 0 close, the bank running out is flagged
+// ---------------------------------------------------------------------------
+
+func (gs *GameService) afterCommand1849(result *game.Result) {
+	if !gs.rules().LastCertificate {
+		return
+	}
+	rules := gs.rules()
+	ops := rules.Ops()
+	if ops.Valid() {
+		for _, name := range sortedCompanyNames(gs.state.Companies) {
+			comp := gs.state.Companies[name]
+			if comp == nil || comp.Par == 0 || comp.Status == game.CompanyStatusLiquidated ||
+				comp.MarketPos == game.NotOnMarket {
+				continue
+			}
+			if ops.Zones(comp.MarketPos).Close {
+				result.Effects = append(result.Effects, gs.closeCompany1849(comp)...)
+			}
+		}
+	}
+	if !gs.state.BankBroken && gs.state.BankSize > 0 && gs.state.GetBankRemaining() <= 0 {
+		gs.state.BankBroken = true
+		result.Effects = append(result.Effects, "The bank is empty — the game ends when the next stock round would start")
+	}
+}

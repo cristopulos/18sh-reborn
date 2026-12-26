@@ -285,6 +285,24 @@ export function contrastText(backgroundHex: string): string {
   return luminance > 0.6 ? '#3D3D3D' : '#FFFFFF';
 }
 
+/** WCAG contrast ratio of two hex colors. */
+function contrast(a: string, b: string): number {
+  const [light, dark] = [a, b]
+    .map((hex) => {
+      const digits = normalizeHex(hex).slice(1).replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3');
+      const [r, g, blue] = [0, 2, 4].map((at) => {
+        const c = parseInt(digits.slice(at, at + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * blue;
+    })
+    .sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/** Their printed letter colors are close to the background (purple on navy): use black or white. */
+const PLAIN_TEXT_VARIANTS = new Set(['1849', '1862']);
+
 /**
  * Resolve a company's display colors.
  *
@@ -307,6 +325,10 @@ export function resolveCompanyColors(
     : hasBackground
       ? contrastText(background)
       : fallback.text;
+  if (PLAIN_TEXT_VARIANTS.has(variant) && contrast(background, text) < 4.5) {
+    const plain = contrast(background, '#FFFFFF') >= contrast(background, '#1F1F1F') ? '#FFFFFF' : '#1F1F1F';
+    return { background, text: plain };
+  }
   return { background, text };
 }
 

@@ -11,6 +11,7 @@ var PrivateCompanyRegistry = map[string]func() []*game.PrivateCompany{
 	"1846":          DefaultPrivates1846,
 	"18USA":         Privates18USA,
 	"1889 Shikkoku": DefaultPrivates1889,
+	"1849":          Privates1849,
 }
 
 // GetPrivateCompanies returns the private companies for a given variant.

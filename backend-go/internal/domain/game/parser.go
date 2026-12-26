@@ -117,24 +117,43 @@ func (p *argParser) parse(parts []string) *Command {
 			}
 		}
 	case "merge":
-		// merge <A> + <B> or merge <A> <B>
-		if len(parts) == 4 && parts[2] == "+" {
-			return &Command{
-				Type: CmdMerge,
-				Params: map[string]interface{}{
-					"absorbed": parts[1],
-					"survivor": parts[3],
-				},
-			}
+		// merge <A> + <B> [norun] or merge <A> <B> [norun]
+		// 1862 adds the optional `norun` keyword: an acquisition at the END of
+		// the survivor's turn (the survivor is marked done this OR).
+		args := parts[1:]
+		norun := false
+		if len(args) > 0 && strings.EqualFold(args[len(args)-1], "norun") {
+			norun = true
+			args = args[:len(args)-1]
 		}
-		if len(parts) == 3 {
-			return &Command{
-				Type: CmdMerge,
-				Params: map[string]interface{}{
-					"absorbed": parts[1],
-					"survivor": parts[2],
-				},
+		var absorbed, survivor string
+		switch len(args) {
+		case 3:
+			if args[1] != "+" {
+				return nil
 			}
+			absorbed, survivor = args[0], args[2]
+		case 2:
+			absorbed, survivor = args[0], args[1]
+		default:
+			return nil
+		}
+		cmd := &Command{
+			Type: CmdMerge,
+			Params: map[string]interface{}{
+				"absorbed": absorbed,
+				"survivor": survivor,
+			},
+		}
+		if norun {
+			cmd.Params["norun"] = true
+		}
+		return cmd
+	case "lner":
+		// lner — 1862: record the LNER formation and start the final set.
+		return &Command{
+			Type:   CmdLNER,
+			Params: map[string]interface{}{},
 		}
 	case "end_game", "endgame":
 		return &Command{
@@ -220,6 +239,70 @@ func (p *argParser) parse(parts []string) *Command {
 			Type:   CmdUndo,
 			Params: map[string]interface{}{},
 		}
+	case "phase":
+		// phase <6H> — 1849 phase tracker (forward only).
+		if len(parts) >= 2 {
+			return &Command{
+				Type:   CmdSetPhase,
+				Params: map[string]interface{}{"phase": parts[1]},
+			}
+		}
+	case "corporder", "corp-order":
+		// corporder AFG RCS ... | corporder random — 1849 starting order.
+		if len(parts) >= 2 {
+			if len(parts) == 2 && strings.EqualFold(parts[1], "random") {
+				return &Command{
+					Type:   CmdCorpOrder,
+					Params: map[string]interface{}{"random": true},
+				}
+			}
+			return &Command{
+				Type:   CmdCorpOrder,
+				Params: map[string]interface{}{"companies": append([]string(nil), parts[1:]...)},
+			}
+		}
+	case "option":
+		// option <name> on|off — 1849 per-game options (before the first par).
+		if len(parts) >= 3 {
+			var on bool
+			switch strings.ToLower(parts[2]) {
+			case "on", "true", "1":
+				on = true
+			case "off", "false", "0":
+				on = false
+			default:
+				return &Command{
+					Type:   CmdInvalid,
+					Params: map[string]interface{}{"error": strconv.Quote(parts[2]) + " is not on or off"},
+				}
+			}
+			return &Command{
+				Type: CmdSetOption,
+				Params: map[string]interface{}{
+					"name": strings.ToLower(parts[1]),
+					"on":   on,
+				},
+			}
+		}
+	case "bankrupt":
+		// bankrupt <company> — 1849 bankruptcy of a corporation.
+		if len(parts) >= 2 {
+			return &Command{
+				Type:   CmdBankrupt,
+				Params: map[string]interface{}{"company": parts[1]},
+			}
+		}
+	case "lastcert":
+		// lastcert <company> <holder> — 1849 last certificate designation.
+		if len(parts) >= 3 {
+			return &Command{
+				Type: CmdLastCert,
+				Params: map[string]interface{}{
+					"company": parts[1],
+					"holder":  parts[2],
+				},
+			}
+		}
 	case "set_order", "set-order":
 		// Retired with the private draft; kept parsing so users get a clear
 		// retirement message instead of "unknown command".
@@ -249,19 +332,88 @@ func (p *argParser) parse(parts []string) *Command {
 		cmd := strings.ToLower(parts[1])
 
 		switch cmd {
-		case "buy":
-			// <player> buy [private] — a named player acquires a private
-			// (companies cannot own privates in this tracker).
+		case "buy", "buys":
+			// <player> buy [private] — a named player acquires a private.
+			// 1849 adds two company forms:
+			//   <company> buy <private> <price>      (a company buys a private)
+			//   <company> buy[s] token <company> <price> (station token sale)
+			if len(parts) >= 3 && strings.EqualFold(parts[2], "token") {
+				if len(parts) >= 5 {
+					return &Command{
+						Type: CmdBuyToken,
+						Params: map[string]interface{}{
+							"company": entity,
+							"target":  parts[3],
+							"price":   p.num(parts[4]),
+						},
+					}
+				}
+				return &Command{
+					Type:   CmdInvalid,
+					Params: map[string]interface{}{"error": "token purchase needs a seller and a price: <CO> buys token <CO> <price>"},
+				}
+			}
+			if cmd == "buys" {
+				// Not a token purchase: the share parser handles `buys`.
+				return p.parseBuySell(parts, entity, true)
+			}
+			// <entity> buy <private> [<price>] — the dispatcher decides whether
+			// the buyer is a player (a private purchase; the trailing price is
+			// the 1849 auction result, ignored by the other variants) or a
+			// company (1849 company purchase). Keeping one shape restores the
+			// pre-1849 behavior of `ALICE buy SC 60` in every other variant.
 			c := &Command{
 				Type: CmdBuyPrivate,
 				Params: map[string]interface{}{
-					"player": entity,
+					"player":     entity,
+					"fromEntity": true,
 				},
 			}
 			if len(parts) >= 3 {
 				c.Params["company"] = parts[2]
 			}
+			if len(parts) >= 4 {
+				c.Params["price"] = p.num(parts[3])
+			}
 			return c
+		case "issue":
+			// <company> issue <n> — 1849: sell own shares to the bank pool.
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdIssueShares,
+					Params: map[string]interface{}{
+						"company": entity,
+						"count":   p.num(parts[2]),
+					},
+				}
+			}
+		case "redeem":
+			// <company> redeem <n> — 1849: buy certificates back from the pool.
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdRedeemShares,
+					Params: map[string]interface{}{
+						"company": entity,
+						"count":   p.num(parts[2]),
+					},
+				}
+			}
+		case "etoken":
+			// <company> etoken — 1849 electric option: buy an E-token.
+			return &Command{
+				Type: CmdEToken,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "rescue":
+			// <player> rescue — 1849: 500 from the bank, 750 off final score.
+			return &Command{
+				Type: CmdRescue,
+				Params: map[string]interface{}{
+					"player": entity,
+				},
+			}
 		case "float", "f":
 			if len(parts) >= 3 {
 				shareSize := 10
@@ -292,6 +444,8 @@ func (p *argParser) parse(parts []string) *Command {
 			}
 		case "par":
 			// <company> par <amount> [size] [president] [by <starter>]
+			// 1862 adds: [bid <n>] (chartered Parliament start) and the
+			// `unchartered` keyword (stock-round start).
 			// The fourth token is a share size when it is numeric, otherwise the
 			// legacy optional president name.
 			// `by` names the player who started the auction when somebody else
@@ -309,14 +463,27 @@ func (p *argParser) parse(parts []string) *Command {
 						"amount":  p.num(parts[2]),
 					},
 				}
-				if len(parts) >= 4 {
-					if size, err := strconv.Atoi(parts[3]); err == nil {
-						cmd.Params["size"] = size
-						if len(parts) >= 5 {
-							cmd.Params["president"] = parts[4]
+				for i := 3; i < len(parts); i++ {
+					lower := strings.ToLower(parts[i])
+					switch {
+					case lower == "bid" && i+1 < len(parts):
+						cmd.Params["bid"] = p.num(parts[i+1])
+						i++
+					case lower == "unchartered":
+						cmd.Params["unchartered"] = true
+					case lower == "size" && i+1 < len(parts):
+						cmd.Params["size"] = p.num(parts[i+1])
+						i++
+					default:
+						if _, hasSize := cmd.Params["size"]; !hasSize {
+							if size, err := strconv.Atoi(parts[i]); err == nil {
+								cmd.Params["size"] = size
+								continue
+							}
 						}
-					} else {
-						cmd.Params["president"] = parts[3]
+						if _, hasPresident := cmd.Params["president"]; !hasPresident {
+							cmd.Params["president"] = parts[i]
+						}
 					}
 				}
 				if starter != "" {
@@ -481,6 +648,52 @@ func (p *argParser) parse(parts []string) *Command {
 					"company": entity,
 				},
 			}
+		case "bankrupt":
+			// <company> bankrupt — 1862: auto-pay holders, wipe and restart.
+			return &Command{
+				Type: CmdBankrupt,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "tokens":
+			// <company> tokens <n> — 1862 unchartered token purchase at float.
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdTokens,
+					Params: map[string]interface{}{
+						"company": entity,
+						"count":   p.num(parts[2]),
+					},
+				}
+			}
+		case "trainless":
+			// <company> trainless — 1862: toggle half-value shares.
+			return &Command{
+				Type: CmdTrainless,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
+		case "hudson":
+			// <company> hudson <revenue> — 1862: G Hudson Manoeuvre dividend.
+			if len(parts) >= 3 {
+				return &Command{
+					Type: CmdHudson,
+					Params: map[string]interface{}{
+						"company": entity,
+						"amount":  p.num(parts[2]),
+					},
+				}
+			}
+		case "refinance":
+			// <company> refinance — 1862: the half-return exchange.
+			return &Command{
+				Type: CmdRefinance,
+				Params: map[string]interface{}{
+					"company": entity,
+				},
+			}
 		case "liquidate":
 			// <company> liquidate <bid> [<acquirer>] — record a 0l sale directly
 			if len(parts) >= 3 {
@@ -595,6 +808,7 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 	target := parts[targetIdx]
 	var price int
 	var source string
+	flat := false
 
 	idx := targetIdx + 1
 	for idx < len(parts) {
@@ -604,6 +818,11 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		if lower == "from" && idx+1 < len(parts) && isBuy {
 			source = parts[idx+1]
 			idx += 2
+			continue
+		}
+		if lower == "flat" && !isBuy {
+			flat = true
+			idx++
 			continue
 		}
 
@@ -642,7 +861,7 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		}
 		return cmd
 	}
-	return &Command{
+	cmd := &Command{
 		Type: CmdSellShares,
 		Params: map[string]interface{}{
 			"seller":  entity,
@@ -651,6 +870,10 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 			"price":   price,
 		},
 	}
+	if flat {
+		cmd.Params["flat"] = true
+	}
+	return cmd
 }
 
 // atoi converts a fully numeric string to int, returning 0 for anything else.

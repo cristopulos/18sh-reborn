@@ -104,6 +104,11 @@ var variantColorAliases = map[string]map[string]string{
 		"SAN": "SR", "IYO": "IR", "TAKA": "KO", "TER": "TR", "TKR": "KU",
 		"AWA": "AR", "UWA": "UR",
 	},
+	"1862": {
+		"E&H": "EH", "I&B": "IB", "L&D": "LD", "L&E": "LE", "L&H": "LH",
+		"N&B": "NB", "N&E": "NE", "N&S": "NS", "Y&N": "YN", "W&F": "WF",
+		"WSTI": "WSTI",
+	},
 }
 
 // UnfloatedColoredCompanies returns the variant's official colored

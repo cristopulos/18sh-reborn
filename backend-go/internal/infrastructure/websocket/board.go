@@ -25,9 +25,9 @@ func encode(kind string, payload any) []byte {
 
 // syncBoard brings the map's turns, stations and trains up to date with the
 // game. It reports whether anything changed.
-func syncBoard(b *board.Board, state *game.State) bool {
+func syncBoard(def *board.Def, b *board.Board, state *game.State) bool {
 	turns := state.Round == game.RoundOR && b.SyncTurns(state.RoundNumber, state.ORNumber, state.ORQueue)
-	return b.SyncTakeovers(takeovers(state)) || turns
+	return b.SyncTakeovers(def, takeovers(state)) || turns
 }
 
 func takeovers(state *game.State) []board.Takeover {
@@ -66,7 +66,7 @@ func (c *Client) handleMap(raw json.RawMessage, editing bool) {
 	if b == nil {
 		b = board.New()
 	}
-	syncBoard(b, state)
+	syncBoard(def, b, state)
 	if editing {
 		var edit board.Edit
 		if err = json.Unmarshal(raw, &edit); err == nil {
@@ -90,13 +90,14 @@ func (c *Client) handleMap(raw json.RawMessage, editing bool) {
 
 // refreshBoard brings a map in use up to date with the game.
 func (h *Hub) refreshBoard(gameName string, state *game.State) {
-	if board.For(state.GameVariant) == nil {
+	def := board.For(state.GameVariant)
+	if def == nil {
 		return
 	}
 	h.boardMu.Lock()
 	defer h.boardMu.Unlock()
 	b, err := h.repo.LoadBoard(gameName)
-	if err != nil || b == nil || !syncBoard(b, state) {
+	if err != nil || b == nil || !syncBoard(def, b, state) {
 		return
 	}
 	if err := h.repo.SaveBoard(gameName, b); err != nil {

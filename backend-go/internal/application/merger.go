@@ -379,6 +379,8 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	a.MarketCell = nil
 	a.Par = 0
 	a.Value = 0
+	gs.state.RemoveFromOperatingQueue(absorbed)
+	gs.state.AdvanceActiveCompany()
 	effects = append(effects, fmt.Sprintf("%s absorbed into %s and liquidated", absorbed, survivor))
 
 	gs.state.SaleBundles[restructureKey(survivor)] = gs.setToken()

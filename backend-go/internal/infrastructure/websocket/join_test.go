@@ -25,7 +25,8 @@ func TestJoinLink(t *testing.T) {
 		}
 	}
 	link("my game", "1889 Shikkoku", ":8080/map?game=my+game")
-	link("my game", "1846", ":8080/?game=my+game")
+	link("my game", "1846", ":8080/map?game=my+game")
+	link("my game", "18Mex", ":8080/?game=my+game")
 	hub.BroadcastState("my game", state)
 	link("my game", "1889 Shikkoku", ":8080/map")
 

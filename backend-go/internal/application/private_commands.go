@@ -20,6 +20,28 @@ import (
 // are updated so certificate counting and scoring keep working; no bid/turn
 // machinery is involved.
 func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Result {
+	// A non-player buyer is a company buying a player's private
+	// (`<CO> buy <private> <price>`); the parser keeps one shared shape so
+	// player purchases work identically in every variant. Outside 1849 the
+	// company handler refuses with its "only available in 1849" message, as
+	// before the 1849 engine was added.
+	entity := strings.ToUpper(getString(params, "player"))
+	if entity != "" && getBool(params, "fromEntity") {
+		if _, isPlayer := gs.state.Players[entity]; !isPlayer {
+			companyParams := map[string]interface{}{
+				"buyer":   entity,
+				"private": getString(params, "company"),
+			}
+			if price, ok := params["price"]; ok {
+				companyParams["price"] = price
+			}
+			return gs.buyPrivateCompany(companyParams)
+		}
+	}
+	// 1849: all privates close at phase 12H — no private can be bought then.
+	if rules := gs.rules(); rules.Phases.Enabled && rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
+		return game.NewResult(false, fmt.Sprintf("All private companies closed in phase %s", rules.PrivateClosePhase), false)
+	}
 	if len(gs.state.Privates) == 0 {
 		privates := variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
 		if len(privates) == 0 {
@@ -79,6 +101,17 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	}
 
 	price := company.FaceValue
+	// 1849: a player purchase may record the auction result (`ALICE buy SCE 25`):
+	// any price from 1. The other variants keep the printed face value.
+	if gs.is1849() {
+		if _, hasPrice := params["price"]; hasPrice {
+			explicit := getInt(params, "price")
+			if explicit < 1 {
+				return game.NewResult(false, fmt.Sprintf("The price for %s must be at least $1", company.Name), false)
+			}
+			price = explicit
+		}
+	}
 	if player.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, company.Name, player.Cash), false)
 	}

@@ -11,7 +11,15 @@
   import { loadMe, saveMe } from '../me';
   import { bankRemaining, connectionStatus, gameState } from '../stores';
   import { roundTypeLabel } from '../roundLabel';
-  import { buildFeatureBadges, buildRuleFacts } from '../rulesProfile';
+  import {
+    buildFeatureBadges,
+    buildOptionBadges,
+    buildRuleFacts,
+    stageLabel,
+    stageTitle,
+    startOrder,
+    zoneNotes,
+  } from '../rulesProfile';
 
   /**
    * Read-only wall display — no tabs, no interaction.
@@ -93,7 +101,12 @@
 
   let rulesProfile = $derived($gameState?.rulesProfile ?? null);
 
-  let rulesFeatures = $derived(buildFeatureBadges(rulesProfile?.features));
+  // 1849 options sit with the other optional rules; 1849 and 1862 have no others.
+  let options = $derived(buildOptionBadges($gameState));
+  let rulesFeatures = $derived([...options, ...buildFeatureBadges(rulesProfile?.features)]);
+  let stage = $derived(stageLabel($gameState));
+  let order = $derived(startOrder($gameState));
+  let markedMarket = $derived(Object.keys(zoneNotes($gameState)).length > 0);
   let ruleFacts = $derived(buildRuleFacts(rulesProfile));
 
   // A tracker-mode profile (marketType 'none', no features, no cert/presidency
@@ -154,7 +167,7 @@
   });
 
   let hasMap = $derived(
-    ['1889 Shikkoku', '18USA'].includes($gameState?.rulesProfile?.variant ?? '')
+    ['1889 Shikkoku', '18USA', '1830', '1846', '1849', '1862'].includes($gameState?.rulesProfile?.variant ?? '')
   );
 
   async function chooseMe(name: string | null) {
@@ -313,6 +326,7 @@
       <h1>{displayGameName}</h1>
       {#if round && !gameOver}
         <span class="round-badge">{round}</span>
+        {#if stage}<span class="stage-badge" title={stageTitle($gameState)}>{stage}</span>{/if}
       {/if}
       {#if gameOver}
         <span class="final-badge">Final</span>
@@ -369,6 +383,7 @@
     <nav class="phone-bar" aria-label="Round and section navigation">
       <div class="phone-bar-row" class:is-mine={myTurn}>
         <span class="phone-round" class:is-final={gameOver}>{gameOver ? 'Final' : round}</span>
+        {#if stage && !gameOver}<span class="stage-badge">{stage}</span>{/if}
         {#if !gameOver}
           {#if myTurn}
             <span class="phone-actor">
@@ -519,7 +534,7 @@
           {/if}
 
           {#if showRulesBand}
-            <section class="rules-foot" aria-label="Rules in this game">
+            <section class="rules-foot" class:has-options={options.length > 0} aria-label="Rules in this game">
               <span class="rules-kicker">Rules</span>
               <div class="rules-features">
                 {#if rulesFeatures.length > 0}
@@ -545,7 +560,7 @@
       <!-- ── Zone 2: companies over the market ───────────────────────── -->
       <div class="center-column">
         {#if marketRowCount > 0}
-          <section class="zone-card market-card" id="zone-market" aria-label="Stock market">
+          <section class="zone-card market-card" class:is-tall={markedMarket} id="zone-market" aria-label="Stock market">
             <div class="zone-body market-body">
               <MarketPanel />
             </div>
@@ -555,6 +570,14 @@
         <section class="zone-card companies-card" id="zone-companies" aria-label="Companies">
           <div class="zone-head">
             <h2>Companies</h2>
+            {#if order.length > 0}
+              <div class="start-order">
+                <span class="start-label">Start order</span>
+                {#each order as slot (slot.name)}
+                  <span class="start-slot is-{slot.status}">{slot.status === 'started' ? '✓' : ''}{slot.name}{slot.status === 'next' ? ' next' : ''}</span>
+                {/each}
+              </div>
+            {/if}
             {#if loansDueTotal > 0}
               <span class="zone-chip">
                 {companyCount} cos&nbsp;·&nbsp;{currency}{loansDueTotal.toLocaleString()} due this OR
@@ -641,6 +664,50 @@
     font-size: 1.05rem;
     letter-spacing: 0.3px;
     white-space: nowrap;
+  }
+
+  /* 1849 phase, or the LNER in 1862. */
+  .stage-badge {
+    flex-shrink: 0;
+    background: #ecf0f1;
+    color: #2c3e50;
+    padding: 0.2rem 0.6rem;
+    border-radius: 4px;
+    font-weight: 800;
+    font-size: 0.95rem;
+    white-space: nowrap;
+  }
+
+  /* 1849: which company may start next. */
+  .start-order {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.3rem;
+    margin-right: auto;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #55636a;
+  }
+
+  .start-label {
+    margin-right: 0.15rem;
+    font-weight: 600;
+  }
+
+  .start-slot {
+    padding: 0.06rem 0.35rem;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  .start-slot.is-later {
+    background: #eef1f3;
+  }
+
+  .start-slot.is-next {
+    background: #ffd54a;
+    color: #241c00;
   }
 
   .final-badge {
@@ -1518,7 +1585,11 @@
   /* Short viewports: the rules footer is the first thing to go, so the
      scoreboard and portfolio keep their full row height. */
   @media (max-height: 840px) {
-    .rules-foot {
+    .rules-foot:not(.has-options) {
+      display: none;
+    }
+
+    .has-options .rule-facts {
       display: none;
     }
   }
@@ -1562,6 +1633,12 @@
       flex: 0 0 auto;
       height: 46vh;
       min-height: 340px;
+    }
+
+    /* Taller cells, so two companies on one price keep their names. */
+    .market-card.is-tall {
+      height: 60vh;
+      min-height: 480px;
     }
 
     .companies-card {
@@ -1619,6 +1696,16 @@
     .phone-round.is-final {
       background: #e6c96a;
       color: #4a3a10;
+    }
+
+    /* The bar below shows it. */
+    .dashboard-header .stage-badge {
+      display: none;
+    }
+
+    .phone-bar .stage-badge {
+      padding: 0.2rem 0.4rem;
+      font-size: 0.85rem;
     }
 
     .phone-actor {
@@ -1746,6 +1833,10 @@
     }
 
     .rules-foot {
+      display: flex;
+    }
+
+    .has-options .rule-facts {
       display: flex;
     }
   }

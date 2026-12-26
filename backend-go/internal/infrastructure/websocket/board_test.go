@@ -92,7 +92,7 @@ func TestMapIsSharedAndSaved(t *testing.T) {
 
 func TestVariantWithoutMap(t *testing.T) {
 	hub, dial := startHub(t)
-	if err := hub.repo.Save(game.NewState("g", "1846")); err != nil {
+	if err := hub.repo.Save(game.NewState("g", "18Mex")); err != nil {
 		t.Fatal(err)
 	}
 	conn := dial("g")

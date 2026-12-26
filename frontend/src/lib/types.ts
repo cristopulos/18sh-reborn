@@ -5,7 +5,7 @@ export type RoundType = 'SR' | 'OR' | 'MA' | 'AR';
 
 export type RoundingMethod = 'default' | 'up' | '1837';
 
-export type Currency = '$' | '£' | '€' | '¥';
+export type Currency = '$' | '£' | '€' | '¥' | 'L.';
 
 // --- Phase F: per-variant ruleset display ---------------------------------
 // Every field below is optional on the wire: old payloads (tracker mode) omit
@@ -50,6 +50,12 @@ export type MarketZone =
   | 'acquisition'
   | 'endgame'
   | 'ignore-one-sale'
+  | 'par-green'
+  | 'par-brown'
+  | 'blue'
+  | 'repar'
+  | 'ignore-one'
+  | 'ignore-two'
   | 'e'
   | 'i'
   | (string & {});
@@ -114,6 +120,8 @@ export interface Player {
   color: string; // Assigned color from palette (hex)
   /** True once the player is out of the game. Optional — old payloads omit it. */
   bankrupt?: boolean;
+  /** Taken off the final score after rescues (1849). Optional — absent when zero. */
+  penalty?: number;
 }
 
 export type CompanyStatus = '' | 'RED' | 'LIQUIDATED';
@@ -155,6 +163,22 @@ export interface Company {
   floated?: boolean;
   /** State.MarketClock value when the corporation took its current market position (operating-order seniority). Optional — 0/absent on legacy saves. */
   marketSince?: number;
+  /** 1849: who holds the last 20% certificate — the company itself, 'POOL' or a player. */
+  lastCert?: string;
+  /** 1849: the company bought an E-token. */
+  eToken?: boolean;
+  /** 1849: operating turns finished. */
+  operatedTurns?: number;
+  /** 1862: started in Parliament; absent for an unchartered company. */
+  chartered?: boolean;
+  /** 1862: no trains, so its shares count at half price. */
+  trainless?: boolean;
+  /** 1862: no president; the director certificate is in the pool. */
+  receivership?: boolean;
+  /** 1862: station tokens bought. */
+  tokens?: number;
+  /** 1862: the par a refinancing pays out on. */
+  originalPar?: number;
 }
 
 export interface Share {
@@ -256,6 +280,16 @@ export interface GameState {
   srPasses?: number;
   /** 18USA companies that merged, were sold or were liquidated. */
   takeovers?: { company: string; by?: string }[];
+  /** 1849: current phase, '4H' to '16H'. */
+  phase?: string;
+  /** 1849: optional rules, false when off. */
+  options?: Record<string, boolean>;
+  /** 1849: order in which companies may start. Absent when the players track it themselves. */
+  startOrder?: string[];
+  /** The bank ran out: the game ends after this set of operating rounds. */
+  bankBroken?: boolean;
+  /** 1862: the LNER has formed. */
+  lnerFormed?: boolean;
 }
 
 /** One company's turn in an operating round, as tracked for the map. */
@@ -265,6 +299,19 @@ export interface MapTurn {
   company: string;
   /** Track recorded, or confirmed that none was laid. */
   entered: boolean;
+}
+
+export interface TileStop {
+  kind?: 'city' | 'town' | 'offboard';
+  revenue?: string;
+  slots?: number;
+  edges?: number[];
+  /** Narrow-gauge edges joined to the stop. */
+  narrow?: number[];
+  /** Dual-gauge edges joined to the stop. */
+  dual?: number[];
+  /** Offboards in one group are one place (1862 regions and London). */
+  group?: string;
 }
 
 export interface Tile {
@@ -277,15 +324,32 @@ export interface Tile {
   label?: string;
   /** Edges joined to the stop, clockwise from the bottom side (lower left when the map is pointy). */
   edges?: number[];
-  /** Edges joined to a second, separate city (New York). */
-  second?: number[];
+  /** Narrow-gauge edges joined to the stop. */
+  narrow?: number[];
+  /** Dual-gauge edges joined to the stop. */
+  dual?: number[];
+  /** Offboards in one group are one place (1862 regions and London). */
+  group?: string;
+  /** Further stops on the same tile (OO, New York, double towns, Chicago). */
+  more?: TileStop[];
   /** Only for this hex, where it replaces the ordinary tiles. */
   hex?: string;
   /** Special tile: 'city' replaces a city, 'any' goes on any empty space. */
   fits?: 'city' | 'any';
   /** Edges joined to each other. */
   paths?: [number, number][];
+  /** Narrow-gauge paths. */
+  narrowPaths?: [number, number][];
+  /** Dual-gauge paths. */
+  dualPaths?: [number, number][];
   port?: boolean;
+  /** Number printed at this end for 1846's east-west bonus. */
+  ew?: number;
+}
+
+export interface EdgeCost {
+  edge: number;
+  cost: number;
 }
 
 export interface MapHex {
@@ -293,18 +357,32 @@ export interface MapHex {
   name?: string;
   cost?: number;
   port?: boolean;
-  /** Hexes with the same group are one place (Mexico). */
+  /** Number of port symbols printed on the hex. */
+  ports?: number;
+  /** Hexes with the same group are one place (Mexico) or one route group. */
   group?: string;
+  /** Edges where track does not connect to the neighbour. */
+  closed?: number[];
+  /** Border costs shown as small numbers on the edge. */
+  costs?: EdgeCost[];
+  /** Number printed at a 1846 east-west end. */
+  ew?: number;
+  /** Stop doubled by an 1849 E-train. */
+  double?: boolean;
   tile: Tile;
 }
 
 export interface MapDef {
   /** Hexes have a corner on top. */
   pointy?: boolean;
+  /** Numbers are on the x axis and letters on the y axis (1849). */
+  swapAxes?: boolean;
   tiles: Tile[];
   hexes: MapHex[];
   /** Company → home hex; empty when homes are chosen during the game. */
   homes: Record<string, string>;
+  /** Company → stop on the home hex where its home station sits. */
+  homeStop?: Record<string, number>;
   trains: Train[];
   /** Value tokens for the red areas. */
   values?: string[];
@@ -312,18 +390,56 @@ export interface MapDef {
   metros?: Record<string, Placed>;
   /** Private companies that change how trains run. */
   powers?: string[];
+  /** Values that can be added as hex bonuses. */
+  bonusValues?: string[];
+  /** Trains count hex edges (1849) instead of stops. */
+  edgeCost?: boolean;
+  /** A route that uses a port needs at least this many stops. */
+  portMinStops?: number;
+  /** Hex reset by the quake button after its train is newest. */
+  quakeHex?: string;
+  quakeTrain?: string;
+  /** Group → most routes that may end there. */
+  limitedGroups?: Record<string, number>;
+  /** 1862's joint solver: routes may share track and stops, local routes earn a subsidy. */
+  jointRoutes?: boolean;
+  /** Offboard group that needs the London rail link power (1862). */
+  londonGroup?: string;
+  /** Map-specific tile upgrade rules ("1862"). */
+  upgradeMode?: string;
+  /** Cities whose label may change on upgrade at one hex (1862). */
+  labelChanges?: { hex: string; from: string; to: string }[];
+  /** Most trains one company can be given on the map page. */
+  maxTrains?: number;
 }
 
 /** A kind of train, listed from the first to the last. */
 export interface Train {
   name: string;
+  stops?: number;
+  visit?: number;
+  pay?: number;
+  distance?: number;
+  double?: 'narrow' | 'broad';
+  noNarrow?: boolean;
+  doubleStops?: boolean;
   /** The train whose first purchase removes this one. */
   rusts?: string;
+  /** Becomes obsolete (runs once more) when this train is bought. */
+  obsolete?: string;
   step?: number;
   /** Runs once more after rusting. */
   lingers?: boolean;
   /** The Pullman car. */
   car?: boolean;
+  /** Ends company hex bonuses when this train is newest. */
+  endsBonuses?: boolean;
+  /** Tile colours that may be laid when this train is newest. */
+  colors?: string[];
+  /** 1862 train kind. */
+  kind?: 'freight' | 'local' | 'express';
+  /** 1862 train letter A-H (phase and rust group). */
+  letter?: string;
 }
 
 export interface Placed {
@@ -363,11 +479,19 @@ export interface Route {
   skips?: string;
   /** Made one stop more than the train's number. */
   extra?: boolean;
+  /** Earned the 1846 Mail Contract. */
+  mail?: boolean;
+  /** 1862 local route subsidy, paid to the treasury. */
+  subsidy?: number;
 }
 
 export interface Routes {
   company: string;
   total: number;
+  /** 1862 dividend revenue (total minus subsidy). */
+  revenue?: number;
+  /** 1862 local subsidy paid to the treasury. */
+  subsidy?: number;
   /** False when time ran out before the best combination was certain. */
   proven: boolean;
   routes: Route[];
@@ -388,10 +512,12 @@ export interface JoinInfo {
 }
 
 export interface MapEdit {
-  op: 'tile' | 'token' | 'train' | 'newest' | 'value' | 'bonus' | 'power' | 'turn';
+  op: 'tile' | 'token' | 'train' | 'newest' | 'value' | 'bonus' | 'power' | 'turn' | 'quake';
   value?: string;
   /** Station in the hex's second city. */
   second?: boolean;
+  /** Station in the hex's Stop-th city (0-based). */
+  stop?: number;
   train?: string;
   hex?: string;
   tile?: string;

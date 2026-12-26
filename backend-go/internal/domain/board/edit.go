@@ -3,6 +3,7 @@ package board
 import (
 	"fmt"
 	"slices"
+	"strconv"
 )
 
 // Placed is a tile laid on a hex, turned clockwise by Rot sixths.
@@ -70,11 +71,19 @@ func (b *Board) fill() {
 
 // For returns the map of a variant, or nil when it has none.
 func For(variant string) *Def {
-	if variant == "1889 Shikkoku" {
+	switch variant {
+	case "1889 Shikkoku":
 		return shikoku
-	}
-	if variant == "18USA" {
+	case "18USA":
 		return usa
+	case "1830":
+		return m1830
+	case "1846":
+		return m1846
+	case "1849":
+		return m1849
+	case "1862":
+		return m1862
 	}
 	return nil
 }
@@ -85,7 +94,7 @@ func For(variant string) *Def {
 // "20" or "10/20", for one Company or all), "power" (a private company as
 // Value) or "turn". A Turn sent along is marked as given.
 type Edit struct {
-	Op      string `json:"op"`
+	Op      string `json:"op"` // includes "quake": reset QuakeHex to its printed tile and clear its stations
 	Hex     string `json:"hex"`
 	Tile    string `json:"tile"`
 	Rot     int    `json:"rot"`
@@ -94,6 +103,7 @@ type Edit struct {
 	Train   string `json:"train"`
 	Value   string `json:"value"`
 	Second  bool   `json:"second"` // the token goes on the hex's second city
+	Stop    int    `json:"stop"`   // the token goes on the hex's Stop-th city (0-based)
 	Turn    *Turn  `json:"turn"`
 }
 
@@ -115,7 +125,7 @@ func (b *Board) Apply(def *Def, e Edit) error {
 		if tile == nil || e.Rot < 0 || e.Rot > 5 {
 			return fmt.Errorf("no tile %q with rotation %d", e.Tile, e.Rot)
 		}
-		if hex.Tile.Color == "gray" || hex.Tile.Color == "red" {
+		if hex.Tile.Color == "gray" || hex.Tile.Color == "red" || hex.Tile.Color == "blue" {
 			return fmt.Errorf("%s cannot hold a tile", e.Hex)
 		}
 		if !tile.fits(hex) {
@@ -123,7 +133,11 @@ func (b *Board) Apply(def *Def, e Edit) error {
 		}
 		b.Tiles[e.Hex] = Placed{Tile: e.Tile, Rot: e.Rot}
 	case "token":
-		if err := b.setToken(def, hex, e.Company, e.On, e.Second); err != nil {
+		stop := e.Stop
+		if e.Second {
+			stop = 1
+		}
+		if err := b.setToken(def, hex, e.Company, e.On, stop); err != nil {
 			return err
 		}
 	case "value":
@@ -152,6 +166,18 @@ func (b *Board) Apply(def *Def, e Edit) error {
 			return fmt.Errorf("no train %q in this game", e.Train)
 		}
 		b.Newest = e.Train
+	case "quake":
+		h := def.Hex(def.QuakeHex)
+		if h == nil || e.Hex != "" && e.Hex != h.Coord {
+			return fmt.Errorf("%s cannot be reset", e.Hex)
+		}
+		delete(b.Tiles, h.Coord)
+		for _, key := range b.tokenKeys(h.Coord, 8) {
+			delete(b.Tokens, key)
+		}
+		for _, key := range b.tokenKeys(h.Coord, 8) {
+			delete(b.Bonuses, key)
+		}
 	case "turn":
 		if e.Turn == nil {
 			return fmt.Errorf("no turn given")
@@ -182,55 +208,93 @@ func (t *Tile) fits(hex *Hex) bool {
 	return t.Kind == hex.Tile.Kind
 }
 
-// secondCity is the key in Tokens for the second city of a hex.
-func secondCity(coord string) string { return coord + "/2" }
+// cityKey is the key in Tokens for stop n of a hex (stop 0 is the hex itself).
+func cityKey(coord string, stop int) string {
+	if stop == 0 {
+		return coord
+	}
+	return coord + "/" + strconv.Itoa(stop+1)
+}
 
-// stationsOn lists the stations in the first or second city of a hex. Once the
-// two are joined, everything is in the first. Homes are not included.
-func (b *Board) stationsOn(coord string, tile Tile, second bool) []string {
-	if second {
-		return slices.Clone(b.Tokens[secondCity(coord)])
+// tokenKeys lists every stop key of a hex that exists in Tokens.
+func (b *Board) tokenKeys(coord string, stops int) []string {
+	keys := []string{coord}
+	for i := 1; i < stops; i++ {
+		keys = append(keys, cityKey(coord, i))
+	}
+	return keys
+}
+
+// homeStop is the stop on a home hex where the company's station sits.
+func (d *Def) homeStop(company string) int {
+	if s, ok := d.HomeStop[company]; ok {
+		return s
+	}
+	return 0
+}
+
+// stationsOn lists the stations on stop n of a hex. Once a hex has one stop,
+// tokens saved under the former further stops are all in the first. Homes are
+// not included here.
+func (b *Board) stationsOn(coord string, tile Tile, stop int) []string {
+	if stop > 0 {
+		return slices.Clone(b.Tokens[cityKey(coord, stop)])
 	}
 	stations := slices.Clone(b.Tokens[coord])
-	if len(tile.Second) == 0 {
-		stations = append(stations, b.Tokens[secondCity(coord)]...)
+	if len(tile.More) == 0 {
+		for n := 1; n < 8; n++ {
+			stations = append(stations, b.Tokens[cityKey(coord, n)]...)
+		}
 	}
 	return stations
 }
 
-func (b *Board) setToken(def *Def, hex *Hex, company string, on, second bool) error {
+func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int) error {
 	if !def.known(company) {
 		return fmt.Errorf("no company %q on this map", company)
 	}
 	coord := hex.Coord
 	if !on {
-		for _, key := range []string{coord, secondCity(coord)} {
+		for _, key := range b.tokenKeys(coord, 8) {
 			if at := slices.Index(b.Tokens[key], company); at >= 0 {
 				b.Tokens[key] = slices.Delete(b.Tokens[key], at, at+1)
 			}
 		}
 		return nil
 	}
-	if def.Homes[company] == coord || slices.Contains(b.Tokens[coord], company) || slices.Contains(b.Tokens[secondCity(coord)], company) {
-		return nil // one station in each hex
+	if def.Homes[company] == coord {
+		return nil // home station is already in this hex
+	}
+	for n := 0; n < 8; n++ {
+		if slices.Contains(b.Tokens[cityKey(coord, n)], company) {
+			return nil // one station in each hex
+		}
 	}
 	tile := b.tileOn(def, hex)
-	key, slots := coord, tile.Slots
-	if second {
-		if len(tile.Second) == 0 {
+	stops := tile.Stops()
+	if stop < 0 || stop >= len(stops) {
+		if len(stops) == 1 {
 			return fmt.Errorf("%s has only one city", coord)
 		}
-		key, slots = secondCity(coord), 1
+		return fmt.Errorf("%s has no stop %d", coord, stop)
 	}
-	used := len(b.stationsOn(coord, tile, second))
-	for _, h := range def.Homes {
-		if h == coord {
+	if stops[stop].Kind != "city" {
+		return fmt.Errorf("%s stop %d is not a city", coord, stop)
+	}
+	slots := stops[stop].Slots
+	if slots == 0 {
+		slots = 1
+	}
+	used := len(b.stationsOn(coord, tile, stop))
+	for name, h := range def.Homes {
+		if h == coord && def.homeStop(name) == stop {
 			used++ // home stations are reserved from the start
 		}
 	}
 	if used >= slots {
 		return fmt.Errorf("%s has no free station slot", coord)
 	}
+	key := cityKey(coord, stop)
 	b.Tokens[key] = append(b.Tokens[key], company)
 	return nil
 }

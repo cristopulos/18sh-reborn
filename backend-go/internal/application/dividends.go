@@ -14,6 +14,9 @@ import (
 )
 
 func (gs *GameService) payDividends(params map[string]interface{}) *game.Result {
+	if gs.rules().Chartered.Enabled {
+		return gs.payDividends1862(params)
+	}
 	company := strings.ToUpper(getString(params, "company"))
 	totalAmount := getInt(params, "amount")
 	isHalf := getBool(params, "isHalf")
@@ -24,6 +27,10 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	if isHalf && gs.rules().Market.NoHalfDividend {
+		return game.NewResult(false, fmt.Sprintf("%s has no half dividend — use dividend or keep", gs.rules().Variant), false)
 	}
 
 	var details []string
@@ -43,6 +50,11 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	}
 
 	if isHalf {
+		gs.markRevenueDecision(company)
+		if gs.rules().LastCertificate {
+			comp.Operated = true
+			comp.LastRevenue = totalAmount
+		}
 		half := gs.distributeDividends(company, shareAmount, true)
 		// Treasury-funded dividend: the company pays the distributed part.
 		// Non-separate profiles debit only what leaves it; separate-IPO
@@ -75,6 +87,13 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	details = full.details
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
+	if gs.rules().LastCertificate {
+		// 1849: paying dividends is the company's revenue decision — it has
+		// operated this turn (no zero-revenue withhold on `done`).
+		comp.Operated = true
+		comp.LastRevenue = totalAmount
+	}
+	gs.markRevenueDecision(company)
 	// Every dividend decision moves the price (same as `revenue … dividend`).
 	gs.applyDividendMovement(comp, totalAmount, res)
 	gs.settleShorters(res, comp, full.shorters)
@@ -94,6 +113,9 @@ func splitHalf(amount int, method game.RoundingMethod) (shareholders, company in
 }
 
 func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
+	if gs.rules().Chartered.Enabled {
+		return gs.payRevenue1862(params)
+	}
 	company := strings.ToUpper(getString(params, "company"))
 	amount := getInt(params, "amount")
 	decision := getString(params, "decision")
@@ -104,6 +126,10 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 	comp, exists := gs.state.Companies[company]
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	if (decision == "half" || decision == "halfdividend" || decision == "halfdiv") && gs.rules().Market.NoHalfDividend {
+		return game.NewResult(false, fmt.Sprintf("%s has no half dividend — use dividend or keep", gs.rules().Variant), false)
 	}
 
 	// F7 (audit 2026-11-29): validate the decision before touching any
@@ -118,6 +144,7 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(amount)
+		gs.markRevenueDecision(company)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (kept)", company, amount), true)
 		gs.applyDividendMovement(comp, 0, res)
 		return res
@@ -132,6 +159,7 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		comp.Operated = true
 		comp.AdjustCash(amount)  // Company earns revenue
 		comp.AdjustCash(-amount) // …and passes it on to the holders
+		gs.markRevenueDecision(company)
 		perShare := amount / comp.ShareSize
 		split := gs.distributeDividends(company, amount, true)
 		details = split.details
@@ -150,6 +178,7 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(companyShare)
+		gs.markRevenueDecision(company)
 		split := gs.distributeDividends(company, shareAmount, payTreasury)
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, split.details...)

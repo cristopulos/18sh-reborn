@@ -8,7 +8,8 @@
 // Tolerant to both short representations: the separate `shorts` structure
 // (new backend) and legacy negative `Share.count` values inside `shares`.
 
-import type { GameState, Player } from './types';
+import { BOND, hasBond } from './rulesProfile';
+import type { Company, GameState, Player } from './types';
 
 export interface ShortDisplay {
   company: string;
@@ -30,7 +31,7 @@ export interface PlayerSummary {
   cash: number;
   /** Share value net of short liability. */
   shareValue: number;
-  /** cash + shareValue — the number the ranking is built on. */
+  /** cash + shareValue − penalty — the number the ranking is built on. */
   total: number;
   shorts: ShortDisplay[];
   shortLiability: number;
@@ -41,6 +42,13 @@ export interface PlayerSummary {
   holdings: HoldingDisplay[];
   /** Market value of the long positions only (no short deduction). */
   holdingsValue: number;
+}
+
+/** What one share adds to a player's score, which can differ from its market price. */
+function scoreValue(state: GameState, company: Company): number {
+  if (state.gameVariant === '1862' && company.trainless) return Math.floor(company.value / 2);
+  if (hasBond(state, company)) return company.value - BOND.perShare;
+  return company.value;
 }
 
 export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
@@ -73,7 +81,7 @@ export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
       // subtracted below exactly once (this is the only short-dedupe path).
       if (count < 0 && legacyCovered.has(`${share.owner}|${share.company}`)) continue;
 
-      shareValue += company.value * count;
+      shareValue += scoreValue(state, company) * count;
 
       if (count > 0) {
         const value = company.value * count;
@@ -113,7 +121,7 @@ export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
       player,
       cash: player.cash,
       shareValue,
-      total: player.cash + shareValue,
+      total: player.cash + shareValue - (player.penalty ?? 0),
       shorts,
       shortLiability,
       certCount,

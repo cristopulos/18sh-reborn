@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ type Bonus struct {
 const maxBonuses = 6 // on one hex
 
 func (b *Board) setBonus(def *Def, hex *Hex, bonus Bonus, on bool) error {
-	if len(def.Values) == 0 || !slices.Contains([]string{"10", "20", "10/20"}, bonus.Value) {
+	if !slices.Contains(def.BonusValues, bonus.Value) {
 		return fmt.Errorf("no bonus %q in this game", bonus.Value)
 	}
 	there := b.Bonuses[hex.Coord]
@@ -36,14 +37,25 @@ func (b *Board) setBonus(def *Def, hex *Hex, bonus Bonus, on bool) error {
 
 // bonus is what the tokens on a hex add to each of a company's trains.
 func (b *Board) bonus(def *Def, coord, company string) int {
+	newest := def.Trains[b.newest(def)]
+	if newest.EndsBonuses {
+		return 0
+	}
 	sum := 0
 	for _, bonus := range b.Bonuses[coord] {
-		switch {
-		case bonus.Company != "" && bonus.Company != company:
-		case bonus.Value == "20" || bonus.Value == "10/20" && def.Trains[b.newest(def)].Step >= 2:
-			sum += 20
+		if bonus.Company != "" && bonus.Company != company {
+			continue
+		}
+		switch bonus.Value {
+		case "10/20":
+			if newest.Step >= 2 {
+				sum += 20
+			} else {
+				sum += 10
+			}
 		default:
-			sum += 10
+			v, _ := strconv.Atoi(bonus.Value)
+			sum += v
 		}
 	}
 	return sum
@@ -73,7 +85,7 @@ func cloned[T any](m map[string][]T) map[string][]T {
 
 // SyncTakeovers carries out the takeovers the map has not seen yet, and takes
 // back those an undo removed. It reports whether anything changed.
-func (b *Board) SyncTakeovers(all []Takeover) bool {
+func (b *Board) SyncTakeovers(def *Def, all []Takeover) bool {
 	b.fill()
 	same := 0
 	for same < len(all) && same < len(b.Moves) && all[same] == (Takeover{b.Moves[same].Company, b.Moves[same].By}) {
@@ -87,20 +99,31 @@ func (b *Board) SyncTakeovers(all []Takeover) bool {
 	}
 	for _, t := range all[same:] {
 		b.Moves = append(b.Moves, Move{t.Company, t.By, cloned(b.Tokens), cloned(b.Trains), cloned(b.Bonuses), cloned(b.Powers)})
-		b.take(t)
+		b.take(def, t)
 	}
 	return changed
 }
 
-func (b *Board) take(t Takeover) {
+func (b *Board) take(def *Def, t Takeover) {
+	// A fixed home station has no token of its own; its new owner needs one.
+	if home := def.Homes[t.Company]; home != "" && t.By != "" {
+		key := cityKey(home, def.homeStop(t.Company))
+		if def.Homes[t.By] != home && !slices.Contains(b.Tokens[key], t.Company) {
+			b.Tokens[key] = append(b.Tokens[key], t.Company)
+		}
+	}
 	for key, there := range b.Tokens {
 		at := slices.Index(there, t.Company)
 		if at < 0 {
 			continue
 		}
-		// A company has one station in a hex, counting its second city.
+		// A company has one station in a hex, counting all its cities.
 		coord, _, _ := strings.Cut(key, "/")
-		if t.By == "" || slices.Contains(b.Tokens[coord], t.By) || slices.Contains(b.Tokens[secondCity(coord)], t.By) {
+		sameHex := def.Homes[t.By] == coord || slices.Contains(b.Tokens[coord], t.By)
+		for n := 1; !sameHex && n < 8; n++ {
+			sameHex = slices.Contains(b.Tokens[cityKey(coord, n)], t.By)
+		}
+		if t.By == "" || sameHex {
 			b.Tokens[key] = slices.Delete(there, at, at+1)
 		} else {
 			there[at] = t.By

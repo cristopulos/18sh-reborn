@@ -4,7 +4,7 @@
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
   import { resolveCompanyColors } from '$lib/companyColors';
-  import { SIDE, HALF, candidates, center, redAreas, areaOf, routeColors, segmentPath, tileOn, type Candidate } from '$lib/board';
+  import { SIDE, HALF, candidates, center, edgePoint, edgeSide, neighbor, parentOf, redAreas, areaOf, routeColors, segmentPath, stopsOf, tileOn, type Candidate } from '$lib/board';
   import TileArt from '$lib/components/TileArt.svelte';
   import RoutesPanel from '$lib/components/RoutesPanel.svelte';
   import SetupPanel from '$lib/components/SetupPanel.svelte';
@@ -89,7 +89,7 @@
 
   let view = $derived.by(() => {
     if (!def) return '0 0 1 1';
-    const points = def.hexes.map((h) => center(h.coord, def!.pointy));
+    const points = def.hexes.map((h) => center(h.coord, def!.pointy, def!.swapAxes));
     const [wide, high] = def.pointy ? [HALF, SIDE] : [SIDE, HALF];
     const left = Math.min(...points.map((p) => p.x)) - wide - 4;
     const top = Math.min(...points.map((p) => p.y)) - high - 4;
@@ -123,7 +123,63 @@
     Object.values(game?.privates ?? {}).filter((p) => p.owner === routing && !p.closed).map((p) => p.name)
   );
   let unvalued = $derived(def?.values && board ? redAreas(def).filter((h) => !board!.values[areaOf(h)]).length : 0);
+  let quakeReady = $derived.by(() => {
+    if (!def?.quakeHex || !board?.newest) return false;
+    const newest = def.trains.findIndex((t) => t.name === board!.newest);
+    const quake = def.trains.findIndex((t) => t.name === def!.quakeTrain);
+    return quake >= 0 && newest >= quake;
+  });
+  let valueStep = $derived.by(() => {
+    if (!def) return 0;
+    const i = def.trains.findIndex((t) => t.name === board?.newest);
+    return def.trains[i >= 0 ? i : 0]?.step ?? 0;
+  });
+
+  function portCount(hex: MapHex, tile: Tile): number {
+    if (hex.ports) return hex.ports;
+    if (hex.port) return 1;
+    if (def?.jointRoutes && hex.tile.color === 'blue') {
+      return Math.max(1, stopsOf(tile).filter((s) => s.kind === 'offboard').length);
+    }
+    return 0;
+  }
+
+  let sharedRedEdges = $derived.by(() => {
+    if (!def) return [];
+    const byCoord = new Map(def.hexes.map((h) => [h.coord, h]));
+    const out: { x1: number; y1: number; x2: number; y2: number }[] = [];
+    for (const hex of def.hexes) {
+      if (hex.tile.color !== 'red') continue;
+      for (let edge = 0; edge < 3; edge++) {
+        const next = byCoord.get(neighbor(hex.coord, edge, def.pointy, def.swapAxes));
+        if (!next || next.tile.color !== 'red') continue;
+        if (hex.group && next.group && hex.group !== next.group) continue;
+        const at = center(hex.coord, def.pointy, def.swapAxes);
+        const [a, b] = edgeSide(edge, def.pointy);
+        out.push({ x1: at.x + a.x, y1: at.y + a.y, x2: at.x + b.x, y2: at.y + b.y });
+      }
+    }
+    return out;
+  });
+
+  function townHint(tile: Tile): string {
+    const towns = stopsOf(tile).filter((s) => s.kind === 'town');
+    if (!towns.length) return '';
+    const edges = towns.map((s) => [...(s.edges ?? [])].sort((a, b) => a - b).join(''));
+    return `${towns.length} town${towns.length > 1 ? 's' : ''} ${edges.join(' / ')}`;
+  }
+
+  function countLeft(choice: Candidate, lying: Placed | undefined): number {
+    if (!Number.isFinite(choice.left)) return choice.left;
+    const hidden = !!choice.tile.id?.includes('_');
+    const usesSlot = !!lying && (lying.tile === choice.tile.id ||
+      (hidden && parentOf(lying.tile) === parentOf(choice.tile.id!)));
+    return choice.left - (usesSlot ? 1 : 0);
+  }
   let openTile = $derived(def && board && open ? tileOn(def, open.hex, lying, board.values) : null);
+  let cityStops = $derived(
+    openTile ? stopsOf(openTile).map((stop, i) => ({ stop, i })).filter(({ stop }) => stop.kind === 'city') : []
+  );
 
   function showRoutes(company: string) {
     if (company !== routing) routes = null;
@@ -133,7 +189,8 @@
   }
 
   function openHex(hex: MapHex) {
-    if ((hex.tile.color === 'red' && !def?.values) || (hex.tile.color === 'gray' && hex.tile.kind !== 'city')) return;
+    if (hex.tile.kind === 'offboard' && !def?.values && !def?.bonusValues?.length) return;
+    if (hex.tile.color === 'gray' && hex.tile.kind !== 'city') return;
     showAll = false;
     setup = false;
     bonusFor = '';
@@ -154,15 +211,26 @@
   const colors = (company: string) =>
     resolveCompanyColors(game?.rulesProfile?.variant ?? '1889 Shikkoku', company, game?.companies[company]);
 
-  /** Stations in the first or second city of a hex; all in the first once the two are joined. */
-  function stations(coord: string, tile: Tile, second = false) {
+  /** Stations on stop `slot` of a hex; all in the first once a hex has one stop. */
+  function stations(coord: string, tile: Tile, slot = 0) {
     if (!def || !board) return [];
-    const other = board.tokens[`${coord}/2`] ?? [];
-    if (second) return other.map((name) => ({ name, ...colors(name) }));
-    const homes = Object.keys(def.homes).filter((company) => def!.homes[company] === coord);
+    if (slot > 0) return (board.tokens[`${coord}/${slot + 1}`] ?? []).map((name) => ({ name, ...colors(name) }));
+    const suffix: string[] = [];
+    if (!(tile.more?.length)) {
+      for (let n = 2; n < 8; n++) {
+        const key = `${coord}/${n}`;
+        if (board.tokens[key]?.length) suffix.push(...board.tokens[key]);
+      }
+    }
+    const homes = Object.keys(def.homes).filter(
+      (company) => def!.homes[company] === coord && (def!.homeStop?.[company] ?? 0) === slot
+    );
+    const tokens = [...(board.tokens[coord] ?? []), ...suffix];
+    // A company that is not running keeps its reserved slot only while nobody else is on it.
+    const shown = homes.filter((name) => game?.companies[name]?.floated || !tokens.length || (tile.slots ?? 1) > tokens.length);
     return [
-      ...homes.map((name) => ({ name, ...colors(name), faded: !game?.companies[name]?.floated })),
-      ...[...(board.tokens[coord] ?? []), ...(tile.second?.length ? [] : other)].map((name) => ({ name, ...colors(name) })),
+      ...shown.map((name) => ({ name, ...colors(name), faded: !game?.companies[name]?.floated })),
+      ...tokens.map((name) => ({ name, ...colors(name) })),
     ];
   }
 
@@ -180,6 +248,12 @@
       {#if !turn.entered}
         <button disabled={!online} onclick={() => send({ op: 'turn', turn: { ...turn!, entered: true } })}>No tile laid</button>
       {/if}
+    {/if}
+    {#if quakeReady && def?.quakeHex}
+      <button
+        disabled={!online}
+        onclick={() => send({ op: 'quake', hex: def!.quakeHex })}
+      >Messina earthquake</button>
     {/if}
     {#if def?.values}
       <button class="right" onclick={() => { setup = !setup; open = null; routing = null; routes = null; }}>Setup</button>
@@ -212,14 +286,15 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if unsupported}
-    <p class="note">This game has no map yet. Only 1889 and 18USA do.</p>
+    <p class="note">This game has no map yet. 1889, 18USA, 1830, 1846, 1849 and 1862 have maps.</p>
   {:else if def && board}
     <div class="map">
       <svg viewBox={view} style={`min-width:${Math.round(Number(view.split(' ')[2]) * 0.77)}px`} role="group" aria-label="Map">
         {#each def.hexes as hex (hex.coord)}
-          {@const at = center(hex.coord, def.pointy)}
+          {@const at = center(hex.coord, def.pointy, def.swapAxes)}
           {@const placed = board.tiles[hex.coord]}
           {@const tile = tileOn(def, hex, placed, board.values)}
+          {@const ew = hex.ew ?? tile.ew ?? 0}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <g
             transform={`translate(${at.x} ${at.y})`}
@@ -229,7 +304,21 @@
             data-tile={placed ? `${placed.tile}/${placed.rot}` : ''}
             onclick={() => openHex(hex)}
           >
-            <TileArt {tile} pointy={def.pointy} stations={stations(hex.coord, tile)} second={stations(hex.coord, tile, true)} />
+            <TileArt {tile} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} stations={stopsOf(tile).map((_, i) => stations(hex.coord, tile, i))} />
+            {#if ew > 0}
+              <text class="ew" x={def.pointy ? 27 : 32} y={def.pointy ? -14 : 5}>+{ew}</text>
+            {/if}
+            {#each Array(portCount(hex, tile)) as _, p (p)}
+              <text class="port" x={-34 + 12 * p} y={def.pointy ? 22 : 24}>⚓</text>
+            {/each}
+            {#each hex.closed ?? [] as edge (edge)}
+              {@const [a, b] = edgeSide(edge, def.pointy)}
+              <line class="closed" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+            {/each}
+            {#each hex.costs ?? [] as { edge, cost }, i (i)}
+              {@const at = edgePoint(edge, def.pointy)}
+              <text class="edge-cost" x={at.x * 0.72} y={at.y * 0.72 + 3}>{cost}</text>
+            {/each}
             {#if !placed && hex.cost}<text class="cost" x={def.pointy ? 0 : 20} y={def.pointy ? -33 : -31}>▲{hex.cost}</text>{/if}
             {#each board.bonuses[hex.coord] ?? [] as bonus, i (i)}
               {@const c = bonus.company ? colors(bonus.company) : { background: '#fff8d6', text: '#20262d' }}
@@ -244,11 +333,15 @@
             {/if}
           </g>
         {/each}
+        {#each sharedRedEdges as l, i (i)}
+          <line class="red-join-cover" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+          <line class="red-join" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+        {/each}
         {#if routing && routes}
           {#each routes.routes as route, i (i)}
             <g class="route" data-testid="route" stroke={routeColors[i % routeColors.length]}>
               {#each route.track as s, k (k)}
-                {@const at = center(s.hex, def.pointy)}
+                {@const at = center(s.hex, def.pointy, def.swapAxes)}
                 {@const hex = def.hexes.find((h) => h.coord === s.hex)!}
                 <path d={segmentPath(s.from, s.to, tileOn(def, hex, board.tiles[s.hex]), def.pointy)} transform={`translate(${at.x} ${at.y})`} />
               {/each}
@@ -291,22 +384,33 @@
         <button class="done" onclick={() => (open = null)}>Close</button>
       </div>
 
-      {#if open.hex.tile.color !== 'gray' && open.hex.tile.color !== 'red'}
+      {#if open.hex.tile.color !== 'gray' && open.hex.tile.color !== 'red' && open.hex.tile.color !== 'blue'}
         <div class="tiles">
           {#each choices as choice (choice.tile.id)}
             {@const isLying = lying?.tile === choice.tile.id}
             {@const rot = isLying ? lying!.rot : choice.rots[0]}
+            {@const hiddenTile = !!choice.tile.id?.includes('_')}
+            {@const left = countLeft(choice, lying)}
             <button
               class="tile"
               class:selected={isLying}
               disabled={!online}
               aria-label={`Tile ${choice.tile.id}`}
+              title={`Tile ${choice.tile.id}`}
               onclick={() => lay({ tile: choice.tile.id!, rot: isLying ? nextRotation(choice, rot) : rot })}
             >
               <svg viewBox={`${-SIDE - 2} ${-SIDE - 2} ${2 * SIDE + 4} ${2 * SIDE + 4}`}>
-                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} />
+                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} />
               </svg>
-              <small>#{choice.tile.id} {Number.isFinite(choice.left) ? ` · ${choice.left - (isLying ? 1 : 0)} left` : ''}</small>
+              <small>
+                {#if hiddenTile}
+                  <strong>#{parentOf(choice.tile.id!)}</strong>
+                  <span class="hint">{townHint(choice.tile)}</span>
+                {:else}
+                  #{choice.tile.id}
+                {/if}
+                {Number.isFinite(left) ? ` · ${left} left` : ''}
+              </small>
             </button>
           {:else}
             <p>No tile can be laid here now.</p>
@@ -320,12 +424,12 @@
         </div>
       {/if}
 
-      {#if openTile?.kind === 'city'}
-        {#each openTile.second?.length ? [false, true] : [false] as second (second)}
+      {#if cityStops.length}
+        {#each cityStops as { i }, k (i)}
           <div class="row">
-            <span>{openTile.second?.length ? (second ? 'Left city:' : 'Right city:') : 'Stations:'}</span>
+            <span>{cityStops.length > 1 ? `City ${k + 1}:` : 'Stations:'}</span>
             {#each companies.filter((c) => def!.homes[c] !== open!.hex.coord) as company (company)}
-              {@const on = stations(open.hex.coord, openTile, second).some((s) => s.name === company)}
+              {@const on = stations(open.hex.coord, openTile!, i).some((s) => s.name === company)}
               {@const c = colors(company)}
               <button
                 class="company"
@@ -333,7 +437,7 @@
                 aria-pressed={on}
                 disabled={!online}
                 style={on ? `background:${c.background};color:${c.text}` : `border-color:${c.background}`}
-                onclick={() => send({ op: 'token', hex: open!.hex.coord, company, on: !on, second })}
+                onclick={() => send({ op: 'token', hex: open!.hex.coord, company, on: !on, stop: i })}
               >{company}</button>
             {/each}
           </div>
@@ -353,7 +457,7 @@
           </select>
         </label>
       {/if}
-      {#if def.values}
+      {#if def.bonusValues?.length || def.values}
         <div class="row">
           <span>Bonus:</span>
           {#each board.bonuses[open.hex.coord] ?? [] as bonus, i (i)}
@@ -364,10 +468,13 @@
               onclick={() => send({ op: 'bonus', hex: open!.hex.coord, value: bonus.value, company: bonus.company, on: false })}
             >+{bonus.value} {bonus.company ?? ''} ✕</button>
           {/each}
-          {#each ['10', '20', '10/20'] as value (value)}
+          {#each (def.bonusValues ?? ['10', '20', '10/20']).filter((value) =>
+            value !== '40' || !def!.hexes.some((h) => (h.ports ?? 0) === 2) || (open!.hex.ports ?? 0) >= 2
+          ) as value (value)}
             <button
               disabled={!online}
               aria-label={`Add +${value}`}
+              title={value === '40' ? 'Steamboat: choose a company below' : undefined}
               onclick={() => send({ op: 'bonus', hex: open!.hex.coord, value, company: bonusFor, on: true })}
             >+{value}</button>
           {/each}
@@ -409,6 +516,18 @@
   .map .route { fill: none; stroke-width: 6; stroke-linecap: round; pointer-events: none; }
   .right { margin-left: auto; }
   .map .bonus text { font-size: 8.5px; }
+  .map .closed { stroke: #8c2f23; stroke-width: 5; stroke-linecap: round; pointer-events: none; }
+  .map .edge-cost {
+    fill: #7a2e1e; font-size: 7.5px;
+    stroke: rgba(255, 255, 255, 0.9); stroke-width: 2.2px; paint-order: stroke;
+  }
+  .map .ew, .map .port {
+    fill: #20262d; stroke: rgba(255, 255, 255, 0.9); stroke-width: 2.5px; paint-order: stroke;
+  }
+  .map .ew { font-size: 8.5px; }
+  .map .port { font-size: 10.5px; fill: #1f4e6b; }
+  .map .red-join-cover { stroke: #e08a7d; stroke-width: 2.8; pointer-events: none; }
+  .map .red-join { stroke: rgba(91, 100, 112, 0.35); stroke-width: 0.7; pointer-events: none; }
   .name { fill: #20262d; stroke: rgba(255, 255, 255, 0.85); stroke-width: 2.5px; paint-order: stroke; }
   .cost { fill: #6b4f2a; }
   .sheet {
@@ -420,6 +539,8 @@
   .tiles p { margin: 0; }
   .tile { flex: 0 0 6.5rem; padding: 0.3rem; }
   .tile svg { display: block; width: 100%; }
+  .tile small { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem; }
+  .tile .hint { color: #5b6470; font-size: 0.78em; }
   .company { min-width: 3rem; }
   .company.acting { box-shadow: 0 0 0 3px #d6336c; }
 </style>

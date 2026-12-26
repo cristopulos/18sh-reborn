@@ -14,6 +14,9 @@ import (
 )
 
 func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
+	if gs.rules().Chartered.Enabled {
+		return gs.buyShares1862(params)
+	}
 	buyer := strings.ToUpper(getString(params, "buyer"))
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
@@ -25,6 +28,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
 	rules := gs.rules()
+
+	// 1849: only players buy shares in the stock round — companies issue and
+	// redeem in their own operating turn.
+	if rules.LastCertificate {
+		if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
+			return game.NewResult(false, "Only players may buy shares in 1849", false)
+		}
+	}
 
 	if count <= 0 {
 		return game.NewResult(false, "Invalid buy count", false)
@@ -79,6 +90,17 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 					available, company, plural(available, "share", "shares"), buyer, count, company, company), false)
 			}
 			return game.NewResult(false, fmt.Sprintf("Only %d %s %s available", available, company, plural(available, "share", "shares")), false)
+		}
+	}
+
+	// 1849: the last certificate can only be bought when it is the only
+	// certificate left in the treasury or the pool, and then only as 2 shares.
+	buysLastCert := false
+	if rules.LastCertificate {
+		var msg string
+		buysLastCert, msg = gs.lastCertBuy1849(comp, source, count)
+		if msg != "" {
+			return game.NewResult(false, msg, false)
 		}
 	}
 
@@ -271,6 +293,11 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
+	// 1849: the purchase took the last certificate.
+	if rules.LastCertificate && buysLastCert {
+		comp.LastCert = buyer
+	}
+
 	// Presidency: the first qualifying buyer takes a vacant seat — needed
 	// BEFORE the float check (FloatByCert profiles float on the president's
 	// certificate), while the transfer/security re-evaluation must see the
@@ -355,6 +382,9 @@ func (gs *GameService) availableSharesMessage(company string, available int) str
 }
 
 func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
+	if gs.rules().Chartered.Enabled {
+		return gs.sellShares1862(params)
+	}
 	seller := strings.ToUpper(getString(params, "seller"))
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
@@ -368,6 +398,9 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	// T12: a zero/negative count must be rejected before any state change.
 	// Zero would pollute the per-SR SaleBundles tracking; a negative count
 	// would pay the seller and hand them extra shares.
+	if getBool(params, "flat") {
+		return game.NewResult(false, "flat sales are only available in 1862", false)
+	}
 	if count <= 0 {
 		return game.NewResult(false, "Invalid sell count", false)
 	}
@@ -397,6 +430,7 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	if owned < count {
 		return game.NewResult(false, fmt.Sprintf("%s only has %d %s %s", seller, owned, company, plural(owned, "share", "shares")), false)
 	}
+	sellsLastCert := gs.rules().LastCertificate && gs.saleSellsLastCert(seller, comp, count, owned)
 
 	// F2/F3: profile-driven selling restrictions (1830 SR1/pool cap,
 	// 1846 sale blocks/SELL_AFTER).
@@ -420,6 +454,9 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	// price drop. Tracker-mode variants used to drop the record entirely,
 	// which silently destroyed the share.
 	gs.state.AddShares(game.PoolOwner, company, count)
+	if sellsLastCert {
+		comp.LastCert = game.PoolOwner
+	}
 	if gs.rules().Market.Active() {
 		// Remember the sale for the per-SR restrictions.
 		gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
@@ -432,7 +469,13 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	res := game.NewResult(true, fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price), true)
 	res.Actor = seller
 	// F2/F3: sale-driven price movement (1830 per share, 1846 president block).
+	posBefore := comp.MarketPos
 	gs.applySaleMarketMovement(comp, count, sellerWasPresident, res)
+	// 1849: keep the pre-round relative operating order of corporations that
+	// land on the same price cell through sales.
+	if gs.rules().Market.PreserveSaleOrder {
+		gs.applySaleReorder1849(company, comp.MarketPos != posBefore)
+	}
 	res.Effects = append(res.Effects, holdEffects...)
 	return res
 }

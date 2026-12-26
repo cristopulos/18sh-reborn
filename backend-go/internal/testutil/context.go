@@ -88,6 +88,13 @@ func (c *Context) State() *game.State {
 	return c.state
 }
 
+// Sync refreshes the cached state pointer after a direct Service().Execute
+// call (which may replace the state, e.g. on undo or a refused 1849 command).
+func (c *Context) Sync() *game.State {
+	c.state = c.service.GetState()
+	return c.state
+}
+
 // splitCommand splits a command string into parts, respecting spaces.
 func splitCommand(cmd string) []string {
 	return strings.Fields(cmd)

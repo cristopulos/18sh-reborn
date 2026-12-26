@@ -1,6 +1,8 @@
 // internal/domain/game/certs.go
 package game
 
+import "18sh-backend/internal/domain/entity"
+
 // 18USA certificate limits (Phase E1).
 //
 // Source: 18usa-constants.md — CERT_LIMIT {2:32, 3:21, 4:16, 5:16, 6:13, 7:11}.
@@ -66,6 +68,22 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		return ops.Zones(comp.MarketPos).NoCertLimit
 	}
 
+	rules := s.Rules()
+	lastCertificate := rules.LastCertificate
+	// President certificate cover: 2 shares (20% of a 10-share corporation)
+	// for the other variants; 1862 has a 30% director certificate covering
+	// three shares, which still counts as one certificate.
+	presCoverRule := 2
+	if rules.Certs.PresidentCertShares > 0 {
+		presCoverRule = rules.Certs.PresidentCertShares
+	}
+	presCover := func(comp *entity.Company) int {
+		cover := presCoverRule
+		if comp.ShareSize > 0 && cover > comp.ShareSize {
+			cover = comp.ShareSize
+		}
+		return cover
+	}
 	total := 0
 	for _, share := range s.Shares {
 		if share.Owner != player || share.Count <= 0 {
@@ -77,11 +95,15 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 			continue
 		}
 		total += share.Count
-		if comp := s.Companies[share.Company]; comp != nil && comp.ShareSize >= 2 &&
-			comp.President == player && share.Count >= 2 {
-			// President certificate: 2 shares (40% of a 5-share, 20% of a
-			// 10-share corporation), 1 cert.
-			total--
+		if comp := s.Companies[share.Company]; comp != nil {
+			if cover := presCover(comp); comp.ShareSize >= 2 && comp.President == player && share.Count >= cover {
+				// President certificate: cover shares, 1 cert.
+				total -= cover - 1
+			}
+			// 1849: the last certificate is 2 shares but counts as 1 cert.
+			if lastCertificate && comp.LastCert == player && share.Count >= 2 {
+				total--
+			}
 		}
 	}
 
@@ -100,9 +122,11 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		// `President == player` alone misses the first president purchase and
 		// over-counts it.
 		if comp := s.Companies[extraCompany]; comp != nil && comp.ShareSize >= 2 &&
-			(comp.President == player || comp.President == "") && heldAfter >= 2 && heldBefore < 2 {
-			// The purchase forms the president certificate.
-			total--
+			(comp.President == player || comp.President == "") {
+			if cover := presCover(comp); heldAfter >= cover && heldBefore < cover {
+				// The purchase forms the president certificate.
+				total -= cover - 1
+			}
 		}
 	}
 
@@ -147,6 +171,12 @@ func (s *State) CertLimitNow() int {
 		return certs.LimitForCorps(s.PlayerCount, s.CorpsInPlay())
 	case CertRuleNone:
 		return 0
+	case CertRuleTable:
+		// 1849: option-specific tables (fivecorps) can override the limit.
+		if len(certs.OptionTables) > 0 && s.PlayerCount > 0 {
+			return certs.LimitForWith(s.PlayerCount, s.Options)
+		}
+		return s.CertLimit
 	default:
 		return s.CertLimit
 	}
@@ -184,7 +214,7 @@ func (s *State) LockPlayerCount() bool {
 		return false
 	}
 	s.PlayerCount = n
-	s.CertLimit = certs.LimitFor(n)
+	s.CertLimit = certs.LimitForWith(n, s.Options)
 	return true
 }
 

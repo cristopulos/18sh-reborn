@@ -192,13 +192,13 @@ func TestTrackerModeVariantColorAssignment(t *testing.T) {
 		t.Errorf("tracker-mode canonical color: got %q/%q", comp.Color, comp.TextColor)
 	}
 
-	// 1849 is tracker mode and still gets its palette colors.
+	// A second tracker company gets its own palette color (18Mex CPR).
 	tc2 := testutil.NewContext(t)
-	tc2.Execute("variant 1849")
+	tc2.Execute("variant 18Mex")
 	tc2.Execute("player Alice 1000")
-	tc2.Execute("AFG float 100 10")
-	if comp := tc2.State().Companies["AFG"]; comp.Color != "#B86A5A" {
-		t.Errorf("1849 canonical color: got %q", comp.Color)
+	tc2.Execute("CPR float 100 10")
+	if comp := tc2.State().Companies["CPR"]; comp.Color != "#B55A5A" {
+		t.Errorf("18Mex CPR canonical color: got %q", comp.Color)
 	}
 }
 

@@ -101,9 +101,22 @@ type State struct {
 	// SRPasses counts the consecutive passes since the last stock-round action.
 	// While it is zero, PriorityDeal and NextSRPlayer name the same seat.
 	SRPasses int `json:"srPasses,omitempty"`
-	// Takeovers lists the 18USA companies that merged, were sold or were
-	// liquidated, oldest first. The map moves their stations and trains.
+	// Takeovers lists the companies that left play (18USA mergers, sales and
+	// liquidations; 1849 closures, bankruptcies and 0-price closures; 1862
+	// mergers, bankruptcies and closures), oldest first. The map moves or
+	// removes their stations and trains.
 	Takeovers []Takeover `json:"takeovers,omitempty"`
+	// 1849 engine state: the hand-tracked phase, the per-game options, the
+	// company starting order and the bank-broken flag (the game ends when the
+	// next stock round would start).
+	Phase      string          `json:"phase,omitempty"`
+	Options    map[string]bool `json:"options,omitempty"`
+	StartOrder []string        `json:"startOrder,omitempty"`
+	BankBroken bool            `json:"bankBroken,omitempty"`
+	// 1862: the LNER has formed (recorded by `lner`); selling no longer moves
+	// prices, chartered IPO stock is in the pool, and the final SR + OR set
+	// leads to the end of the game.
+	LNERFormed bool `json:"lnerFormed,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -113,8 +126,9 @@ type State struct {
 	legacyAuction *legacyAuctionState
 }
 
-// Takeover is a company that left the game. By took over its stations and
-// trains; it is empty when nobody did.
+// Takeover is a company that left the game. By is the company that took over
+// its stations and trains (18USA mergers, acquisitions and liquidations);
+// it is empty when nobody did (1849 and 1862 closures/bankruptcies).
 type Takeover struct {
 	Company string `json:"company"`
 	By      string `json:"by,omitempty"`
@@ -156,6 +170,7 @@ func NewState(gameName string, gameVariant string) *State {
 		PriorityDeal:   "",
 		CertCounts:     make(map[string]int),
 		SaleBundles:    make(map[string]string),
+		Options:        make(map[string]bool),
 		Log:            make([]LogEntry, 0),
 	}
 	state.RefreshRulesProfile()
@@ -163,15 +178,35 @@ func NewState(gameName string, gameVariant string) *State {
 	return state
 }
 
-// Rules returns the resolved rules profile of the current variant.
+// Rules returns the resolved rules profile of the current variant, with the
+// live phase filled in for variants that track it (1849).
 func (s *State) Rules() RulesProfile {
-	return ProfileFor(s.GameVariant)
+	profile := ProfileFor(s.GameVariant)
+	if profile.Phases.Enabled && s.Phase != "" {
+		profile.Phase = s.Phase
+	}
+	return profile
 }
 
 // RefreshRulesProfile recomputes the broadcast profile summary from the
 // current variant. Called when a game is created, migrated or re-varianted.
 func (s *State) RefreshRulesProfile() {
 	profile := s.Rules()
+	if profile.Phases.Enabled && s.Phase == "" {
+		s.Phase = profile.Phases.Start
+	}
+	// 1849: materialise every game option so the state JSON always carries the
+	// options map (false = off) once the variant is known.
+	if len(profile.GameOptions) > 0 {
+		if s.Options == nil {
+			s.Options = make(map[string]bool)
+		}
+		for name := range profile.GameOptions {
+			if _, ok := s.Options[name]; !ok {
+				s.Options[name] = false
+			}
+		}
+	}
 	s.RulesProfile = profile.Summary()
 	s.MarketLayout = profile.BuildMarketLayout()
 	s.SyncMarketCells()
@@ -327,6 +362,21 @@ func (s *State) Migrate() {
 	if s.SaleBundles == nil {
 		s.SaleBundles = make(map[string]string)
 	}
+	if s.Options == nil {
+		s.Options = make(map[string]bool)
+	}
+
+	// 1849: a legacy save has no phase yet — start at the first phase. A
+	// legacy 1849 save also has no last certificate holder; pick the best
+	// available holder so the invariant has a baseline.
+	if profile := s.Rules(); profile.Phases.Enabled {
+		if s.Phase == "" {
+			s.Phase = profile.Phases.Start
+		}
+		if profile.LastCertificate {
+			s.RepairLastCert()
+		}
+	}
 
 	// Phase G: adopt the variant's currency on legacy saves that still carry
 	// the default dollar symbol (1889 uses ¥).
@@ -432,6 +482,7 @@ func (s *State) AddCompany(company *entity.Company) {
 
 // RemoveCompany removes a company and its shares
 func (s *State) RemoveCompany(name string) {
+	s.RemoveFromOperatingQueue(name)
 	delete(s.Companies, name)
 	// Remove shares of this company
 	newShares := make([]*entity.Share, 0)
@@ -660,6 +711,36 @@ func (s *State) AdvanceActiveCompany() {
 	s.ActiveCompany = ""
 }
 
+// RemoveFromOperatingQueue removes a corporation from the frozen operating
+// queue when it leaves play during an operating round (merge, acquisition,
+// bankruptcy, closure). When it was the active corporation the spotlight
+// advances to the next operable entry after its queue position (wrapping
+// once), so a departed corporation can never be shown active again.
+func (s *State) RemoveFromOperatingQueue(name string) {
+	idx := -1
+	for i, queued := range s.ORQueue {
+		if strings.EqualFold(queued, name) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	s.ORQueue = append(s.ORQueue[:idx], s.ORQueue[idx+1:]...)
+	if !strings.EqualFold(s.ActiveCompany, name) {
+		return
+	}
+	s.ActiveCompany = ""
+	for offset := 0; offset < len(s.ORQueue); offset++ {
+		candidate := s.ORQueue[(idx+offset)%len(s.ORQueue)]
+		if s.canOperate(candidate) {
+			s.ActiveCompany = candidate
+			return
+		}
+	}
+}
+
 // canOperate reports whether a queued corporation can still take its turn.
 func (s *State) canOperate(name string) bool {
 	comp, ok := s.Companies[name]
@@ -812,6 +893,16 @@ func (s *State) Clone() *State {
 	clone.GameOver = s.GameOver
 	clone.ActiveCompany = s.ActiveCompany
 	clone.Takeovers = slices.Clone(s.Takeovers)
+	clone.Phase = s.Phase
+	clone.BankBroken = s.BankBroken
+	clone.LNERFormed = s.LNERFormed
+	clone.StartOrder = slices.Clone(s.StartOrder)
+	if s.Options != nil {
+		clone.Options = make(map[string]bool, len(s.Options))
+		for name, on := range s.Options {
+			clone.Options[name] = on
+		}
+	}
 	clone.NextSRPlayer = s.NextSRPlayer
 	clone.SRPasses = s.SRPasses
 	clone.MarketClock = s.MarketClock
