@@ -625,6 +625,9 @@ func (gs *GameService) floatRuleDescription(rules game.RulesProfile, comp *entit
 		return fmt.Sprintf("%s floats when the president holds %d %s",
 			comp.Name, floatCertShares(comp.ShareSize), plural(floatCertShares(comp.ShareSize), "share", "shares"))
 	}
+	if rules.Market.IPOSeparate {
+		return fmt.Sprintf("%s floats when %d%% of shares have been bought from the initial offering", comp.Name, rules.Float.Percent)
+	}
 	return fmt.Sprintf("%s floats when %d%% of shares are player-held", comp.Name, rules.Float.Percent)
 }
 

@@ -57,10 +57,11 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	} else {
 		// R2-G1: before the float a market variant has issued no free shares —
-		// the IPO/treasury source above is the only legal channel. Post-float
-		// the bank pool is buyable through the default branch; pre-float a bank
-		// buy would mint records from thin air.
-		if rules.Market.Active() && !comp.Floated {
+		// the IPO/treasury source above is the source of new shares. Shares
+		// that already sit in the bank pool are real issued stock and stay
+		// buyable at the market price; buying them neither changes the number
+		// issued nor floats the company (1830 §5.1, 1889 §7.4).
+		if rules.Market.Active() && !comp.Floated && !rules.Market.IPOSeparate {
 			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float; %s buys use: %s buys <n> %s @<price> from %s",
 				company, gs.shareSourceAdjective(company), buyer, company, company), false)
 		}
@@ -76,6 +77,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		if count > available {
 			if rules.Market.Active() {
 				if rules.Market.IPOSeparate {
+					if !comp.Floated {
+						if ipo := gs.ipoSharesHeld(company); ipo > 0 {
+							return game.NewResult(false, fmt.Sprintf("%s is not floated — only %d %s %s in the bank pool; IPO buys use: %s buys <n> %s @<price> from %s",
+								company, available, company, plural(available, "share", "shares"), buyer, company, company), false)
+						}
+						return game.NewResult(false, fmt.Sprintf("%s is not floated — only %d %s %s in the bank pool",
+							company, available, company, plural(available, "share", "shares")), false)
+					}
 					if ipo := gs.ipoSharesHeld(company); ipo > 0 {
 						return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool — for IPO shares use: %s buys %d %s @%d from %s",
 							available, company, plural(available, "share", "shares"), buyer, count, company, comp.Par, company), false)
