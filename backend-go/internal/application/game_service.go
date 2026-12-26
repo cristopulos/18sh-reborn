@@ -748,7 +748,7 @@ func (gs *GameService) sharesSold(company string) bool {
 			continue
 		}
 		switch share.Owner {
-		case game.PoolOwner, company:
+		case game.PoolOwner, company, game.RedeemedOwner:
 			continue
 		}
 		return true

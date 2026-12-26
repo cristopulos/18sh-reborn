@@ -2,9 +2,12 @@ package application_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"18sh-backend/internal/domain/game"
+	"18sh-backend/internal/testutil"
 )
 
 // Batch 1 of the 2026-12 rules audit (share sales, directors, floating, order,
@@ -451,4 +454,478 @@ func Test1862AuditMarkerBottomOnOperateAndFloat(t *testing.T) {
 	if q := tc2.State().ORQueue; len(q) != 2 || q[0] != "IB" || q[1] != "NE" {
 		t.Errorf("next OR order: want [IB NE], got %v", q)
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Batch 2 of the 2026-12 rules audit: mergers, acquisitions and changes.
+// ---------------------------------------------------------------------------
+
+// 5.2.4/5.2.6 Example #1: options resolve player by player in seating order;
+// Linda declines (the bank pays her 67 and the share enters the pool) before
+// the N&E acts, so the N&E swaps its option for that share and redeems it for
+// 67. Final N&E holdings: Richard 5, Emma 2, Peter 1, Linda 0, N&E 2, pool 0.
+func Test1862AuditMergerExample1(t *testing.T) {
+	in := game.MergerInput1862{
+		Type:       "merge",
+		Originator: "N&E",
+		NewPrice:   134,
+		Players: map[string]bool{
+			"RICHARD": true, "EMMA": true, "PETER": true, "LINDA": true,
+		},
+		Holders: []string{"RICHARD", "EMMA", "PETER", "LINDA", "N&E"},
+		Survivor: game.MergerParty1862{
+			Name: "N&E", Price: 90, President: "RICHARD",
+			Holders: map[string]int{"RICHARD": 4, "EMMA": 3, "PETER": 1, "N&E": 2},
+		},
+		Nonsurvivor: game.MergerParty1862{
+			Name: "WStI", Price: 90,
+			// The WStI IPO share is already in the pool after 5.2.2:
+			// original pool 1 + IPO 1 = 2; its charter still holds 1.
+			Holders: map[string]int{
+				"RICHARD": 5, "PETER": 1, "LINDA": 1, "WStI": 1, game.PoolOwner: 2,
+			},
+		},
+		OptionChoices: map[string]string{
+			"RICHARD": "redeem", "EMMA": "redeem", "LINDA": "sell", "N&E": "redeem",
+		},
+	}
+	res, msg := game.ExchangeMerger1862(in)
+	if msg != "" {
+		t.Fatalf("Example #1 exchange refused: %s", msg)
+	}
+	want := map[string]int{"RICHARD": 5, "EMMA": 2, "PETER": 1, "N&E": 2}
+	total := 0
+	for owner, count := range res.SurvivorHoldings {
+		total += count
+		if want[owner] != count {
+			t.Errorf("holding %s: want %d, got %d (all %v)", owner, want[owner], count, res.SurvivorHoldings)
+		}
+	}
+	for owner, count := range want {
+		if res.SurvivorHoldings[owner] != count {
+			t.Errorf("missing holding %s: want %d, got %v", owner, count, res.SurvivorHoldings)
+		}
+	}
+	if total != 10 {
+		t.Errorf("survivor shares: want 10 in total, got %d (%v)", total, res.SurvivorHoldings)
+	}
+	if res.NonsurvivorPool != 10 {
+		t.Errorf("nonsurvivor pool: want 10, got %d", res.NonsurvivorPool)
+	}
+	// Richard pays 67, Emma pays 67, Linda receives 67 (declines), N&E pays 67.
+	for owner, wantCash := range map[string]int{"RICHARD": -67, "EMMA": -67, "LINDA": 67, "N&E": -67} {
+		if got := res.Cash[owner]; got != wantCash {
+			t.Errorf("cash %s: want %+d, got %+d", owner, wantCash, got)
+		}
+	}
+	for owner, cash := range res.Cash {
+		if owner != "RICHARD" && owner != "EMMA" && owner != "LINDA" && owner != "N&E" && cash != 0 {
+			t.Errorf("unexpected cash for %s: %d", owner, cash)
+		}
+	}
+}
+
+// 7.5: a merger in which either constituent already operated this OR ends the
+// turn; the survivor neither withholds/pays nor moves the price again.
+func Test1862AuditMergeAfterOtherOperatedEndsTurn(t *testing.T) {
+	tc := new1862(t, "Alice", "Bob")
+	mustSucceed(t, tc, "Alice cash +5000")
+	mustSucceed(t, tc, "Bob cash +5000")
+	// Three corporations so the queue visibly moves on after the merge.
+	mustSucceed(t, tc, "NE par 100 Alice unchartered")
+	mustSucceed(t, tc, "Alice buys 2 NE")
+	mustSucceed(t, tc, "IB par 90 Bob unchartered")
+	mustSucceed(t, tc, "Bob buys 2 IB")
+	mustSucceed(t, tc, "WNR par 74 Alice unchartered")
+	mustSucceed(t, tc, "Alice buys 2 WNR")
+	mustSucceed(t, tc, "NE value 110")
+	mustSucceed(t, tc, "IB value 90")
+	mustSucceed(t, tc, "WNR value 78")
+	mustSucceed(t, tc, "next OR")
+	st := tc.State()
+	if st.ActiveCompany != "NE" {
+		t.Fatalf("setup active company: want NE, got %q (%v)", st.ActiveCompany, st.ORQueue)
+	}
+	// NE operates (100 < 110: price does not move) and finishes.
+	mustSucceed(t, tc, "NE dividends 100")
+	mustSucceed(t, tc, "NE done")
+	if st.ActiveCompany != "IB" {
+		t.Fatalf("after NE done active: want IB, got %q", st.ActiveCompany)
+	}
+	ib := st.Companies["IB"]
+	ibCash := ib.Cash
+	neCash := st.Companies["NE"].Cash
+	res := mustSucceed(t, tc, "merge NE + IB")
+	if !ib.Done {
+		t.Error("a merge where NE already operated must mark IB done for this OR")
+	}
+	if ib.Value != 142 { // 90 + 110/2 = 145, rounded down to the printed 142
+		t.Errorf("IB price after merger: want 142 (no further withhold), got %d", ib.Value)
+	}
+	if got := ib.Cash; got != ibCash+neCash {
+		t.Errorf("IB cash after merger: want only the transferred NE treasury %d, got %d",
+			ibCash+neCash, got)
+	}
+	if has1862(res, "does not run") || has1862(res, "withholds") {
+		t.Errorf("ended merger turn must not withhold or pay: %v", res.Effects)
+	}
+	if st.ActiveCompany != "WNR" {
+		t.Errorf("queue must move on to WNR after IB's turn ends: active %q queue %v",
+			st.ActiveCompany, st.ORQueue)
+	}
+}
+
+// 7.14: an acquisition ends the turn without a zero-withhold price drop;
+// 90 + 90/2 = 134 must stay 134 (not fall to 122).
+func Test1862AuditAcquisitionDoesNotWithholdDrop(t *testing.T) {
+	tc := new1862(t, "Alice", "Bob")
+	mustSucceed(t, tc, "WNR par 90 Alice")
+	mustSucceed(t, tc, "Bob buys 2 WNR @90") // WNR floats at 90
+	mustSucceed(t, tc, "ESR par 90 Bob unchartered")
+	mustSucceed(t, tc, "Alice buys 2 ESR") // ESR floats at 90
+	res := mustSucceed(t, tc, "merge WNR + ESR norun by BOB")
+	esr := tc.State().Companies["ESR"]
+	if esr.Value != 134 || esr.MarketPos != idx1862(t, 134) {
+		t.Errorf("acquisition price: want 134, got %d at %v", esr.Value, esr.MarketPos)
+	}
+	if !esr.Done {
+		t.Error("acquisition must mark the survivor done")
+	}
+	if has1862(res, "withholds") || has1862(res, "does not run") {
+		t.Errorf("acquisition must not withhold or move the price again: %v", res.Effects)
+	}
+}
+
+// 5.2.4/5.2.5: option order and director ties start from the director who
+// initiated the merger, even when that company is absorbed.
+func Test1862AuditMergerInitiatorOrderAndDirectorTie(t *testing.T) {
+	setup := func(t *testing.T) *testutil.Context {
+		tc := new1862(t, "Alice", "Bob", "Carol")
+		mustSucceed(t, tc, "ESR par 100 Bob")
+		mustSucceed(t, tc, "Bob buys 2 ESR @100")
+		mustSucceed(t, tc, "Bob buys 1 ESR @100 from ESR") // Bob 6, ESR 4
+		mustSucceed(t, tc, "WNR par 100 Alice unchartered")
+		mustSucceed(t, tc, "Alice buys 2 WNR")
+		mustSucceed(t, tc, "Alice buys 1 WNR") // Alice 6, WNR 4
+		mustSucceed(t, tc, "ESR value 100")
+		mustSucceed(t, tc, "WNR value 100")
+		return tc
+	}
+
+	// Explicit initiator: Alice directs the absorbed WNR, yet choice of ESR as
+	// survivor. Her tie on 3 shares beats Bob's, and the holders order starts at
+	// Alice.
+	tc := setup(t)
+	mustSucceed(t, tc, "merge WNR + ESR by ALICE")
+	st := tc.State()
+	if got := st.Companies["ESR"].President; got != "ALICE" {
+		t.Errorf("5.2.5 tie must go to the initiating director ALICE, got %q", got)
+	}
+
+	// No initiator and the turn is a third player's: the command must refuse
+	// and name the optional syntax.
+	tc2 := setup(t)
+	mustSucceed(t, tc2, "order Carol Alice Bob")
+	mustRefuse(t, tc2, "merge WNR + ESR", "by <player>")
+	mustSucceed(t, tc2, "merge WNR + ESR by ALICE")
+
+	// During an OR the active company's director is derived without an
+	// argument (WNR is active and absorbed into ESR; Alice still initiates).
+	tc3 := setup(t)
+	mustSucceed(t, tc3, "WNR value 110")
+	mustSucceed(t, tc3, "next OR")
+	if tc3.State().ActiveCompany != "WNR" {
+		t.Fatalf("setup active: want WNR, got %q", tc3.State().ActiveCompany)
+	}
+	mustSucceed(t, tc3, "merge WNR + ESR")
+	if got := tc3.State().Companies["ESR"].President; got != "ALICE" {
+		t.Errorf("active-company director ALICE initiates and wins the tie, got %q", got)
+	}
+}
+
+// 5.2.4 director options: at market price 74 the 30/40/50% options sell for
+// 111/148/185 in total; the suggested command, copied verbatim, must run and
+// pay exactly that (redeem values 111/74/37).
+func Test1862AuditDirectorOptionCommandAmounts(t *testing.T) {
+	cases := []struct {
+		percent    int
+		buyExtra   int
+		wantSell   int
+		wantRedeem int
+	}{
+		{30, 0, 111, 111},
+		{40, 1, 148, 74},
+		{50, 2, 185, 37},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("%d%%", c.percent), func(t *testing.T) {
+			tc := new1862(t, "Alice", "Bob")
+			mustSucceed(t, tc, "ECR par 74 Alice unchartered")
+			for i := 0; i < c.buyExtra; i++ {
+				mustSucceed(t, tc, "Alice buys 1 ECR @74 from ECR")
+			}
+			res := mustSucceed(t, tc, "ECR refinance")
+			var line string
+			for _, effect := range res.Effects {
+				if strings.Contains(effect, "ALICE keeps a") && strings.Contains(effect, "sell for £") {
+					line = effect
+					break
+				}
+			}
+			if line == "" {
+				t.Fatalf("no Alice option line in %v", res.Effects)
+			}
+			if !strings.Contains(line, fmt.Sprintf("sell for £%d", c.wantSell)) ||
+				!strings.Contains(line, fmt.Sprintf("redeem for £%d", c.wantRedeem)) {
+				t.Errorf("option line amounts: want sell %d / redeem %d, got %q", c.wantSell, c.wantRedeem, line)
+			}
+			cmd := firstBacktickCommand(t, line)
+			before := tc.State().Players["ALICE"].Cash
+			mustSucceed(t, tc, cmd)
+			if got := tc.State().Players["ALICE"].Cash - before; got != c.wantSell {
+				t.Errorf("suggested command %q paid %d, want %d in total", cmd, got, c.wantSell)
+			}
+			if got := tc.State().GetSharesHeld("ALICE", "ECR"); got != 0 {
+				t.Errorf("suggested sale %q removed the wrong number of shares: Alice still holds %d", cmd, got)
+			}
+		})
+	}
+}
+
+func firstBacktickCommand(t *testing.T, line string) string {
+	t.Helper()
+	start := strings.Index(line, "(`")
+	if start < 0 {
+		t.Fatalf("no suggested command in %q", line)
+	}
+	rest := line[start+2:]
+	end := strings.Index(rest, "`)")
+	if end < 0 {
+		t.Fatalf("unterminated suggested command in %q", line)
+	}
+	return rest[:end]
+}
+
+// 5.2.4(3): a non-survivor option share that still cannot be swapped is sold
+// at half the new share price rounded UP. At 95, half is 47.5 → 48.
+func Test1862AuditForcedOptionSaleRoundsUp(t *testing.T) {
+	in := game.MergerInput1862{
+		Type: "merge", Originator: "S", NewPrice: 95,
+		Players: map[string]bool{"ALICE": true, "BOB": true},
+		Holders: []string{"ALICE", "BOB", "S"},
+		Survivor: game.MergerParty1862{
+			Name: "S", Price: 95, President: "ALICE",
+			Holders: map[string]int{"ALICE": 10},
+		},
+		Nonsurvivor: game.MergerParty1862{
+			Name: "N", Price: 95, President: "BOB",
+			// Alice returns all 9 N shares, leaving no survivor share in the
+			// pool or after Bob; Bob's odd N share cannot be swapped.
+			Holders: map[string]int{"ALICE": 9, "BOB": 1},
+		},
+	}
+	res, msg := game.ExchangeMerger1862(in)
+	if msg != "" {
+		t.Fatalf("exchange refused: %s", msg)
+	}
+	if got := res.Cash["BOB"]; got != 48 {
+		t.Errorf("forced option sale at price 95: want 48 (ceil 47.5), got %d", got)
+	}
+	total := 0
+	for _, count := range res.SurvivorHoldings {
+		total += count
+	}
+	if total != 10 {
+		t.Errorf("survivor shares: want 10, got %d (%v)", total, res.SurvivorHoldings)
+	}
+}
+
+// 7.13 consequence: shares under REDEEMED are held by the company. Every walk
+// of holders or the company's own shares must count them, nothing may create
+// or lose shares (10 in total), and closing/bankruptcy removes them.
+func Test1862AuditRedeemedSharesAcrossOperations(t *testing.T) {
+	setup := func(t *testing.T, withCarol bool) *testutil.Context {
+		t.Helper()
+		tc := new1862(t, "Alice", "Bob", "Carol")
+		mustSucceed(t, tc, "Alice cash +5000")
+		mustSucceed(t, tc, "Bob cash +5000")
+		mustSucceed(t, tc, "Carol cash +5000")
+		mustSucceed(t, tc, "ECR par 90 Alice") // chartered: Alice 3, IPO 7
+		mustSucceed(t, tc, "Bob buys 2 ECR @90")
+		if withCarol {
+			mustSucceed(t, tc, "Carol buys 1 ECR @90")
+		}
+		mustSucceed(t, tc, "Bob sells 2 ECR")
+		if withCarol {
+			mustSucceed(t, tc, "Carol sells 1 ECR")
+		}
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ECR buys 1 ECR from pool")
+		if got := tc.State().GetSharesHeld(game.RedeemedOwner, "ECR"); got != 1 {
+			t.Fatalf("setup redeemed shares: want 1, got %d", got)
+		}
+		if got := tc.State().GetTotalSharesHeld("ECR"); got != 10 {
+			t.Fatalf("setup total shares: want 10, got %d", got)
+		}
+		return tc
+	}
+
+	t.Run("refinance", func(t *testing.T) {
+		tc := setup(t, false)
+		mustSucceed(t, tc, "ECR refinance")
+		if got := tc.State().GetTotalSharesHeld("ECR"); got != 10 {
+			t.Errorf("after refinance: want 10 shares, got %d", got)
+		}
+	})
+	t.Run("lner", func(t *testing.T) {
+		tc := setup(t, false)
+		mustSucceed(t, tc, "lner")
+		st := tc.State()
+		if got := st.GetTotalSharesHeld("ECR"); got != 10 {
+			t.Errorf("after LNER: want 10 shares, got %d", got)
+		}
+		if got := st.GetSharesHeld(game.RedeemedOwner, "ECR"); got != 1 {
+			t.Errorf("LNER must not move redeemed shares as IPO stock: got %d redeemed", got)
+		}
+		if got := st.GetSharesHeld("ECR", "ECR"); got != 0 {
+			t.Errorf("LNER must move the 5 unsold chartered IPO shares: company still has %d", got)
+		}
+	})
+	t.Run("receivership", func(t *testing.T) {
+		tc := setup(t, true)
+		mustSucceed(t, tc, "ECR dividends 90") // does not move the price at 90? just record
+		mustSucceed(t, tc, "next SR")
+		mustSucceed(t, tc, "Alice sells 1 ECR")
+		state := tc.State()
+		ecr := state.Companies["ECR"]
+		if !ecr.Receivership || ecr.President != "" {
+			t.Errorf("sale below 30%% must enter receivership: president %q receivership %v",
+				ecr.President, ecr.Receivership)
+		}
+		if got := state.GetTotalSharesHeld("ECR"); got != 10 {
+			t.Errorf("after receivership: want 10 shares, got %d", got)
+		}
+		if got := state.GetSharesHeld(game.RedeemedOwner, "ECR"); got != 1 {
+			t.Errorf("receivership must keep the company's redeemed share: got %d", got)
+		}
+	})
+	t.Run("bankrupt", func(t *testing.T) {
+		tc := setup(t, false)
+		mustSucceed(t, tc, "ECR bankrupt")
+		st := tc.State()
+		if got := st.GetTotalSharesHeld("ECR"); got != 0 {
+			t.Errorf("bankruptcy must clear all shares including redeemed: got %d", got)
+		}
+		if got := st.GetSharesHeld(game.RedeemedOwner, "ECR"); got != 0 {
+			t.Errorf("bankruptcy left redeemed shares: %d", got)
+		}
+	})
+	t.Run("close", func(t *testing.T) {
+		tc := setup(t, false)
+		mustSucceed(t, tc, "close ECR")
+		st := tc.State()
+		if _, ok := st.Companies["ECR"]; ok {
+			t.Error("close must delete ECR")
+		}
+		if got := st.GetTotalSharesHeld("ECR"); got != 0 {
+			t.Errorf("close must clear all shares including redeemed: got %d", got)
+		}
+		if got := st.GetSharesHeld(game.RedeemedOwner, "ECR"); got != 0 {
+			t.Errorf("close left redeemed shares: %d", got)
+		}
+	})
+	t.Run("final scoring", func(t *testing.T) {
+		tc := setup(t, false)
+		mustSucceed(t, tc, "end_game")
+		st := tc.State()
+		if _, ok := st.FinalScores["REDEEMED"]; ok {
+			t.Errorf("REDEEMED must not score as a player: %v", st.FinalScores)
+		}
+		if len(st.FinalScores) != 3 {
+			t.Errorf("final scores must list only the players: %v", st.FinalScores)
+		}
+		if got := st.GetTotalSharesHeld("ECR"); got != 10 {
+			t.Errorf("scoring must not change share totals: got %d", got)
+		}
+	})
+	t.Run("merger service keeps shares", func(t *testing.T) {
+		tc := setup(t, false)
+		mustSucceed(t, tc, "WNR par 90 Bob")
+		mustSucceed(t, tc, "Alice buys 2 WNR @90") // WNR floats
+		mustSucceed(t, tc, "merge ECR + WNR by ALICE")
+		st := tc.State()
+		if got := st.GetTotalSharesHeld("WNR"); got != 10 {
+			t.Errorf("merged survivor total shares: want 10, got %d", got)
+		}
+		if got := st.GetTotalSharesHeld("ECR"); got != 0 {
+			t.Errorf("absorbed shares must be cleared: got %d", got)
+		}
+		redeemed := st.GetSharesHeld(game.RedeemedOwner, "WNR")
+		mustSucceed(t, tc, "lner")
+		if got := st.GetSharesHeld(game.RedeemedOwner, "WNR"); got != redeemed {
+			t.Errorf("LNER moved merged company treasury shares as IPO: %d -> %d", redeemed, got)
+		}
+		if got := st.GetTotalSharesHeld("WNR"); got != 10 {
+			t.Errorf("after LNER merged survivor total shares: want 10, got %d", got)
+		}
+	})
+	t.Run("merger and acquisition", func(t *testing.T) {
+		cases := []struct {
+			name string
+			typ  string
+			surv game.MergerParty1862
+			non  game.MergerParty1862
+		}{
+			{
+				name: "unchartered survivor and absorbed with redeemed shares",
+				typ:  "merge",
+				surv: game.MergerParty1862{Name: "S", Price: 100, President: "BOB",
+					Holders: map[string]int{"BOB": 5, "S": 4, game.RedeemedOwner: 1}},
+				non: game.MergerParty1862{Name: "N", Price: 100, President: "ALICE",
+					Holders: map[string]int{"ALICE": 5, "N": 4, game.RedeemedOwner: 1}},
+			},
+			{
+				name: "chartered absorbed redeemed share and survivor",
+				typ:  "merge",
+				surv: game.MergerParty1862{Name: "S", Price: 100, President: "BOB", Chartered: true,
+					Holders: map[string]int{"BOB": 5, "S": 4, game.RedeemedOwner: 1}},
+				non: game.MergerParty1862{Name: "N", Price: 100, President: "ALICE", Chartered: true,
+					Holders: map[string]int{"ALICE": 5, "N": 4, game.RedeemedOwner: 1}},
+			},
+			{
+				name: "acquisition with redeemed shares",
+				typ:  "acquisition",
+				surv: game.MergerParty1862{Name: "S", Price: 100, President: "BOB", Chartered: true,
+					Holders: map[string]int{"BOB": 6, "S": 3, game.RedeemedOwner: 1}},
+				non: game.MergerParty1862{Name: "N", Price: 100, President: "ALICE",
+					Holders: map[string]int{"ALICE": 6, "N": 3, game.RedeemedOwner: 1}},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				res, msg := game.ExchangeMerger1862(game.MergerInput1862{
+					Type: tc.typ, Originator: "S", NewPrice: 100,
+					Players:  map[string]bool{"ALICE": true, "BOB": true},
+					Holders:  []string{"BOB", "ALICE", "S"},
+					Survivor: tc.surv, Nonsurvivor: tc.non,
+				})
+				if msg != "" {
+					t.Fatalf("exchange refused: %s", msg)
+				}
+				total := 0
+				for _, count := range res.SurvivorHoldings {
+					total += count
+				}
+				if total != 10 {
+					t.Errorf("survivor shares: want 10, got %d (%v)", total, res.SurvivorHoldings)
+				}
+				if res.NonsurvivorPool != 10 {
+					t.Errorf("nonsurvivor pool: want 10, got %d", res.NonsurvivorPool)
+				}
+				if got := res.SurvivorHoldings[game.RedeemedOwner]; got != 0 {
+					t.Errorf("redeemed shares must fold into the company, not remain a third holder: %d", got)
+				}
+			})
+		}
+	})
 }

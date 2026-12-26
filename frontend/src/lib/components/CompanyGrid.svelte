@@ -46,7 +46,7 @@
       .map(([name, company]) => {
       // Calculate treasury shares: sum of all shares owned by this company
       const treasuryShares = state.shares
-        .filter(share => share.owner === name && share.company === name)
+        .filter(share => share.company === name && (share.owner === name || share.owner === 'REDEEMED'))
         .reduce((sum, share) => sum + share.count, 0);
 
       // Colors: the backend assigns them from the variant rules profile and

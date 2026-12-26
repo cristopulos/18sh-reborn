@@ -839,7 +839,7 @@ func (s *State) GetAvailableShares(company string) int {
 		switch share.Owner {
 		case PoolOwner:
 			pool += share.Count
-		case company:
+		case company, RedeemedOwner:
 			// Company-owned stock below.
 		default:
 			outstanding += share.Count

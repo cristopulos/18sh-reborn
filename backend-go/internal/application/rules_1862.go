@@ -605,6 +605,10 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 	count := getInt(params, "count")
 	price := getInt(params, "price")
 	flat := getBool(params, "flat")
+	total := getBool(params, "total")
+	if total && !flat {
+		return game.NewResult(false, "total is only used with a flat sale (for an option certificate)", false)
+	}
 	rules := gs.rules()
 
 	company, ok := gs.resolveCompany1862(rawCompany)
@@ -718,8 +722,11 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 
 	marketPrice := comp.Value
 	if flat {
-		if price == 0 {
+		if price == 0 && !total {
 			price = marketPrice
+		}
+		if price <= 0 {
+			return game.NewResult(false, "A flat sale needs a price", false)
 		}
 	} else {
 		// 6.4.1: shares of a trainless company sell at half market value,
@@ -738,7 +745,11 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 
 	wasPresident := comp.President == seller
 	player := gs.state.Players[seller]
-	player.AdjustCash(price * count)
+	proceeds := price * count
+	if flat && total {
+		proceeds = price
+	}
+	player.AdjustCash(proceeds)
 	gs.state.AddShares(seller, company, -count)
 	gs.state.AddShares(game.PoolOwner, company, count)
 	gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
@@ -772,6 +783,9 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 
 	label := fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price)
 	if flat {
+		if total {
+			label = fmt.Sprintf("%s sells %d %s for $%d total", seller, count, company, proceeds)
+		}
 		label += " (flat — price unchanged)"
 	}
 	res := game.NewResult(true, label, true)
@@ -1315,9 +1329,11 @@ func (gs *GameService) seatOrder1862(originatorPresident string) []string {
 }
 
 // mergeHolders1862 builds the ordered holder list: players holding shares in
-// either corporation (in seat order from the originator's president), then
-// the originator corporation itself (its treasury).
-func (gs *GameService) mergeHolders1862(originatorPresident string, companies ...string) []string {
+// either corporation, in seat order starting from the director who initiated
+// the merge (5.2.4), then the combined company holder. For a refinance the
+// initiating director and company holder are the corporation's own president
+// and the corporation.
+func (gs *GameService) mergeHolders1862(initiatingDirector, companyHolder string, companies ...string) []string {
 	held := func(player string) bool {
 		for _, share := range gs.state.Shares {
 			if share.Owner != player || share.Count <= 0 {
@@ -1332,15 +1348,13 @@ func (gs *GameService) mergeHolders1862(originatorPresident string, companies ..
 		return false
 	}
 	var holders []string
-	for _, name := range gs.seatOrder1862(originatorPresident) {
+	for _, name := range gs.seatOrder1862(initiatingDirector) {
 		if held(name) {
 			holders = append(holders, name)
 		}
 	}
-	// The originator is the first company argument (survivor for a merge /
-	// acquisition, the corporation itself for a refinance).
-	if len(companies) > 0 && companies[0] != "" {
-		holders = append(holders, companies[0])
+	if companyHolder != "" {
+		holders = append(holders, companyHolder)
 	}
 	return holders
 }
@@ -1354,8 +1368,16 @@ func playerSet1862(players map[string]*entity.Player) map[string]bool {
 }
 
 func optionLine1862(opt game.MergerOption1862) string {
-	return fmt.Sprintf("%s keeps a %d%% option certificate of %s: sell for $%d (`%s sells %d %s @%d flat`) or redeem for $%d (`%s cash -%d`)",
-		opt.Holder, opt.Percent, opt.Corp, opt.SellPrice, opt.Holder, opt.Percent/10, opt.Corp, opt.SellPrice,
+	shares := opt.Shares
+	if shares <= 0 {
+		shares = 1
+	}
+	suffix := "flat"
+	if shares > 1 {
+		suffix = "flat total"
+	}
+	return fmt.Sprintf("%s keeps a %d%% option certificate of %s: sell for $%d (`%s sells %d %s @%d %s`) or redeem for $%d (`%s cash -%d`)",
+		opt.Holder, opt.Percent, opt.Corp, opt.SellPrice, opt.Holder, shares, opt.Corp, opt.SellPrice, suffix,
 		opt.RedeemPrice, opt.Holder, opt.RedeemPrice)
 }
 
@@ -1439,7 +1461,7 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 	}
 
 	party := gs.party1862(comp)
-	holders := gs.mergeHolders1862(comp.President, company)
+	holders := gs.mergeHolders1862(comp.President, company, company)
 	input := game.MergerInput1862{
 		Type:       "refinance",
 		Originator: company,
@@ -1453,12 +1475,17 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 		return game.NewResult(false, msg, false)
 	}
 
-	// Apply the new holdings.
+	// Apply the new holdings. A chartered corporation's own resulting stock is
+	// treasury stock, not unsold IPO stock, so keep it under REDEEMED.
 	gs.state.ClearCompanyShares(company)
 	gs.state.ClearCompanyShorts(company)
 	for owner, count := range exchange.SurvivorHoldings {
 		if count > 0 {
-			gs.state.AddShares(owner, company, count)
+			target := owner
+			if comp.Chartered && owner == company {
+				target = game.RedeemedOwner
+			}
+			gs.state.AddShares(target, company, count)
 		}
 	}
 	for owner, cash := range exchange.Cash {
@@ -1494,6 +1521,79 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 	res.Actor = company
 	res.Effects = effects
 	return res
+}
+
+// activeMergeCompany1862 returns the active operating corporation when it is
+// one of the two merger constituents.
+func (gs *GameService) activeMergeCompany1862(sc, nc *entity.Company) *entity.Company {
+	if gs.state.Round != game.RoundOR || gs.state.ActiveCompany == "" {
+		return nil
+	}
+	active := gs.state.Companies[strings.ToUpper(gs.state.ActiveCompany)]
+	if active == sc || active == nc {
+		return active
+	}
+	return nil
+}
+
+// resolveInitiator1862 identifies the director who initiated a merger
+// (5.2.1/5.2.4). The command may name the player with `by <player>`; otherwise
+// it is derived only when certain (the active OR company's director, or the
+// companies' one common director, or the current Parliament/stock-round
+// player when that player directs one of them).
+func (gs *GameService) resolveInitiator1862(sc, nc *entity.Company, params map[string]interface{}) (string, string, string) {
+	const syntax = "merge <non> + <surv> [norun] by <player>"
+	raw := strings.ToUpper(strings.TrimSpace(getString(params, "initiator")))
+	if raw != "" {
+		if gs.state.Players[raw] == nil {
+			return "", "", fmt.Sprintf("Player %s not found", raw)
+		}
+		if sc.President != raw && nc.President != raw {
+			return "", "", fmt.Sprintf("merge: %s is not the director of %s or %s — use `%s` (without `by <player>` the active company's director or the companies' one common director is used)",
+				raw, sc.Name, nc.Name, syntax)
+		}
+		if sc.President == raw && nc.President == raw {
+			if active := gs.activeMergeCompany1862(sc, nc); active != nil {
+				return raw, active.Name, ""
+			}
+			return raw, sc.Name, ""
+		}
+		if sc.President == raw {
+			return raw, sc.Name, ""
+		}
+		return raw, nc.Name, ""
+	}
+	if active := gs.activeMergeCompany1862(sc, nc); active != nil && active.President != "" {
+		return active.President, active.Name, ""
+	}
+	if sc.President != "" && sc.President == nc.President {
+		return sc.President, sc.Name, ""
+	}
+	if gs.state.Round == game.RoundSR {
+		turn := strings.ToUpper(gs.state.NextSRPlayer)
+		if turn == "" {
+			turn = strings.ToUpper(gs.state.PriorityDeal)
+		}
+		if turn != "" && turn == sc.President && turn != nc.President {
+			return turn, sc.Name, ""
+		}
+		if turn != "" && turn == nc.President && turn != sc.President {
+			return turn, nc.Name, ""
+		}
+	}
+	return "", "", fmt.Sprintf("merge: cannot tell who initiated the merger — use `%s` (name the director of the active company; without it the active company's director or the companies' one common director is used)", syntax)
+}
+
+// operatedThisOR1862 reports whether a corporation has already taken its
+// operating turn / revenue decision in the current operating round.
+func (gs *GameService) operatedThisOR1862(comp *entity.Company) bool {
+	if comp == nil || gs.state.Round != game.RoundOR {
+		return false
+	}
+	if comp.Done {
+		return true
+	}
+	return gs.state.SaleBundles[revenueDecisionKey(comp.Name)] == gs.setToken()
 }
 
 // merge1862 performs a 1862 merger (start of the survivor's OR turn) or an
@@ -1540,6 +1640,10 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s is in receivership — it cannot merge", non), false)
 	}
 	norun := getBool(params, "norun")
+	initiator, originatorCompany, initErr := gs.resolveInitiator1862(sc, nc, params)
+	if initErr != "" {
+		return game.NewResult(false, initErr, false)
+	}
 
 	effSurv := game.EffectivePrice1862(sc.Value, sc.Trainless)
 	effNon := game.EffectivePrice1862(nc.Value, nc.Trainless)
@@ -1548,14 +1652,14 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 
 	partySurv := gs.party1862(sc)
 	partyNon := gs.party1862(nc)
-	holders := gs.mergeHolders1862(sc.President, surv, non)
+	holders := gs.mergeHolders1862(initiator, originatorCompany, surv, non)
 	mergeType := "merge"
 	if norun {
 		mergeType = "acquisition"
 	}
 	input := game.MergerInput1862{
 		Type:        mergeType,
-		Originator:  surv,
+		Originator:  originatorCompany,
 		Survivor:    partySurv,
 		Nonsurvivor: partyNon,
 		Holders:     holders,
@@ -1578,6 +1682,7 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 
 	// Apply the new share layout: the survivor gets its new holdings; the
 	// nonsurvivor's shares are all in the pool and then cleared on restart.
+	resultChartered := sc.Chartered && nc.Chartered
 	s.ClearCompanyShares(surv)
 	s.ClearCompanyShorts(surv)
 	s.ClearCompanyShares(non)
@@ -1585,7 +1690,12 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	for _, name := range sortedShareOwners(exchange.SurvivorHoldings) {
 		count := exchange.SurvivorHoldings[name]
 		if count > 0 {
-			s.AddShares(name, surv, count)
+			target := name
+			if resultChartered && name == surv {
+				// Merger treasury stock of a chartered survivor is not IPO stock.
+				target = game.RedeemedOwner
+			}
+			s.AddShares(target, surv, count)
 		}
 	}
 	for _, owner := range sortedCashOwners(exchange.Cash) {
@@ -1618,17 +1728,24 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	}
 	// The survivor stays chartered only when both corporations were
 	// chartered (g_1862 #move_assets); otherwise it is unchartered.
-	sc.Chartered = sc.Chartered && nc.Chartered
+	sc.Chartered = resultChartered
 
 	effects = append(effects, gs.adjustPresident1862(sc, holders)...)
 	for _, opt := range exchange.Options {
 		effects = append(effects, optionLine1862(opt))
 	}
+	// 7.14: an acquisition always ends the survivor's turn. 7.5/5.1.1: a
+	// merger also ends it when either constituent already operated in this OR.
+	// Neither case runs the zero withhold or moves the price again.
+	endTurn := norun
+	if !endTurn && (gs.operatedThisOR1862(nc) || gs.operatedThisOR1862(sc)) {
+		endTurn = true
+		effects = append(effects, fmt.Sprintf("%s will not run again this operating round — a constituent already operated (merge)", surv))
+	}
+	if endTurn && !sc.Done {
+		sc.Done = true
+	}
 	if norun {
-		if !sc.Done {
-			sc.Done = true
-			effects = append(effects, gs.applyDoneWithhold(surv, sc)...)
-		}
 		effects = append(effects, fmt.Sprintf("%s will not run again this operating round (acquisition)", surv))
 	}
 

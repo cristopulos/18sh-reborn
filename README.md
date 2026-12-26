@@ -448,13 +448,13 @@ and `end_game` are typed as the table plays.
 | `CO tokens N` | After an unchartered company floats, choose 2–7 tokens at £40 each | `ESR tokens 5` |
 | `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares; default takes IPO/treasury first, then the pool | `Bob buys 2 ECR @90` |
 | `CO buys 1 CO from pool` | Redeem one own share from the bank pool per OR at the current market price (7.13); the price does not move | `ESR buys 1 ESR from pool` |
-| `PLAYER sells n CO [@price] [flat]` | Sell one bundle per seller and company per stock round; `flat` leaves the price unchanged | `Alice sells 1 ESR @55 flat` |
+| `PLAYER sells n CO [@price] [flat] [total]` | Sell one bundle per seller and company per stock round; `flat` leaves the price unchanged; `flat total` makes `@price` the total for an option certificate | `Alice sells 1 ESR @55 flat` |
 | `CO sells n CO [@price] [flat]` | Company sells its own charter shares (unchartered treasury or redeemed) to the pool at full price; `flat` leaves the price unchanged, which it also does before the float and after the LNER | `ESR sells 2 ESR @65` |
 | `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `WNR revenue 150 keep` |
 | `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
 | `CO trainless` | Toggle half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
 | `CO refinance` | Half-return exchange; the bank pays 10 × original par | `ESR refinance` |
-| `merge NON + SURV [norun]` | Merge at the start of the survivor's OR turn; `norun` records an acquisition at the end and marks the survivor done | `merge ECR + ESR` |
+| `merge NON + SURV [norun] [by PLAYER]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. A merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge ECR + ESR by ALICE` |
 | `lner` | Record LNER formation at the end of the OR set where the first H train is bought; entered during an OR set, the next SR and a full three-OR set follow | `lner` |
 | `CO bankrupt` / `close CO` | Pay holders and restart the company, or delete it for a fresh par | `WNR bankrupt` |
 
@@ -488,7 +488,12 @@ Paying moves the price 1–4 steps right by total against price, withholding one
 step left; a receivership company must withhold. `hudson` pays the treasury
 delta, pays holders revenue + delta and moves the price on that total.
 `refinance` and `merge` perform the exchange, price, par, presidency and asset
-moves; option-share lines name the exact `sells ... flat` or `cash -` command.
+moves; the director who initiated a merger starts the option order and wins
+director ties ahead of the clockwise seats (5.2.4/5.2.5). Option-share lines
+name the exact `sells ... flat total` or `cash -` command; the certificate's
+shares and total value are printed, so the copied command runs as shown.
+Redeemed or merged company treasury shares count as the company's own stock in
+share walks, mergers/refinancing, LNER and closing, never as a player.
 The 0c cell bankrupts a company automatically, `1000e` ends the game on the next
 `next` command, and three ORs after `lner` end the game on the next transition
 (the OR set in which `lner` is entered never counts as final: a stock round and

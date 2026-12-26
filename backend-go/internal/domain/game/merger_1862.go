@@ -15,6 +15,7 @@ package game
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // MergerCert1862 is one certificate in the exchange.
@@ -39,7 +40,8 @@ type MergerParty1862 struct {
 type MergerOption1862 struct {
 	Holder      string
 	Corp        string
-	Percent     int
+	Percent     int // pricing basis: the holder's original percent for a director option
+	Shares      int // shares represented by the option certificate (1 normally, 3 for the director certificate)
 	SellPrice   int
 	RedeemPrice int
 }
@@ -53,6 +55,11 @@ type MergerInput1862 struct {
 	Holders     []string        // ordered holder list (share_holder_list)
 	NewPrice    int
 	Players     map[string]bool // who is a player (everything else is a corporation)
+	// OptionChoices resolves an odd share/director option in player order:
+	// holder -> "redeem" (pay, keep the share) or "sell" (relinquish to the
+	// bank pool for the option value). A missing holder leaves the option
+	// unresolved in the result.
+	OptionChoices map[string]string
 }
 
 // MergerResult1862 is the outcome of the pure exchange.
@@ -161,6 +168,17 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 		}
 		if moved > 0 {
 			logf("Moved %d shares from %s IPO to the market", moved, name)
+		}
+	}
+
+	// REDEEMED shares belong to the company that redeemed them. After the
+	// chartered IPO move they are ordinary self-held stock, not IPO stock, so
+	// fold them into the company's own holding before the treasury move.
+	for _, name := range corps {
+		for _, cert := range certsByCorp[name] {
+			if cert.Owner == RedeemedOwner {
+				cert.Owner = name
+			}
 		}
 	}
 
@@ -392,7 +410,9 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 				} else {
 					price := newPrice
 					if os == oddShare {
-						price = newPrice / 2
+						// 5.2.4(3): option shares sold this way are sold at half the
+						// current share price, rounded UP.
+						price = (newPrice + 1) / 2
 					}
 					os.Owner = PoolOwner
 					result.Cash[entity] += price
@@ -412,27 +432,46 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 			if !refinance && oddShare.Corp == nonsurvivor {
 				return result, fmt.Sprintf("merger exchange: odd share is a non-survivor share of %s", nonsurvivor)
 			}
-			var sellPrice, redeemPrice, percent int
+			var sellPrice, redeemPrice, percent, shares int
 			if presOptionPercent != 0 {
 				sellPrice = newPrice * presOptionPercent / 20
 				redeemPrice = newPrice * (60 - presOptionPercent) / 20
 				percent = presOptionPercent
+				shares = 3 // the director's certificate
 			} else {
 				sellPrice = newPrice / 2
 				redeemPrice = sellPrice
 				percent = 10
+				shares = 1
 			}
-			result.Options = append(result.Options, MergerOption1862{
-				Holder: entity, Corp: oddShare.Corp, Percent: percent,
-				SellPrice: sellPrice, RedeemPrice: redeemPrice,
-			})
-			logf("%s keeps a %d%% option certificate of %s (sell %d / redeem %d)", entity, percent, oddShare.Corp, sellPrice, redeemPrice)
+			choice := strings.ToLower(strings.TrimSpace(in.OptionChoices[entity]))
+			switch choice {
+			case "redeem", "pay", "keep":
+				result.Cash[entity] -= redeemPrice
+				logf("%s redeems a %d%% option certificate of %s for %d", entity, percent, oddShare.Corp, redeemPrice)
+			case "sell", "decline", "relinquish":
+				oddShare.Owner = PoolOwner
+				result.Cash[entity] += sellPrice
+				logf("%s relinquishes a %d%% option certificate of %s for %d", entity, percent, oddShare.Corp, sellPrice)
+			default:
+				result.Options = append(result.Options, MergerOption1862{
+					Holder: entity, Corp: oddShare.Corp, Percent: percent, Shares: shares,
+					SellPrice: sellPrice, RedeemPrice: redeemPrice,
+				})
+				logf("%s keeps a %d%% option certificate of %s (sell %d / redeem %d)", entity, percent, oddShare.Corp, sellPrice, redeemPrice)
+			}
 		}
 	}
 
-	// Survivor holdings from the final certificate list.
+	// Survivor holdings from the final certificate list. The combined company
+	// holder may be the initiating (absorbed) corporation; its resulting
+	// survivor shares belong to the survivor.
 	for _, cert := range certsByCorp[survivor] {
-		result.SurvivorHoldings[cert.Owner] += cert.Percent / 10
+		owner := cert.Owner
+		if owner == in.Originator && in.Originator != survivor {
+			owner = survivor
+		}
+		result.SurvivorHoldings[owner] += cert.Percent / 10
 	}
 	totalSurvivor := 0
 	for _, count := range result.SurvivorHoldings {
