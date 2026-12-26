@@ -361,3 +361,17 @@ func TestMergerPresidentMayHoldOneShare(t *testing.T) {
 		t.Errorf("TP is run by %q, want BOB, who holds the most shares (14.1.2)", got)
 	}
 }
+
+func TestDividendRoundingWithBorrowedShare(t *testing.T) {
+	// 33 on 5 shares is 6 each. GN pays 30 for its five shares and gets 18 back
+	// for the three it holds; EVE pays the 6 on the borrowed share.
+	svc, _ := playList(t, "18USA", "player CAT 450", "player EVE 450", "player FAY 450", "GN par 150 5 FAY",
+		"FAY buys 2 GN from GN", "next SR", "EVE short 1 GN", "CAT buys 1 GN @144")
+	before := svc.GetState().Companies["GN"].Cash
+	if res := svc.Execute(mustParse(t, "GN dividends 33")); !res.Success {
+		t.Fatal(res.Message)
+	}
+	if got := svc.GetState().Companies["GN"].Cash - before; got != -12 {
+		t.Errorf("GN's cash changed by %d, want -12", got)
+	}
+}

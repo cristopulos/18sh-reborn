@@ -68,9 +68,7 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 			comp.AdjustCash(-shareAmount)
 		} else {
 			paid := half.playerCost + half.treasuryCut
-			if paid > shareAmount {
-				paid = shareAmount // borrowed shares are paid by their shorter
-			}
+			paid = min(paid, issuedCut(shareAmount, comp.ShareSize))
 			comp.AdjustCash(-paid)
 		}
 		perShare = shareAmount / comp.ShareSize
@@ -91,9 +89,7 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 		comp.AdjustCash(-totalAmount)
 	} else {
 		paid := full.playerCost + full.treasuryCut
-		if paid > totalAmount {
-			paid = totalAmount // borrowed shares are paid by their shorter
-		}
+		paid = min(paid, issuedCut(totalAmount, comp.ShareSize))
 		comp.AdjustCash(-paid)
 	}
 	details = full.details
@@ -110,6 +106,17 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	gs.applyDividendMovement(comp, totalAmount, res)
 	gs.settleShorters(res, comp, full.shorters)
 	return res
+}
+
+// issuedCut is the most a company pays on its own shares for a dividend: the
+// per-share amount times the share size. Borrowed shares beyond that are paid
+// by the players who sold them short. A 2-share company cannot be shorted and
+// may pay an odd dollar, so its whole amount counts.
+func issuedCut(amount, shareSize int) int {
+	if shareSize <= 2 {
+		return amount
+	}
+	return amount / shareSize * shareSize
 }
 
 // splitHalf splits a half-dividend per the stored rounding method for the
