@@ -512,7 +512,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	// F17 (18USA §11.2): "A short sale is considered a sale, and thus a player
 	// who has shorted a company may not purchase a share of it for the
 	// remainder of the stock round." The marker is namespaced so the plain
-	// saleKey lookups (1830 no-rebuy, 1846 one bundle) can never read it.
+	// saleKey lookups (1830/1889 no-rebuy, 1846 one bundle) can never read it.
 	// Written only for market variants — like sellShares — so tracker-mode
 	// short/cover bookkeeping is untouched.
 	if gs.rules().Market.Active() {

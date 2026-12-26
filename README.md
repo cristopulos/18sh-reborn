@@ -351,8 +351,10 @@ the game waits for the map, and the map never affects cash or shares.
   each route. Tap **+** to add a train, or a train to remove it. The routes
   follow every change, so you can try out a tile or a train and take it back.
 - A train uses each hex only once, even on separate track.
-- A new train rusts older ones and raises the red areas' values. Set **Newest
-  train bought** if you do not enter every company's trains.
+- A new train rusts older ones and raises the red areas' values. In 1889 only
+  a Diesel itself uses the gray (last) value; other trains keep the previous
+  value while a Diesel is out. Set **Newest train bought** if you do not enter
+  every company's trains.
 - **Show all tiles** allows any fitting tile in any rotation, for corrections.
 
 The map is saved as `<name>.map.json` beside the game and is not affected by

@@ -52,16 +52,16 @@ var Market1889 = [][]GridCell{
 		{50, CellZones{NoCertLimit: true}}, {55, CellZones{}}, {60, CellZones{}},
 	},
 	{ // R8 (4)
-		{30, CellZones{UnlimitedHold: true}}, {40, CellZones{NoCertLimit: true}},
+		{30, CellZones{NoCertLimit: true, UnlimitedHold: true}}, {40, CellZones{NoCertLimit: true}},
 		{45, CellZones{NoCertLimit: true}}, {50, CellZones{NoCertLimit: true}},
 	},
 	{ // R9 (4)
-		{20, CellZones{UnlimitedHold: true}}, {30, CellZones{UnlimitedHold: true}},
+		{20, CellZones{NoCertLimit: true, UnlimitedHold: true}}, {30, CellZones{NoCertLimit: true, UnlimitedHold: true}},
 		{40, CellZones{NoCertLimit: true}}, {45, CellZones{NoCertLimit: true}},
 	},
 	{ // R10 (4)
-		{10, CellZones{UnlimitedHold: true}}, {20, CellZones{UnlimitedHold: true}},
-		{30, CellZones{UnlimitedHold: true}}, {40, CellZones{NoCertLimit: true}},
+		{10, CellZones{NoCertLimit: true, UnlimitedHold: true}}, {20, CellZones{NoCertLimit: true, UnlimitedHold: true}},
+		{30, CellZones{NoCertLimit: true, UnlimitedHold: true}}, {40, CellZones{NoCertLimit: true}},
 	},
 }
 

@@ -106,7 +106,7 @@ var shikoku = &Def{
 		{Name: "4", Stops: 4, Rusts: "D"},
 		{Name: "5", Stops: 5, Step: 1},
 		{Name: "6", Stops: 6, Step: 1},
-		{Name: "D", Step: 2},
+		{Name: "D", Step: 2, Diesel: true},
 	},
 	Homes: map[string]string{
 		"AR": "K8",

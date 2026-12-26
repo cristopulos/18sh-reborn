@@ -880,8 +880,8 @@ func Profile1846() RulesProfile {
 }
 
 // Profile1889 is the 1889 Shikkoku engine (Phase G): 2D grid, full
-// capitalization at 50%, 20% president certificate, one sale bundle per
-// corporation per turn, ¥ currency.
+// capitalization at 50%, 20% president certificate, repeat sales of the same
+// corporation within one stock round, ¥ currency.
 func Profile1889() RulesProfile {
 	return withPalette(RulesProfile{
 		Variant: "1889 Shikkoku",
@@ -901,7 +901,7 @@ func Profile1889() RulesProfile {
 			MaxPar:                     100,
 			ParPrices:                  ParPrices1889(),
 			NoSaleFirstSR:              true,
-			MustSellInBlocks:           true,
+			NoRebuySameSR:              true,
 			PoolShareLimitPercent:      50,
 			PresidentCertParMultiplier: 2,
 		},

@@ -3,6 +3,7 @@ package application_test
 import (
 	"testing"
 
+	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/domain/game/variants"
 	"18sh-backend/internal/testutil"
@@ -36,8 +37,12 @@ func Test1889GridLayout(t *testing.T) {
 		{5, 3, 65, true, false, false},
 		{5, 0, 50, false, true, false},
 		{7, 0, 40, false, true, false},
-		{8, 0, 30, false, false, true},
-		{10, 0, 10, false, false, true},
+		{8, 0, 30, false, true, true},
+		{9, 0, 20, false, true, true},
+		{9, 1, 30, false, true, true},
+		{10, 0, 10, false, true, true},
+		{10, 1, 20, false, true, true},
+		{10, 2, 30, false, true, true},
 	}
 	for _, c := range checks {
 		cell := game.Market1889[c.row][c.col]
@@ -184,9 +189,10 @@ func Test1889Float50FullCap(t *testing.T) {
 	}
 }
 
-// Test1889MustSellInBlocks verifies the 1889 one-sale-bundle rule (1830 has no
-// such rule; 1846 already bundles).
-func Test1889MustSellInBlocks(t *testing.T) {
+// Test1889AllowsRepeatSales verifies that 1889 lets a player sell the same
+// corporation again later in the same stock round (1830 has no such limit;
+// 1846 still requires one bundle per corporation per turn).
+func Test1889AllowsRepeatSales(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1889 Shikkoku")
 	tc.Execute("player Alice 3000")
@@ -204,14 +210,53 @@ func Test1889MustSellInBlocks(t *testing.T) {
 	}
 	tc.Execute("next SR")
 
-	// One sale bundle per corporation per turn.
+	// A player may sell more of the same corporation later in the SR.
 	tc.Execute("Alice sells 1 PRR @80")
-	if tc.ExecuteSilent("Alice sells 1 PRR @80") {
-		t.Error("1889 must allow only one sale action per corporation per turn")
+	if !tc.ExecuteSilent("Alice sells 1 PRR @80") {
+		t.Error("1889 must allow selling the same corporation again in the same stock round")
 	}
-	// Another player's first bundle is fine.
+	// Another player's sale is still fine.
 	if !tc.ExecuteSilent("Bob sells 1 PRR @80") {
-		t.Error("Bob's first sale bundle must be allowed")
+		t.Error("Bob's sale must be allowed")
+	}
+}
+
+// Test1889NoRebuySameStockRound verifies the 1889 re-buy ban: a player may
+// sell the same corporation more than once in a stock round, but may not buy
+// it back until the next stock round; other players may still buy.
+func Test1889NoRebuySameStockRound(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 1889 Shikkoku")
+	tc.Execute("player Alice 3000")
+	tc.Execute("player Bob 3000")
+	tc.Execute("player Carol 3000")
+	tc.Execute("PRR par 80")
+	tc.Execute("Alice buys 2 PRR @80 from PRR")
+	tc.Execute("Bob buys 2 PRR @80 from PRR")
+	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50% (unsold → bank pool)
+	tc.Execute("Alice buys 2 PRR @80")          // Alice 6, from the bank pool
+	tc.Execute("next SR")
+
+	// Two sales of the same corporation by the same player in one SR.
+	tc.Execute("Alice sells 1 PRR @80")
+	if !tc.ExecuteSilent("Alice sells 1 PRR @80") {
+		t.Fatal("1889 must allow selling the same corporation again in the same stock round")
+	}
+
+	// Alice cannot buy back what she sold this stock round.
+	if tc.ExecuteSilent("Alice buys 1 PRR @80") {
+		t.Error("1889 must forbid buying back a corporation sold in the same stock round")
+	}
+
+	// Another player may still buy it.
+	if !tc.ExecuteSilent("Bob buys 1 PRR @80") {
+		t.Error("another player must still be able to buy the corporation this stock round")
+	}
+
+	// The ban expires with the stock round.
+	tc.Execute("next SR")
+	if !tc.ExecuteSilent("Alice buys 1 PRR @80") {
+		t.Error("1889 must allow buying back the corporation in the next stock round")
 	}
 }
 
@@ -315,6 +360,26 @@ func Test1889CertLimit(t *testing.T) {
 	tc.Assert().CertCount("ALICE", 2)
 }
 
+// Test1889OrangeZoneCertExemption verifies that shares of a corporation on an
+// orange (UnlimitedHold) cell do not count toward the certificate limit.
+func Test1889OrangeZoneCertExemption(t *testing.T) {
+	state := game.NewState("zone", "1889 Shikkoku")
+	state.AddPlayer(entity.NewPlayer("ALICE", 1000))
+	comp := entity.NewCompany("PRR", 0, 10)
+	comp.MarketPos = game.GridPos(8, 0) // 30o
+	state.AddCompany(comp)
+	state.AddShares("ALICE", "PRR", 4)
+	if got := state.GetCertCount("ALICE"); got != 0 {
+		t.Errorf("1889 orange-zone shares must not count as certificates, got %d", got)
+	}
+
+	// Moving the company to a normal cell makes them count again.
+	comp.MarketPos = game.GridPos(0, 0) // 75
+	if got := state.GetCertCount("ALICE"); got == 0 {
+		t.Error("shares on a normal 1889 cell must count as certificates")
+	}
+}
+
 // Test1889RegistryProfile pins the promoted engine profile.
 func Test1889RegistryProfile(t *testing.T) {
 	profile := game.ProfileFor("1889 Shikkoku")
@@ -327,7 +392,7 @@ func Test1889RegistryProfile(t *testing.T) {
 	if profile.Currency != "¥" {
 		t.Errorf("1889 currency: got %q", profile.Currency)
 	}
-	if !profile.Market.MustSellInBlocks || !profile.Market.NoSaleFirstSR {
+	if profile.Market.MustSellInBlocks || !profile.Market.NoSaleFirstSR || !profile.Market.NoRebuySameSR {
 		t.Errorf("1889 sale rules: got %+v", profile.Market)
 	}
 	if profile.Market.PresidentCertParMultiplier != 2 {

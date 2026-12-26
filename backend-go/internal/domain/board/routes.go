@@ -59,7 +59,7 @@ func (b *Board) BestRoutes(ctx context.Context, def *Def, company string, floate
 	result.Proven = complete
 
 	plans := b.plans(def, company, trains, powers)
-	searches := map[help]*search{}
+	searches := map[searchKey]*search{}
 	for i, plan := range plans {
 		if i > 0 && ctx.Err() != nil {
 			result.Proven = false
@@ -73,13 +73,14 @@ func (b *Board) BestRoutes(ctx context.Context, def *Def, company string, floate
 			t := &plan[k]
 			key := t.help
 			key.extra = false // the stop limit is not part of the network
-			if searches[key] == nil {
-				helped, whole := n.with(key)
+			sk := searchKey{help: key, step: b.valueStep(def, t.Train)}
+			if searches[sk] == nil {
+				helped, whole := n.withStep(sk.step).with(key)
 				result.Proven = result.Proven && whole
-				searches[key] = &search{network: helped, line: key.northern}
-				searches[key].prepare(min(trains[0].reach(), len(n.stops)) + 1)
+				searches[sk] = &search{network: helped, line: key.northern}
+				searches[sk].prepare(min(trains[0].reach(), len(n.stops)) + 1)
 			}
-			t.search = searches[key]
+			t.search = searches[sk]
 			t.search.ctx = runCtx
 		}
 		picked, proven := best(plan, result.Total)
@@ -106,6 +107,13 @@ type help struct {
 	skip     bool // may pass one city as if it were plain track
 	northern bool // earns the Great Northern bonus
 	extra    bool // one more stop
+}
+
+// searchKey shares one search between trains with the same helps and the same
+// off-board value step.
+type searchKey struct {
+	help
+	step int
 }
 
 // runner is a train with its help and the search for its routes.
@@ -285,8 +293,10 @@ type stop struct {
 	hex     string
 	bit     hexes
 	value   int
-	through bool // trains of the company may pass
-	city    bool // or small city, which Union Switch may skip
+	revenue string // printed revenue, step-varying for offboard stops
+	extra   int    // bonuses and other step-independent additions
+	through bool   // trains of the company may pass
+	city    bool   // or small city, which Union Switch may skip
 	marks   marks
 	links   []link
 }
@@ -295,6 +305,21 @@ type network struct {
 	stops    []stop
 	stations []int // stops with the company's stations
 	mexico   sides // the ways into Mexico
+	step     int   // offboard step the stop values were built for
+}
+
+// withStep returns a copy of the network with stop values for an offboard step.
+func (n *network) withStep(step int) *network {
+	if step == n.step {
+		return n
+	}
+	c := *n
+	c.step = step
+	c.stops = slices.Clone(n.stops)
+	for i := range c.stops {
+		c.stops[i].value = valueAt(c.stops[i].revenue, step) + c.stops[i].extra
+	}
+	return &c
 }
 
 // with adapts the network to a train's help. It reports false when it had to
@@ -379,24 +404,37 @@ func (d *Def) neighbor(coord string, edge int) string {
 	return string(rune(int(coord[0])+step[0])) + strconv.Itoa(number+step[1])
 }
 
-// value reads a stop's revenue in the current phase.
-func (b *Board) value(def *Def, tile Tile) int {
-	values := strings.Split(tile.Revenue, "/")
-	step := 0
+// valueAt reads a stop's revenue at an offboard step.
+func valueAt(revenue string, step int) int {
+	values := strings.Split(revenue, "/")
 	if len(values) > 1 {
-		step = min(def.Trains[b.newest(def)].Step, len(values)-1)
+		step = min(max(step, 0), len(values)-1)
+	} else {
+		step = 0
 	}
 	v, _ := strconv.Atoi(values[step])
 	return v
 }
 
-// worth is what a company's train earns at a stop.
-func (b *Board) worth(def *Def, hex *Hex, tile Tile, company string) int {
-	v := b.value(def, tile) + b.bonus(def, hex.Coord, company)
-	if tile.Fits == "any" && !slices.Contains(b.Tokens[hex.Coord], company) {
-		v -= 10 // Company Town pays its owner more
+// valueStep is the offboard value step a train earns in the current phase.
+// When a Diesel is on the table only the Diesel itself counts the last (gray)
+// value; the other trains keep the previous phase's value.
+func (b *Board) valueStep(def *Def, train Train) int {
+	newest := def.Trains[b.newest(def)]
+	if newest.Diesel && !train.Diesel {
+		return max(0, newest.Step-1)
 	}
-	return v
+	return newest.Step
+}
+
+// stopExtra is the part of a stop's value that does not depend on the
+// offboard phase step.
+func (b *Board) stopExtra(def *Def, hex *Hex, tile Tile, company string) int {
+	extra := b.bonus(def, hex.Coord, company)
+	if tile.Fits == "any" && !slices.Contains(b.Tokens[hex.Coord], company) {
+		extra -= 10 // Company Town pays its owner more
+	}
+	return extra
 }
 
 // maxLinks and maxTrails bound the track followed between stops. Only maps
@@ -409,7 +447,8 @@ const (
 // network finds the stops and the track between them. It reports false
 // when it had to leave out the longest detours.
 func (b *Board) network(ctx context.Context, def *Def, company string, floated map[string]bool) (*network, bool) {
-	n := &network{}
+	step := def.Trains[b.newest(def)].Step
+	n := &network{step: step}
 	tiles := map[string]Tile{}
 	at := map[string]int{} // hex → stop
 	bits := map[string]hexes{}
@@ -431,7 +470,9 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 			if second && len(tile.Second) == 0 {
 				continue
 			}
-			s := stop{hex: hex.Coord, bit: bits[hex.Coord], value: b.worth(def, hex, tile, company), through: tile.Kind != "offboard",
+			extra := b.stopExtra(def, hex, tile, company)
+			s := stop{hex: hex.Coord, bit: bits[hex.Coord], revenue: tile.Revenue, extra: extra,
+				value: valueAt(tile.Revenue, step) + extra, through: tile.Kind != "offboard",
 				city: tile.Kind != "offboard", marks: marksOf(def, hex)}
 			key := hex.Coord
 			if second {

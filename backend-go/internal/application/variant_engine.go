@@ -60,7 +60,7 @@ func saleKey(player, company string) string { return player + "|" + company }
 
 // shortSaleKey namespaces the F17 short-sale marker inside SaleBundles. Only
 // shorts write it and only the short-purchase guard reads it, so the plain
-// saleKey consumers (1830 no-rebuy, 1846 one bundle) can never collide.
+// saleKey consumers (1830/1889 no-rebuy, 1846 one bundle) can never collide.
 func shortSaleKey(player, company string) string { return "short|" + saleKey(player, company) }
 
 // shortPurchaseBan returns the 18USA §11.2 prohibition message when the buyer
@@ -215,15 +215,15 @@ func (gs *GameService) ownershipCap(company string) int {
 	return capShares
 }
 
-// checkPurchaseLimits validates certificate, ownership and 1830 no-rebuy
-// rules before a buy mutates state.
+// checkPurchaseLimits validates certificate, ownership and no-rebuy
+// (1830/1889) rules before a buy mutates state.
 func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) string {
 	rules := gs.rules()
 	if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
 		return ""
 	}
 
-	// 1830: a seller cannot re-buy the same corporation until the next SR.
+	// 1830/1889: a seller cannot re-buy the same corporation until the next SR.
 	if rules.Market.NoRebuySameSR {
 		if gs.state.SaleBundles[saleKey(buyer, company)] == gs.roundToken() {
 			return fmt.Sprintf("%s sold %s this stock round and cannot buy it back until the next stock round", buyer, company)

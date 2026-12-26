@@ -14,6 +14,9 @@ type Train struct {
 	Rusts string `json:"rusts,omitempty"`
 	// Step selects the offboard value once this train is on the table.
 	Step int `json:"step,omitempty"`
+	// Diesel marks the final offboard value as its own: while it is on the
+	// table, other trains keep the previous phase's offboard value (1889).
+	Diesel bool `json:"-"`
 	// Lingers: the train runs once more after rusting. The players remove it.
 	Lingers bool `json:"lingers,omitempty"`
 	// Car marks the Pullman car, which adds to the run of another train.

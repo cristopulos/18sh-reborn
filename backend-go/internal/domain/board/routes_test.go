@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/rand"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -123,6 +125,39 @@ func TestRoutesOnSmallMap(t *testing.T) {
 	}
 }
 
+// Test1889DieselOffboardValues checks that only a Diesel itself earns the gray
+// (last, Diesel) off-board value; other trains keep the previous phase's value
+// while a Diesel is on the table.
+func Test1889DieselOffboardValues(t *testing.T) {
+	def := For("1889 Shikkoku")
+	line := func() *Board {
+		b := New()
+		b.Tiles = map[string]Placed{"E2": {"5", 4}, "F3": {"57", 2}, "G4": {"57", 2}}
+		return b
+	}
+
+	// IR's 5 runs while KO owns the only Diesel: Imabari is still worth 60.
+	b := line()
+	if err := b.setTrain(def, "IR", "5", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.setTrain(def, "KO", "D", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.BestRoutes(context.Background(), def, "IR", everyone); got.Total != 120 {
+		t.Errorf("IR 5 with a Diesel on the table: want 120, got %d", got.Total)
+	}
+
+	// The Diesel itself counts the gray value (Imabari 100 + 20 + 20 + 20).
+	d := line()
+	if err := d.setTrain(def, "IR", "D", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.BestRoutes(context.Background(), def, "IR", everyone); got.Total != 160 {
+		t.Errorf("IR Diesel: want 160, got %d", got.Total)
+	}
+}
+
 func TestTrainEdits(t *testing.T) {
 	def, b := For("1889 Shikkoku"), New()
 	train := func(name string, on bool) error {
@@ -159,12 +194,44 @@ func place(def *Def, hex *Hex) []string {
 	return all
 }
 
+// testValueStep works out a train's off-board value index in the current phase
+// independently of the production value function.
+func testValueStep(def *Def, newest, train string) int {
+	step := 0
+	for _, t := range def.Trains {
+		if t.Name == newest {
+			step = t.Step
+		}
+	}
+	if newest == "D" && train != "D" {
+		step = max(0, step-1)
+	}
+	return step
+}
+
+// testStopValue parses a stop's revenue at the step a train uses.
+func testStopValue(def *Def, b *Board, train, revenue string) int {
+	parts := strings.Split(revenue, "/")
+	step := max(0, testValueStep(def, b.Newest, train))
+	n, _ := strconv.Atoi(parts[min(step, len(parts)-1)])
+	return n
+}
+
+// addWalkValues adds a stop's revenue (or a flat extra) to every phase step.
+func addWalkValues(dst *[4]int, revenue string, extra int) {
+	parts := strings.Split(revenue, "/")
+	for s := range dst {
+		n, _ := strconv.Atoi(parts[min(s, len(parts)-1)])
+		dst[s] += n + extra
+	}
+}
+
 // bruteForce tries every combination of every route, walking hex by hex
 // without the solver's shortcuts. All companies are taken to have their homes.
 func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 	type walk struct {
 		sides   map[string]bool
-		value   int
+		values  [4]int // stop revenue by off-board phase step
 		stops   int
 		places  []string // hexes that count, not a skipped one
 		skipped bool
@@ -202,10 +269,11 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 			}
 		}
 		mine := tile.Kind == "city" && slices.Contains(stations, company)
-		w.value += b.value(def, tile) + tokens(coord)
+		extra := tokens(coord)
 		if tile.Label == "C.T." && !mine {
-			w.value -= 10
+			extra -= 10
 		}
+		addWalkValues(&w.values, tile.Revenue, extra)
 		w.stops++
 		w.places = append(slices.Clone(w.places), coord)
 		own = own || mine
@@ -248,10 +316,11 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 			}
 		}
 		w.places = append(slices.Clone(w.places), next)
-		w.value += tokens(next)
+		extra := tokens(next)
 		if there.Label == "R.J." {
-			w.value += 10
+			extra += 10
 		}
+		addWalkValues(&w.values, "", extra)
 		for _, p := range there.Paths {
 			if p[0] == in {
 				move(next, p[1], w, visited, own)
@@ -325,7 +394,7 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 					if pullman && !left[0] || line && (!left[2] || north == 0) {
 						continue
 					}
-					value, rest := w.value, after
+					value, rest := w.values[testValueStep(def, b.Newest, trains[i].Name)], after
 					if pullman {
 						value += 20 * w.stops
 						rest[0] = false
@@ -345,7 +414,7 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 
 func TestRoutesMatchBruteForce(t *testing.T) {
 	def := For("1889 Shikkoku")
-	fleets := [][]string{{"2", "2", "2"}, {"2", "3", "3"}, {"4", "3"}, {"5", "5"}, {"6", "5"}, {"D"}, {"6", "D"}}
+	fleets := [][]string{{"2", "2", "2"}, {"2", "3", "3"}, {"4", "3"}, {"5", "5"}, {"6", "5"}, {"D"}, {"6", "D"}, {"5", "D"}}
 	earned := 0
 	for seed := range 63 {
 		r := rand.New(rand.NewSource(int64(seed)))
@@ -377,7 +446,8 @@ func checkRoutes(t *testing.T, b *Board, def *Def, got Routes) {
 	for _, route := range got.Routes {
 		value := 0
 		for _, coord := range route.Stops {
-			value += b.value(def, b.tileOn(def, def.Hex(coord)))
+			tile := b.tileOn(def, def.Hex(coord))
+			value += testStopValue(def, b, route.Train, tile.Revenue)
 		}
 		helped := route.Pullman || route.Skips != "" || len(b.Bonuses)+len(b.Powers) > 0
 		if value != route.Value && !helped {
