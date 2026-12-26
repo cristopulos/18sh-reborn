@@ -1,449 +1,381 @@
 # 18sh-reborn
 
-A modern 18xx game tracking application with a Go TUI backend and SvelteKit web frontend. Track cash, shares, dividends, and company values with real-time WebSocket updates.
+A companion tracker for physical 18xx board games. The board game is played at
+the table; one person enters what happens in a terminal app. The same program
+serves a read-only web dashboard for a shared screen or a phone, and for two
+variants a board map that can be edited from a phone.
 
-```
-┌─────────────────┐       WebSocket        ┌─────────────────┐
-│  Go TUI Backend │◄────── (state) ───────►│  SvelteKit      │
-│                 │                        │  Web Frontend   │
-│ - Command input │                        │                 │
-│ - Game logic    │                        │ - Display only  │
-│ - WebSocket srv │                        │ - Real-time     │
-│ - JSON storage  │                        │   updates       │
-└─────────────────┘                        └─────────────────┘
-```
+| Screen | How to open it | What it is for |
+|--------|----------------|----------------|
+| Terminal app (TUI) | `./start.sh` | The only place the game is entered. It also runs the WebSocket server and serves the web pages. |
+| Web dashboard | `http://localhost:8080/?game=<name>` | Read-only view of players, companies, stock market and history. |
+| Map page | `http://localhost:8080/map?game=<name>` | Board tracking for 1889 Shikkoku and 18USA. Editable, and kept apart from the game. |
 
-## Features
+## Quick start
 
-### TUI Backend (Go)
-- **Interactive terminal interface** with tview and a scrollable in-app
-  command reference (F1 / `?`)
-- **Full 18xx command set**: players, companies, shares, cash, revenue, privates
-- **Company color palettes** for the 7 registered variants: 1830, 1846,
-  1889 Shikkoku and 18USA (full rules engines) plus 18Mex, 1849 and 1862
-  (tracker profiles with palettes)
-- **Revenue commands** with keep/dividend/half strategies
-- **Share operations**: buy, sell, short, split and friendly transfer, with
-  treasury / bank-pool sources
-- **18USA modules**: loans and interest, shorts, liquidation/acquisition
-  recording, and M&A conversion
-- **Privates recorded directly** — the draft and the auction are played at
-  the table, not in the tracker
-- **Operating-round tracking**: `<CO> done`, a frozen operating queue and a
-  configurable stock-round rotation
-- **Undo history** with unlimited snapshots for reverting mistakes
-- **Command history** with arrow key navigation (last 50 commands)
-- **JSON persistence** to `data/` directory
-- **Variable share sizes**: 5-share, 10-share and custom companies
-- **Half dividends** with multiple rounding methods (default, up, 1837)
+Requirements:
 
-### Frontend (Web Display)
-- **Real-time updates** via WebSocket connection
-- **Player view**: Cash, income, share values, net worth
-- **Company view**: Share prices, treasury, ownership percentages
-- **Company cards** with game-specific color schemes
-- **Holdings table**: Detailed share ownership breakdown
-- **Auto-reconnect** on connection interruptions
-- **Mobile responsive** design for phones, tablets, and desktops
-
-## Quick Start
+- Go 1.24 or newer (see [backend-go/go.mod](backend-go/go.mod)).
+- Node.js and npm to build the web pages. The repository pins no Node version.
 
 ```bash
-# Start with game selector
-./start.sh
-
-# Start with specific game
-./start.sh MyGame
+./start.sh           # pick a saved game or create a new one
+./start.sh MyGame    # open MyGame directly
 ```
 
-The TUI also serves the web pages, on http://localhost:8080.
+`start.sh` builds both Go binaries, installs and builds the web pages when they
+are missing or out of date, stops anything already listening on port 8080, and
+runs the TUI from `backend-go/`. It needs an interactive terminal.
 
-## Installation
-
-### Prerequisites
-- Go 1.24+ (for backend)
-- Node.js 18+ (for frontend)
-- npm or yarn
-
-### Backend Setup
+To build by hand instead:
 
 ```bash
-cd backend-go
-make build
+cd backend-go && make build
+cd ../frontend && npm install && npm run build
+cd ../backend-go && ./bin/tui
 ```
 
-This will compile the TUI binary to `backend-go/bin/tui`.
+Then open http://localhost:8080 on the computer. Phones on the same Wi-Fi can
+open the dashboard and the map; see [Joining by phone](#joining-by-phone).
 
-### Frontend Setup
+## Playing a game
 
-```bash
-cd frontend
-npm install
-npm run build
+A short 1830 game in the TUI. Type one line at a time; comments after `#` are
+not typed.
+
+```
+variant 1830
+player Alice 600
+player Bob 600
+player Carol 600
+PRR par 100 10 ALICE           # Alice buys the two-share president certificate
+Bob buys 2 PRR @100 from PRR
+Carol buys 2 PRR @100 from PRR # PRR floats (60% held); 4 unsold shares go to the bank pool
+next OR
+PRR revenue 200 dividend       # $20 per share; the price moves $100 → $112
+PRR done
+next SR
+Alice buys 2 PRR from BANK     # from the bank pool at the market price
+PRR value 90                   # correct the price to the $90 market cell
+next OR
+PRR revenue 200 keep           # withheld; the price moves $90 → $82
+PRR done
 ```
 
-## Usage
+A short 18USA game. Companies have 2, 5 or 10 shares, and an M&A round can merge
+them:
 
-### Starting the Application
-
-```bash
-# Start with game selector (recommended)
-./start.sh
-
-# Start with specific game
-./start.sh MyGame
+```
+variant 18USA
+player Alice 600
+player Bob 600
+player Carol 600
+PRR par 100 5 ALICE
+B&O par 100 5 BOB
+Alice buys 2 PRR @100 from PRR # PRR floats (20% held), pays $50 for its station tokens
+Bob buys 2 B&O @100 from B&O   # B&O floats, pays $50 for its station tokens
+next OR
+PRR revenue 150 dividend       # price $100 → $115
+B&O revenue 100 keep           # price $100 → $95
+PRR loan 1                     # +$100; the price moves two columns left
+PRR done                       # settles the $5 interest on the loan
+B&O done
+next SR
+next MA                        # M&A round
+merge PRR + B&O                # PRR is absorbed into B&O as a 10-share company, price $100
+next OR
 ```
 
-`start.sh` only takes the game name; the variant is picked in the new-game
-dialog or with `variant <name>` before the first game action.
+Each accepted command prints a short result in the terminal, and the result is
+added to the history on the dashboard.
 
-### TUI Commands
+## Commands
 
-The grammar is `<entity> <action> <params>` for entity commands plus a set of
-global commands. Amounts are integers; `@price` is optional and defaults to the
-company's current value, and a bare share count defaults to 1. Company names
-may be typed as unambiguous prefixes (`bo`, `b&o`, `ny`).
+Commands are typed in the TUI. The grammar is `<entity> <action> <params>` for
+anything a player or a company does; the rest are global commands.
 
-#### Players
-```
-player Alice 600          # Create player with $600
-p Bob 600                 # Short form
-remove Alice              # Remove player
-```
+- Amounts are whole numbers.
+- `@price` is optional; without it the company's current share price is used.
+- A share count with no number means 1.
+- Player names are upper-cased.
+- Company tokens match an existing company by exact name or a unique prefix,
+  ignoring punctuation: `bo` and `b&o` both mean B&O.
+- The variant and the player list lock once the game has started.
+- Press F1 (or type `help`) for the same list inside the terminal.
 
-#### Companies
-```
-PRR par 100               # Market variant: par at $100 (issues the shares)
-PRR par 100 10 ALICE      # 10 shares; ALICE buys the president certificate (1830/1889)
-PRR par 100 5 ALICE by BOB  # BOB started the auction, ALICE won it
-PRR float 0 10            # Tracker variant: create a company with $0 and 10 shares
-PRR float 500             # Tracker variant: create a company with $500
-PRR float 0 20            # Market variant: re-issue unsold stock at 20 shares
-PRR value 100             # Set share price (trackers / off-market only; val/v)
-PRR split 20              # Raise the share size, not 18USA (new stock to treasury/bank)
-PRR done                  # Corporation finished its actions this OR
-close B&O                 # Close company
-```
+### Players, companies and cash
 
-`par` takes `[SIZE] [PRES]` after the price. For 1830/1889 the president
-certificate is bought as part of par; 18USA seats the named president and
-floats on the president certificate; 1846 leaves the seat to the first buy.
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `player NAME CASH` (`p`) | Add a player with starting cash | `player Alice 600` |
+| `remove NAME` | Remove a player | `remove Alice` |
+| `NAME par PRICE [SIZE] [PRES] [by STARTER]` | Open a company at par and issue its shares (market variants) | `PRR par 100 10 ALICE` |
+| `NAME float CASH [SIZE]` (`f`) | Create a tracker company; in market variants only `float 0 [SIZE]`, before any share is sold | `PRR float 500` |
+| `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves | `PRR value 90` |
+| `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
+| `NAME done` (`end`) | Finish the company's actions in this operating round | `PRR done` |
+| `close NAME` | Remove a company | `close B&O` |
+| `NAME cash ±AMOUNT` (`c`) | Adjust a player's or company's cash | `Alice cash +100` |
+| `FROM give AMOUNT to TO` | Move cash between players and companies | `PRR give 100 to Alice` |
 
-`split` is a tracker stock-dividend tool: it raises the share size and issues
-the difference without re-denominating existing certificates. To resize a market
-corporation's unsold stock, use `<NAME> float 0 <SIZE>` before any share has
-been sold.
+`par` is for market variants only. `SIZE` is the company's share size: 10 in
+1830, 1846 and 1889; 2, 5 or 10 in 18USA. `PRES` names the president. In 1830
+and 1889 that player buys the two-share president certificate as part of par
+(1889 requires 2 × par in cash); in 18USA the player is seated and the company
+floats once the president holds two shares; in 1846 the seat stays open until
+the first share purchase. Par must be a printed par value: 1830 $67–$100, 1846
+$40–$150, 1889 $65–$100. 18USA accepts $50–$200 and snaps down to the printed
+cell. `by STARTER` records who opened the auction.
 
-#### Shares
-```
-Alice buys 2 PRR @100     # Buy 2 PRR shares at $100
-Alice b 2 PRR @100        # Short form
-Alice buys PRR            # Buy 1 share at current value
-Alice buys 2 PRR from PRR # Buy the company's unsold stock (treasury/escrow)
-Alice buys 2 PRR from BANK # Buy from the bank pool
-Bob sells 1 PRR @120      # Sell 1 share at $120
-Bob s 2 PRR               # Sell 2 shares at current value
-Charlie short 1 PRR @100  # Short 1 PRR share (18USA/trackers)
-Alice transfer 2 PRR to Bob  # Friendly sale at market price (18USA M&A round)
-```
+`split` raises the share size and issues the difference; it does not
+re-denominate existing certificates, and 18USA does not allow it. To resize the
+unsold stock of a market-variant company, use `NAME float 0 SIZE` before any
+share has been sold.
 
-#### Cash & Transfers
-```
-Alice cash +100           # Add $100 to Alice (amount is relative)
-Alice cash -50            # Take $50 from Alice
-PRR give 100 to Alice     # Company pays Alice $100
-```
+### Shares
 
-#### Income & Revenue
-```
-PRR income 20             # Set PRR's operating income
-Alice income 100          # Set player's private income
-PRR revenue 200 keep      # Withhold all revenue
-PRR revenue 200 dividend  # Pay full dividends (div/d)
-PRR revenue 200 half      # Half dividend
-PRR dividends 200         # Legacy: pay full dividends
-PRR halfdividends 200     # Legacy: pay half dividends (half)
-```
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `BUYER buys [n] CO [@price] [from CORP\|BANK]` (`b`) | Buy shares; the buyer may be a player or a company | `Alice buys 2 PRR @100 from PRR` |
+| `SELLER sells [n] CO [@price]` (`s`) | Sell shares to the bank pool | `Bob sells 1 PRR @120` |
+| `PLAYER short n CO [@price]` | Short shares (18USA and tracker variants) | `Charlie short 1 PRR @100` |
+| `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value (18USA M&A round) | `Alice transfer 2 PRR to Bob` |
 
-#### Privates
-```
-buy                       # Buy the cheapest unsold private at face value
-buy P15                   # Buy a named private (buyer = the player whose turn it is)
-buy P15 Alice             # Buy a named private, naming the buyer
-Alice buy P15             # Same, buyer named first
-closeprivates             # Close all closable privates — income stops
-```
+- `from <CO>` takes the company's own unsold stock. Before the company floats
+  that is the only way to buy its shares.
+- `from BANK` (or no `from`) takes shares from the bank pool at the market
+  price.
+- Sold shares always go to the bank pool. When an 1830 or 1889 company floats,
+  its remaining unsold shares move there too; in 1846 and 18USA the unsold
+  stock stays in the company treasury, so buy it with `from <CO>`.
+- In the tracker variants (18Mex, 1849, 1862) an unprefixed `buys` takes the
+  company's own stock first, then the pool.
+- `short` needs a 5- or 10-share company that has already operated; total open
+  shorts cannot exceed the share size.
+- `transfer`, `convert` and `merge` need the M&A round (`next MA`).
 
-The 1830 zipper auction and the 1846 private draft are played physically at the
-table; the tracker records the result with `buy <NAME>`. There is no auction or
-draft machinery in the backend.
+### Revenue and income
 
-#### Loans & Liquidation (18USA)
-```
-PRR loan 2                # Take 2 loans ($100 each; max = share size)
-PRR repay 1               # Repay 1 loan
-PRR interest              # Pay this OR's interest (int)
-PRR red                   # Mark RED (pending liquidation)
-PRR unred                 # Clear a mistaken RED marker
-PRR liquidate 40 NASA     # Record a 0l sale to NASA for $40 (liq)
-PRR acquire NASA 120      # Record an acquisition by NASA for $120 (acq)
-PRR acquire NASA 500 friendly  # Record a friendly sale (minimum: price × share size)
-```
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `CO revenue AMT DECISION` (`rev`) | Run revenue: `keep`, `dividend` (`div`) or `half` | `PRR revenue 200 dividend` |
+| `CO dividends TOTAL` (`div`, `d`) | Pay TOTAL as full dividends | `PRR dividends 200` |
+| `CO halfdividends TOTAL` (`half`) | Pay TOTAL as half dividends | `PRR halfdividends 200` |
+| `ENTITY income AMOUNT` (`i`) | Set income paid at the start of every operating round | `PRR income 20` |
 
-Loans are $100 from a shared 70-loan pool. The per-loan rate is frozen at the
-start of the operating round; taking a loan moves the price 2 columns left and
-repaying moves it 2 right. `interest` pays the amount due at the frozen rate,
-drawing loans automatically if the treasury is short; if it still cannot pay,
-the corporation is forced into liquidation. Loans can only be repaid after the
-interest is paid, and not in an operating round in which the corporation
-borrowed.
+- Revenue decisions move the share price by the variant's rules. Tracker
+  variants have no market and never move.
+- `dividends` and `halfdividends` pay out of the company's treasury, so TOTAL
+  cannot be more than the company's cash.
+- `rounding` (see Settings) decides who gets the odd dollar of a half dividend
+  in 1830, 1889 and the tracker variants. 1846 and 18USA use their own
+  half-dividend rules.
 
-The price token's area decides the sale: gray companies are acquired, white ones
-need `friendly`, red ones use `liquidate`.
+### Privates
 
-A new company pays for its station tokens when the president's certificate is
-bought: $50 with 5 shares, $150 with 10. A 10-share company that cannot pay owes
-the money until its treasury reaches $150; if it still owes when the stock round
-ends, it goes into liquidation.
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `buy [NAME] [PLAYER]` or `PLAYER buy [NAME]` | Record a private purchase at face value | `buy P15 Alice` |
+| `closeprivates` (`closeprivs`) | Close every closable private; its income stops | `closeprivates` |
 
-#### M&A (18USA, M&A round)
-```
-PRR convert               # 2→5 or 5→10 conversion (shares to treasury, price kept)
-merge A + B               # Merge A into B (also: merge A B)
-```
-`convert`, `merge` and `transfer` require the M&A round (`next MA`). The
-Acquisition Round itself was retired: record each acquisition at the table with
-`acquire`, `liquidate`, `red` or `merge` (directly, without `next AR`).
+Private companies exist in 1830, 1846, 1889 Shikkoku and 18USA (P1–P30); the
+tracker variants have none. The private auction (1830) and the private draft
+(1846) are played at the table: record the result with `buy`. With no player
+named, the buyer is the player whose turn it is. The face value is taken from
+the buyer, and the private's revenue is added to the buyer's income, paid at
+the start of each operating round. The 1889 private UTF never closes.
 
-#### Game Flow
-```
-next OR                   # Move to next Operating Round
-next SR                   # Move to next Stock Round
-next MA                   # Move to the M&A round (18USA)
-Alice pass                # Pass in the stock round
-order Alice Bob Charlie   # Set the stock-round rotation (also: turnorder)
-PRR done                  # Corporation finished its actions this OR (also: end)
-undo                      # Undo last command (u)
-end_game                  # Finish the game and score (endgame)
-```
+### 18USA loans and liquidation
 
-Every stock-round action, including a president acting for a company, moves the
-turn and the priority deal (★) to the next player. A pass moves only the turn.
-The next stock round starts with the priority deal holder.
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `CO loan n` (`ln`) | Take n loans of $100 from the loan pool | `PRR loan 2` |
+| `CO repay n` (`rep`) | Repay n loans | `PRR repay 1` |
+| `CO interest` (`int`) | Pay the interest due this operating round | `PRR interest` |
+| `CO red` / `CO unred` | Mark or clear a pending liquidation | `PRR red` |
+| `CO liquidate BID [BUYER]` (`liq`) | Record a liquidation; the company must be RED or on the 0l cell | `B&O liquidate 40 GN` |
+| `CO acquire BUYER BID [friendly]` (`acq`) | Record an acquisition | `PRR acquire GN 120` |
 
-`next` accepts only `SR`, `OR` and `MA`. `next AR` returns a rejection that
-points at the direct recording commands, and `next draft` is rejected because
-the private draft was retired. `phase` and `set-order` were removed along with
-the draft. The status bar labels an operating round `OR1.3` (stock round 1,
-operating round 3).
+- Loans are $100 from a shared pool of 70. A company can hold one loan per
+  share. The interest rate is frozen at the
+  start of each operating round. Taking a loan moves the price two columns
+  left; repaying moves it two columns right.
+- `interest` pays the amount due at the frozen rate and takes loans
+  automatically while the treasury is short. If the company still cannot pay,
+  it is forced into liquidation. `done` also settles interest still due.
+- A loan can be repaid only after the interest is paid, and not in an operating
+  round in which the company borrowed.
+- The price token's area decides the sale: gray cells are acquired with
+  `acquire`, white cells need `friendly`, red cells are liquidated with
+  `liquidate`. `red` marks a company for a liquidation you then record with
+  `liquidate`.
+- A new company pays for its station tokens when it floats: $50 with 5 shares,
+  $150 with 10. A 10-share company that cannot pay owes the money, pays as soon
+  as its treasury allows, and goes into liquidation if it still owes when the
+  stock round ends.
 
-#### Settings
-```
-banksize 12000            # Set bank size to $12,000
-rounding 1837             # Set rounding method (default/up/1837)
-sharestobank on           # New stock goes to the bank pool
-sharestobank off          # New stock goes to the company treasury
-companycredits            # Toggle: on = company cash not counted against the bank
-```
+### 18USA M&A round
 
-#### Game Variants & Colors
-```
-variant                   # Open variant selector
-v                         # Short form
-variant 18USA             # Directly set to 18USA
-colors                    # Show company color palette
-c                         # Short form
-```
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `CO convert` | Convert a 2-share company to 5 shares, or a 5-share company to 10 | `PRR convert` |
+| `merge A + B` | Merge A into B; both must be the same size (2+2 or 5+5) | `merge PRR + B&O` |
+| `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value | `Alice transfer 2 PRR to Bob` |
 
-#### Navigation
-```
-↑ / ↓                     # Navigate command history (last 50)
-F1 or ? or help           # Show/hide help
-ESC                       # Close help or modals
-exit                      # Return to game selector
-quit or q                 # Quit TUI
-```
+`convert`, `merge` and `transfer` require the M&A round (`next MA`), and a
+company can convert or merge only once per M&A round. A conversion must buy
+station tokens: $50 (one token) for 2→5 and $100 (two tokens) for 5→10; a
+company that cannot pay goes into liquidation. A 5+5 merge produces a 10-share
+company at the average price; a 2+2 merge produces a 5-share company. Loans,
+shorts and privates move to the surviving company.
 
-## Supported Game Variants
+Acquisitions and liquidations are recorded directly with `acquire`,
+`liquidate` and `red`, without an M&A round.
 
-Every variant registered in `rulesProfileRegistry` (the exact names accepted by
-`variant <name>`) has its own company color palette:
+### Game flow
 
-| Variant | Rules profile | Sample companies |
-|---------|---------------|------------------|
-| **1830** | Engine (2D market grid, full capitalization, company-held escrow) | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
-| **1846** | Engine (linear market, incremental capitalization from the treasury) | GT, PRR, B&O, ERIE, IC, C&O, NYC |
-| **1889 Shikkoku** | Engine (market grid, company-held escrow, president's certificate) | AR, IR, SR, KO, TR, KU, UR |
-| **18USA** | Engine (linear market, 2/5/10-share, loans, shorts, M&A) | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
-| **18Mex** | Tracker (palette + manual tracking, no market engine) | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
-| **1849** | Tracker (palette + manual tracking, no market engine) | AFG, ATA, CTL, IFT, RCS, SFA |
-| **1862** | Tracker (palette + manual tracking, no market engine) | LH, NB, WVR, YN, LE, ESR, LD, ECR, EUR, ENR, FDR, NGC, EH, WSTI, NS, IB, NE, WF, WNR, SVR |
-
-Engine profiles implement automatic market movement, float/par rules,
-certificate limits and the optional modules; tracker profiles have no market
-model, so prices are set manually with `NAME value PRICE`. Both are fully
-playable in the tracker sense. Legacy 1889 tickers (SAN, IYO, TAKA, TER, TKR,
-AWA, UWA) remain as aliases so old saves keep their colors.
-
-### Share ownership model
-
-Only players, corporations and the bank possess shares — there are no separate
-IPO or escrow owner buckets.
-
-- `buys … from <CO>` takes the corporation's own unissued stock. 1830/1889
-  accumulate the money in the corporation's escrow and release it at the float
-  (the buyer possesses the shares immediately); 1846/18USA credit the treasury
-  on every sale (incremental capitalization).
-- After the float, unsold stock and player sales sit in the bank pool and are
-  bought at the market price. An unprefixed `buys` draws the corporation's
-  unsold stock first, then the pool. Before the float, only `from <CO>` works;
-  a bank purchase is rejected.
-- Privates are exempt from the certificate limit. A president certificate
-  (2-of-5, 2-of-10, 1-of-2) counts as one certificate.
-
-## Commands Reference
-
-| Command | Description | Example |
-|---------|-------------|---------|
-| `player NAME CASH` (`p`) | Create player | `player Alice 600` |
-| `remove NAME` | Remove player | `remove Alice` |
-| `NAME float CASH [SIZE]` (`f`) | Create/float a tracker company. Market variants auto-float and accept only `CASH 0` after par | `PRR float 0 10` |
-| `close NAME` | Close company | `close PRR` |
-| `NAME par PRICE [SIZE] [PRES] [by STARTER]` | Par + issue shares (market variants) | `PRR par 100` |
-| `NAME value PRICE` (`val`, `v`) | Set share price (trackers/off-market) | `PRR value 100` |
-| `NAME split NEWSIZE` | Raise the share size (new stock to treasury/bank; not 18USA) | `PRR split 20` |
-| `NAME done` (`end`) | Mark the corporation finished for this OR | `PRR done` |
-| `NAME cash AMOUNT` (`c`) | Adjust cash (relative) | `Alice cash +100` |
-| `FROM give AMOUNT to TO` | Transfer cash | `PRR give 100 to Alice` |
-| `BUYER buys [n] CO [@price] [from CORP\|BANK]` | Buy shares | `Alice buys 2 PRR @100 from PRR` |
-| `SELLER sells [n] CO [@price]` | Sell shares (market variants drop them into the pool) | `Bob sells 1 PRR @120` |
-| `PLAYER short n CO [@price]` | Short shares (18USA/trackers) | `Charlie short 1 PRR @100` |
-| `PLAYER transfer n CO to PLAYER2` | Friendly sale (18USA M&A round) | `Alice transfer 2 PRR to Bob` |
-| `CO revenue AMT DECISION` (`rev`) | Generate revenue | `PRR revenue 200 keep` |
-| `CO dividends TOTAL` (`div`, `d`) | Pay full dividends | `PRR dividends 200` |
-| `CO halfdividends TOTAL` (`half`) | Pay half dividends | `PRR halfdividends 200` |
-| `ENTITY income AMOUNT` (`i`) | Set OR income | `PRR income 20` |
-| `CO loan n` (`ln`) / `CO repay n` (`rep`) | Take/repay $100 loans (18USA) | `PRR loan 2` |
-| `CO interest` (`int`) | Pay this OR's interest | `PRR interest` |
-| `CO red` / `CO unred` | Mark/clear a pending liquidation (18USA) | `PRR red` |
-| `CO liquidate BID [BUYER]` (`liq`) | Record a 0l liquidation (18USA) | `PRR liquidate 40 NASA` |
-| `CO acquire BUYER BID [friendly]` (`acq`) | Record an acquisition or friendly sale (18USA) | `PRR acquire NASA 120` |
-| `CO convert` | 2→5 / 5→10 conversion (18USA M&A round) | `PRR convert` |
-| `merge A + B` | Merge corporations (18USA M&A round) | `merge A + B` |
-| `next SR\|OR\|MA` | Advance the round | `next OR` |
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `next SR\|OR\|MA` | Move to the next stock, operating or M&A round | `next OR` |
 | `PLAYER pass` | Pass in the stock round | `Alice pass` |
-| `order P1 P2 ...` (`turnorder`) | Set the stock-round rotation | `order Alice Bob` |
-| `buy [NAME]` | Record a private purchase at face value | `buy P15` |
-| `closeprivates` (`closeprivs`) | Close all closable privates | `closeprivates` |
-| `undo` (`u`) | Undo last command | `undo` |
-| `qr` | Show a QR code to open the game on a phone (TUI) | `qr` |
-| `end_game` (`endgame`) | Finish and score the game | `end_game` |
-| `banksize AMOUNT` | Set bank size | `banksize 12000` |
-| `rounding METHOD` | Set rounding | `rounding 1837` |
+| `order P1 P2 ...` (`turnorder`) | Set the stock-round rotation; list every player once | `order Alice Bob Carol` |
+| `undo` (`u`) | Undo the last command | `undo` |
+| `end_game` (`endgame`) | Finish the game and show the scores | `end_game` |
+
+- `next` accepts only `SR`, `OR` and `MA`; `next MA` is 18USA only. `next OR`
+  pays income, re-freezes the operating order and charges loan interest.
+- The status bar shows the round as `SR2` or `OR2.1`: stock round 2, operating
+  round 1.
+- Every stock-round action, including a company acting through its president,
+  moves the turn and the priority deal to the next player. A pass moves only
+  the turn. The next stock round starts with the priority deal holder.
+- `order` must name every player exactly once.
+- `end_game` scores cash plus share value, minus short liability, plus the face
+  value of open privates. After the game only `undo` works.
+- `undo` also removes the command from the history. It covers the last 200
+  commands of the session and is not saved with the game.
+
+### Settings
+
+| Command | What it does | Example |
+|---------|--------------|---------|
+| `banksize AMOUNT` | Set the bank size (0 = unlimited) | `banksize 12000` |
+| `rounding METHOD` | Half-dividend rounding: `default`, `up` or `1837` | `rounding 1837` |
 | `companycredits` | Toggle whether company cash counts against the bank | `companycredits` |
-| `sharestobank on\|off` | Destination of new stock (bank or treasury) | `sharestobank off` |
-| `variant [NAME]` (`var`) | Set/change game variant | `variant 18USA` |
-| `colors` (`c`) | Show company colors | `colors` |
+| `sharestobank on\|off` | Where new stock goes: the bank pool or the company treasury | `sharestobank off` |
+| `variant NAME` (`var`) | Set the variant before the game starts | `variant 18USA` |
 
-The private auction (`set_order`, `start_auction`, `bid`, `pass`, `resolve`,
-`end_auction`, `force_end_auction`) and the draft (`next draft`, `draft CARD`)
-were removed — see [README_AUCTION.md](README_AUCTION.md) for the historical
-reference. Privates are now bought with `buy <NAME>`.
+### TUI keys
 
-## Testing
+| Key or command | Action |
+|----------------|--------|
+| `F1`, `?` or `help` | Show or hide the command reference |
+| `ESC` | Close the help overlay or a dialog |
+| `↑` / `↓` | Recall an earlier command (last 50) |
+| `variant` or `v` | Open the variant picker |
+| `colors` or `c` | Show the company colour palette |
+| `qr` | Show a QR code to open the game on a phone |
+| `exit` | Go back to the game selector |
+| `quit` or `q` | Quit the TUI |
+| `Ctrl+C` | Stop the program |
 
-### Unit Tests
-```bash
-./test.sh
-```
-Runs all Go backend tests.
+In the game selector, pick a saved game, or **New Game** to type a name and
+pick a variant. `d` deletes the selected save (and its map), and `ESC` quits.
 
-### Integration Tests
-```bash
-./test_integration.sh
-```
-Tests WebSocket connectivity and frontend serving.
+## Variants and rules support
 
-### Manual Testing
-```bash
-cd backend-go
-go test ./... -v
-```
+Seven variants are registered. Each has a company palette, shown with `colors`;
+companies named in the palette get their official colour.
 
-## Project Structure
+| Variant | Rules support | Sample companies |
+|---------|---------------|------------------|
+| **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit. | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
+| **1846** | Single-row market. Par $40–$150. Incremental capitalization, floats at 20%. 1846 dividend tiers and price movement. One sale bundle per company per turn; only the president may sell before a company has operated. Certificate limits by company count. Privates count toward the limit. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
+| **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; one sale bundle per company per turn; the pool holds at most 50%. Certificate limits. The private roster shrinks with fewer players. | AR, IR, SR, KO, TR, KU, UR |
+| **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
+| **18Mex** | Tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
+| **1849** | Tracker, as above. | AFG, ATA, CTL, IFT, RCS, SFA |
+| **1862** | Tracker, as above. | LH, NB, WVR, YN, LE, ESR, LD, ECR, EUR, ENR, FDR, NGC, EH, WSTI, NS, IB, NE, WF, WNR, SVR |
 
-```
-.
-├── backend-go/           # Go TUI Backend
-│   ├── cmd/
-│   │   ├── tui/         # TUI application entry
-│   │   └── server/      # WebSocket-only server
-│   ├── internal/
-│   │   ├── application/ # Game service, command handlers
-│   │   ├── domain/      # Entities, game state, parser, rules profiles
-│   │   ├── infrastructure/  # Persistence, WebSocket, logging
-│   │   ├── testutil/    # Test helpers
-│   │   └── ui/tui/     # Terminal UI (tview)
-│   ├── tools/           # Scenario driver (sample-scenario.sh)
-│   ├── bin/             # Compiled binaries
-│   ├── data/            # Saved games
-│   ├── logs/            # Application logs
-│   ├── Makefile        # Build commands
-│   ├── go.mod          # Go module
-│   └── go.sum          # Go dependencies
-├── frontend/           # SvelteKit Web Frontend
-│   ├── src/
-│   │   ├── routes/      # SvelteKit pages
-│   │   └── lib/         # Components, stores, WebSocket
-│   ├── package.json
-│   └── svelte.config.js
-├── data/               # Game data storage
-├── data-e2e/           # Fixtures for the end-to-end suite
-├── logs/               # Log files
-├── start.sh           # Full-stack launcher
-├── sample-scenario.sh # Scripted demo game
-├── test.sh            # Test runner
-├── test_integration.sh # Integration tests
-└── README.md          # This file
-```
+Market variants run a stock market model: prices, par, floats, dividends and
+sales move the token, and certificate and ownership limits are checked. Tracker
+variants have no market model; create companies with `float`, set prices with
+`value` and record trades.
+
+### How shares are held
+
+Only players, corporations and the bank hold shares.
+
+- In 1830 and 1889, money paid for a company's unsold stock is kept in the
+  company's escrow and released when the company floats; the buyer holds the
+  shares immediately. In 1846 and 18USA the treasury is credited on each sale.
+- When an 1830 or 1889 company floats, its remaining unsold shares go to the
+  bank pool; in 1846 and 18USA they stay in the company treasury. Shares sold
+  by players go to the pool in every variant, and `from BANK` buys from it.
+- The president certificate is two shares and counts as one certificate.
+- In the market variants a player may hold at most 60% of a company (70% in a
+  two-player 1846 game). 18USA companies with 2 shares have no such limit.
+- Privates count toward the certificate limit in 1830, 1846 and 1889; in 18USA
+  they do not.
+- Old 1889 company tickers (SAN, IYO, TAKA, TER, TKR, AWA, UWA) still map to
+  the right colours, so older saves keep theirs.
+
+## Web dashboard
+
+The TUI serves the built web pages on the same port as the WebSocket server
+(8080 by default). Open `http://localhost:8080/?game=<name>` for a game;
+`/` without a game name lists the saved games.
+
+The dashboard is read-only: it cannot change the game. It shows the players
+with their cash, income, holdings and net worth, the companies, the stock
+market, and the history of everything entered in the TUI. For 18USA it also
+shows the loan pool and the interest rate. When the game is over it shows the
+final scores.
+
+The page reconnects by itself when the connection drops, and it is laid out for
+phones as well as desktop screens. For 1889 Shikkoku and 18USA the dashboard
+has a **Map** link that opens the map page.
 
 ## Map page (1889 and 18USA)
 
-The **Map** link on an 1889 or 18USA dashboard opens `/map?game=<name>`, a copy of the
-board to keep up to date while you play on the physical one.
+The **Map** link on an 1889 or 18USA dashboard opens `/map?game=<name>`, a copy
+of the board to keep up to date while you play on the physical one. Nothing in
+the game waits for the map, and the map never affects cash or shares.
 
 - Tap a hex, then a tile. Only legal tiles are offered, already turned to join
   existing track. Tap the tile again, or **Rotate**, for the next legal rotation.
 - Tap a city to add or remove stations. Home stations are shown automatically.
 - The page follows the operating company and lists the turns with no tile
   entered. Pick one to fill it in, or press **No tile laid**.
-- **Best routes** shows the most a company can earn with its trains and draws each
-  route. Tap **+** to add a train, or a train to remove it. The routes follow every
-  change, so you can try out a tile or a train and take it back.
+- **Best routes** shows the most a company can earn with its trains and draws
+  each route. Tap **+** to add a train, or a train to remove it. The routes
+  follow every change, so you can try out a tile or a train and take it back.
 - A train uses each hex only once, even on separate track.
 - A new train rusts older ones and raises the red areas' values. Set **Newest
   train bought** if you do not enter every company's trains.
 - **Show all tiles** allows any fitting tile in any rotation, for corrections.
 
-Nothing in the game waits for the map. It is saved as `<name>.map.json` beside
-the game and is not affected by the TUI's `undo`.
+The map is saved as `<name>.map.json` beside the game and is not affected by
+the TUI's `undo`.
 
 ### 18USA
 
 - **Setup**: pick the three metropolises and each red area's value token.
-- **Home stations** are not fixed. Tap the city where a company starts, then the
-  company. New York has two cities until its brown tile.
-- **Bonus** in a hex's panel adds +10, +20 or +10/20 (20 from phase 5) for every
-  train through that hex. Use it for coal, oil, ore, bridges and city subsidies. For
-  Express Freight (P8), choose the company under **for** and put +10 on the red area.
+- **Home stations** are not fixed. Tap the city where a company starts, then
+  the company. New York has two cities until its brown tile.
+- **Bonus** in a hex's panel adds +10, +20 or +10/20 (20 from phase 5) for
+  every train through that hex. Use it for coal, oil, ore, bridges and city
+  subsidies. For Express Freight (P8), choose the company under **for** and put
+  +10 on the red area.
 - **Show all tiles** also offers Rural Junction (P26), Company Town (P27) and
   Regional Headquarters (P16).
-- **Best routes** has the Pullman car and switches for P17, P19 and P30. Those a
-  company owns in the tracker are already on. "+" trains stay after rusting,
+- **Best routes** has the Pullman car and switches for P17, P19 and P30. Turn
+  them on for the company that has the private: the tracker records privates for
+  players only. "+" trains stay after rusting,
   marked "last run": remove them after that run.
 - Mergers, acquisitions and liquidations entered in the TUI move or remove the
-  company's stations and trains. Undoing one also takes back later station, train
-  and bonus changes on the map.
+  company's stations and trains. Undoing one also takes back later station,
+  train and bonus changes on the map.
 - The search stops after five seconds and says so if a better total may exist.
   That happens mostly with Union Switch (P19) on crowded late maps.
 
@@ -457,95 +389,140 @@ Phones must be on the same Wi-Fi, port 8080 must be allowed by the firewall, and
 the web pages must be built (`start.sh` does that). Anyone on that network can
 view the game and edit the map.
 
-## WebSocket Protocol
+## Saves
 
-The backend broadcasts game state via WebSocket at `ws://localhost:8080/ws?game=<name>`.
-
-### Message Format
-```json
-{
-  "type": "state",
-  "payload": {
-    "gameName": "mygame",
-    "gameVariant": "18USA",
-    "players": {
-      "ALICE": { "name": "ALICE", "cash": 500, "income": 20, "color": "#E57373" }
-    },
-    "companies": {
-      "PRR": { "name": "PRR", "cash": 1000, "value": 100, "shareSize": 10, "income": 30, "lastRevenue": 200 }
-    },
-    "shares": [
-      { "owner": "ALICE", "company": "PRR", "count": 2 },
-      { "owner": "PRR", "company": "PRR", "count": 8 }
-    ],
-    "shorts": [],
-    "bankSize": 12000,
-    "currency": "$",
-    "round": "OR",
-    "roundNumber": 3,
-    "orNumber": 1,
-    "roundingMethod": "1837",
-    "companyCredits": true,
-    "sharesToBank": false,
-    "turnOrder": ["ALICE", "BOB"],
-    "activeCompany": "PRR",
-    "loanState": {
-      "poolSize": 70, "rate": 5, "nextRate": 5, "loansToNextRate": 5,
-      "brackets": [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70]
-    }
-  }
-}
-```
-
-The payload is the full `game.State` struct (see
-`backend-go/internal/domain/game/state.go`); the example shows the fields the
-dashboard consumes. Optional fields such as `privates`, the market layout and
-the resolved rules profile are omitted when empty.
+- A game is saved as `<name>.json` in the `data` directory of the program's
+  working directory. `start.sh` runs the TUI from `backend-go/`, so saves are in
+  `backend-go/data/`.
+- The TUI always uses `./data`. The WebSocket-only server takes `-data-dir`
+  (default `./data`), `-p` (default 8080) and `-web` (default
+  `../frontend/build`).
+- Game names are 1–64 characters: letters, digits, spaces, `_` and `-`.
+- The map page is saved separately, in `<name>.map.json` next to the game.
+- The game selector lists the saved games; `d` deletes the selected game and
+  its map.
+- Undo history is kept in memory for the session and is not saved; loading a
+  game starts a fresh history.
+- Logs go to `logs/app.log` in the working directory (`backend-go/logs/app.log`
+  with `start.sh`).
 
 ## Development
 
-### Backend Development
+### Layout
+
+```
+.
+├── backend-go/              Go TUI, WebSocket and HTTP server
+│   ├── cmd/
+│   │   ├── tui/             TUI entry (TUI + WebSocket + web pages)
+│   │   └── server/          WebSocket-only server (bin/wsserver)
+│   ├── internal/
+│   │   ├── application/     Game service, command handlers, rules engine
+│   │   ├── domain/
+│   │   │   ├── entity/      Player, Company, Share
+│   │   │   ├── game/        State, parser, commands, rules profiles, colours
+│   │   │   └── board/       Map data, tiles and best routes (1889, 18USA)
+│   │   ├── infrastructure/  Persistence, WebSocket hub, HTTP server, logger
+│   │   ├── testutil/        Test helpers
+│   │   └── ui/tui/          Terminal UI (tview)
+│   ├── tools/scenario/      Scenario driver used by sample-scenario.sh
+│   ├── Makefile
+│   └── go.mod
+├── frontend/                SvelteKit web pages
+│   ├── src/routes/          +page.svelte (selector and dashboard), map/
+│   ├── src/lib/             Components, stores, WebSocket, colours, types
+│   ├── e2e/                 Playwright tests
+│   └── package.json
+├── docs/                    Design notes
+├── start.sh                 Builds and starts the TUI with the web pages
+├── dev-setup.sh             Headless server + Vite dev server
+├── sample-scenario.sh       Writes a demo game
+├── test.sh                  Go tests with a summary
+├── test_integration.sh      Smoke test of the server and web pages
+├── README_AUCTION.md        Retired auction and draft reference
+└── README.md                This file
+```
+
+### Tests and checks
+
 ```bash
 cd backend-go
-make build        # Build binaries
-make run-tui      # Run TUI
-make run-ws       # WebSocket-only server
-make test         # Run tests
+make build        # bin/tui and bin/wsserver
+make test         # go test ./...
+go vet ./...
 ```
 
-### Frontend Development
+From the repository root, `./test.sh` builds everything and runs the Go tests
+with a summary. `./test_integration.sh` starts the server on a spare port and
+checks that the web pages and the WebSocket respond.
+
 ```bash
 cd frontend
-npm run dev       # Dev server with HMR
-npm run check     # Type-check Svelte files
-npm run build     # Production build
-npm run test:e2e  # Playwright e2e tests
+npm run dev        # Vite dev server on :5173
+npm run check      # svelte-check
+npm run build      # production build in build/
+npm run test:e2e   # Playwright end-to-end tests
 ```
 
-## Troubleshooting
+`npm run test:e2e` builds the frontend, starts a server on port 9998 with
+`-data-dir data-e2e`, and starts a dev server on port 5173. Playwright needs
+its Chromium build once: `npx playwright install chromium`.
 
-### Backend won't start
-- Check if port 8080 is in use: `lsof -i :8080`
-- Try a different port: `cd backend-go && ./bin/tui -game MyGame -ws 9000`
+Other scripts:
 
-### Frontend can't connect
-- Ensure backend is running
-- Check game name matches in URL: `http://localhost:8080/?game=MyGame`
-- Verify WebSocket URL: `ws://localhost:8080/ws?game=MyGame`
+- `./dev-setup.sh` runs the server headless on port 8080 and the Vite dev server
+  on port 5173 (`http://localhost:5173/?game=<name>&port=8080`); `--stop` and
+  `--status` control it, logs go to `logs/`.
+- `./sample-scenario.sh` writes a demo game into `backend-go/data` through the
+  real engine; `-force` overwrites an existing one, `-game NAME` sets the name,
+  `-file FILE` and `-variant NAME` are also accepted.
 
-### Undo not working
-- Must have at least one command in history
-- History is cleared when loading a different game
+### WebSocket and HTTP
 
-### Company colors not showing
-- Check the variant: `variant` opens the selector (its title shows the current one)
-- Set it with `variant 1846` (or another supported variant) before the first game action — it locks afterwards
-- Frontend receives colors automatically via WebSocket
+The server listens on one port. `/` serves the built pages from `-web`, and
+`/ws?game=<name>` is the WebSocket endpoint. With no `game` parameter the
+connection follows the game that is open in the TUI.
+
+- Server to browser: `state` (the full `game.State` from
+  `backend-go/internal/domain/game/state.go`), `games_list`, `join`, `map`,
+  `map_error`, `routes`.
+- Browser to server: `list_games`, `join`, `map_open`, `map_edit`, `routes`.
+
+### Notes for contributors
+
+- [AGENTS.md](AGENTS.md) is the short architecture and conventions summary:
+  where commands are parsed, how a new command is added, and what must stay in
+  sync.
+- Company colours live in `backend-go/internal/domain/game/rules_profile.go` and
+  `frontend/src/lib/companyColors.ts`; a Go test checks that they match.
+- Frontend types in `frontend/src/lib/types.ts` mirror
+  `backend-go/internal/domain/game/state.go`.
+- [docs/18usa-map-plan.md](docs/18usa-map-plan.md) records the design decisions
+  for the 18USA map and best routes.
+
+## Known limits
+
+- Tracker variants (18Mex, 1849, 1862) have no market model: prices and trades
+  are whatever you enter. They have no private companies.
+- Private company abilities are not tracked; `buy` records the purchase and its
+  revenue. The exceptions are P17, P19 and P30 on the 18USA map page.
+- The 1830 private auction and the 1846 private draft are played at the table.
+- Only 1889 Shikkoku and 18USA have a map page.
+- The 18USA station-token exceptions (the 8-token skip and 7-token half-price
+  cases) are not modelled; correct them by hand.
+- The best-routes search stops after five seconds and says so when a better
+  total may exist.
+- Undo covers the last 200 commands and is not saved with the game. After
+  `end_game` only `undo` works.
+- There is no login. Anyone who can reach the server can view the game and edit
+  the map.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
 
 ## Credits
 
-Inspired by [18SH](https://github.com/msaari/18sh) by Mikko Saari.
+Inspired by [18SH](https://github.com/msaari/18sh) by Mikko Saari. The 1889 and
+18USA map data is transcribed from the MIT-licensed
+[18xx.games](https://github.com/tobymao/18xx) engine.

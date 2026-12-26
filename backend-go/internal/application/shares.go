@@ -438,10 +438,10 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, "Price cannot be negative", false)
 	}
 
-	// T10: short selling is an 18USA module. Other variants (1830/1846/1889)
-	// reject the command the same way loans and liquidation do.
+	// T10: 18USA has short selling and tracker variants may record it;
+	// 1830, 1846 and 1889 reject the command.
 	if !gs.rules().ShortsEnabled {
-		return game.NewResult(false, "Short selling is only available in 18USA", false)
+		return game.NewResult(false, fmt.Sprintf("Short selling is not available in %s", gs.state.GameVariant), false)
 	}
 
 	if gs.state.Round == game.RoundMA {

@@ -698,7 +698,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]float[-] [yellow]CASH[-][[yellow]SIZE[-]]   Create/float (market: CASH 0 + par first; bare [aqua]float[-] = picker)\n" +
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE[-] [[yellow]SIZE[-]] [[yellow]PRES[-]]  Par + issue (1830/1889 buy pres cert; bare [aqua]par[-] = picker)\n" +
 		"       add [aqua]by[-] [yellow]PLAYER[-] when somebody else started the auction\n" +
-		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set price ([aqua]val[-], [aqua]v[-]; trackers/off-market only)\n" +
+		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set price ([aqua]val[-], [aqua]v[-]; on the market snaps to a cell)\n" +
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Raise share size (not 18USA; market: [aqua]float 0 SIZE[-])\n" +
 		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +

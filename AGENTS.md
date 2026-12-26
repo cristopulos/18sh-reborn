@@ -6,7 +6,7 @@ Quick reference for AI assistants working on this codebase.
 
 **Monorepo with two main packages:**
 - `backend-go/` - Go TUI application + WebSocket server (canonical)
-- `frontend/` - SvelteKit 5 web display (read-only, consumes WebSocket)
+- `frontend/` - SvelteKit 5 web display: read-only dashboard and an editable map page
 
 (The legacy Node.js `backend/` was deleted on 2026-11-15; git history preserves it.)
 
@@ -26,7 +26,8 @@ make test               # Run all Go tests
 # Run
 make run-tui            # Interactive TUI mode
 make run-ws             # WebSocket-only server on :8080
-./start.sh              # Full stack (TUI + frontend dev server)
+./start.sh              # From repo root: TUI + server with the built web pages (:8080)
+./dev-setup.sh          # From repo root: headless server + Vite dev server
 ```
 
 ### Frontend (SvelteKit)
@@ -73,7 +74,7 @@ Commands are parsed in `backend-go/internal/domain/game/parser.go`:
 ### Game Variants & Colors
 - 7 variants: 1846, 18USA, 18Mex, 1849, 1862, 1830, 1889 Shikkoku
 - Colors defined in TWO places (must match!):
-  - `backend-go/internal/domain/game/company_colors.go`
+  - `backend-go/internal/domain/game/rules_profile.go`
   - `frontend/src/lib/companyColors.ts`
 - Frontend displays company cards with variant-specific colors
 
