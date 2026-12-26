@@ -69,6 +69,11 @@ type Company struct {
 	// LastPresident is the most recent 1862 director who vacated the seat
 	// (receivership): directorship ties are broken from that player's left.
 	LastPresident string `json:"lastPresident,omitempty"`
+	// Reached377 marks an 1849 corporation that has reached the L.377 endgame
+	// cell at any time (rule 13): it ends the game when it finishes an
+	// operating turn even if its price has fallen back. Manual `value` sets or
+	// clears it; closing the company clears it.
+	Reached377 bool `json:"reached377,omitempty"`
 }
 
 // MarketCoords is a row/column pair on a two-dimensional stock market.
@@ -157,5 +162,6 @@ func (c *Company) Clone() *Company {
 		Tokens:        c.Tokens,
 		OriginalPar:   c.OriginalPar,
 		LastPresident: c.LastPresident,
+		Reached377:    c.Reached377,
 	}
 }

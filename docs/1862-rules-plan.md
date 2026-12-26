@@ -99,7 +99,7 @@ Float is automatic at 50% bought from the IPO or company (shares now in the pool
 
 Company share sales (unchartered treasury, or redeemed shares for any company — incl. emergency raises): `ESR sells 2 ESR @65` — bank pays the company at full Stock Market Price (never half, 7.11.1), shares → pool, price 1 down per share only after the float and before the LNER; an explicit `flat` leaves the price unchanged. Chartered corporations' unsold IPO shares are not treasury stock and cannot be sold this way.
 
-**Redeeming stock (7.13).** `ESR buys 1 ESR from pool` — one own share per OR, paid from the company treasury at the current market price; the price does not move. The share sits on the company charter (tracked separately from unsold chartered IPO stock) and pays dividends to the company; it can be sold again under the company share-sale rule above. A second redemption in the same OR is refused.
+**Redeeming stock (7.13).** `ESR buys 1 ESR from pool` — one own share per OR, paid from the company treasury at the current market price; the price does not move. The share sits on the company charter (tracked separately from unsold chartered IPO stock) and pays dividends to the company; it can be sold again under the company share-sale rule above, and players may buy it from the company charter at the market price (6.5.1). A second redemption in the same OR is refused.
 
 ## Token fees and permits
 
@@ -112,7 +112,7 @@ Token counts on the map, placement legality, London link, permits: **table** (ma
 
 ## Buying, selling and price movement
 
-**Buying.** Chartered IPO at par → bank; unchartered treasury at market → treasury; pool at market → bank (seller already paid). Enforced: certificate limit (over-limit buys rejected), pool cap 100%, no re-buying a corporation sold this SR. No per-corporation player cap (100% legal). Pre-float the starter buys up to 50%; post-float anyone.
+**Buying.** Chartered IPO at par → bank; redeemed shares on the company charter at market → company; unchartered treasury and redeemed shares at market → company (the same thing to a buyer; treasury first); pool at market → bank (seller already paid). For a chartered company with both IPO and redeemed shares, `@price` picks the channel (par for IPO, market for redeemed), the IPO is taken first when no price is given, and one command never mixes the two channels. Enforced: certificate limit (over-limit buys rejected), pool cap 100%, no re-buying a corporation sold this SR. No per-corporation player cap (100% legal). Pre-float the starter buys up to 50%; post-float anyone.
 
 **Selling.** One bundle per corporation per stock-round turn (may mix 10%s and part of the director certificate). Bank pays at market price, or **half market price rounded down when the company has no train** (6.4.1, player sales only — company sales stay full price per 7.11.1); shares → pool. Price: **1 down per 10% sold** (a 30% director bundle = 3 down) — only if floated, only before the LNER. `i` cells ignore the first share a non-president sells, `j` the first two; president sales never ignored. The president may sell the director certificate in 10/20/30% slices (recorded as selling 1/2/3 shares); a sale that leaves another player with strictly more shares hands that player the presidency even if the director keeps 30% (equal holdings do not change it), ties go to the tied player closest to the previous director's left (the 3×10% swap is numerically neutral in the tracker); otherwise dropping below 30% hands it to the largest holder ≥30%; if nobody holds ≥30% the corporation is in **receivership** (president vacant, director certificate in the pool). Selling a partial director certificate below 30% requires another holder ≥30% or enough ordinary certificates in the pool plus those held to keep 1–2 shares (a 4-share director with 1 pool share can sell 2; with an empty pool it cannot). Shares bought this SR cannot be sold this SR — **table** (the tracker does not track purchase ages). Sold-out-at-SR-end moves nothing (SOLD_OUT_INCREASE false).
 
@@ -170,11 +170,11 @@ Voluntary any time (as the OR train-buy "convert" action), or forced in an emerg
 4. The president must end with ≥30% or the corporation goes into receivership.
 5. The bank pays the company **10 × original par** — for unchartered corporations the original par snaps **down to the nearest `p` cell** (parred at 71 → £68 × 10 = £680).
 
-Command: `ESR refinance` — performs the whole exchange automatically (pure share math).
+Command: `ESR refinance` — performs the whole exchange automatically (pure share math), listing the new shareholders in sorted order.
 
 ## Mergers and acquisitions
 
-One exchange algorithm, two timings (step/merge.rb, acquire.rb): a **merge** at the START of the active corporation's OR turn (the survivor still operates this OR only if neither constituent has operated; if either has operated the turn ends at once and the survivor waits for the next OR); an **acquisition** at the END (the survivor never runs again this OR). Neither an acquisition nor a turn-ending merger applies a zero-withhold price drop. Eligibility — both floated, neither in receivership, before the LNER, connected on the map — is judged **at the table**.
+One exchange algorithm, two timings (step/merge.rb, acquire.rb): a **merge** at the START of the active corporation's OR turn (the survivor still operates this OR only if neither constituent has operated; if the active company merges into a survivor that has not operated, the survivor continues the turn directly; if either has operated the turn ends at once and the survivor waits for the next OR); an **acquisition** at the END (the survivor never runs again this OR). Neither an acquisition nor a turn-ending merger applies a zero-withhold price drop. Eligibility — both floated, neither in receivership, before the LNER, connected on the map — is judged **at the table**.
 
 New share price = **min(effA, effB) + max(effA, effB)/2**, snapped **down** to the nearest cell (effective = half if trainless); new par = highest `p` cell ≤ new price. Example: 182 and 100 → 100 + 91 = 191 → **191r**, par 100p.
 

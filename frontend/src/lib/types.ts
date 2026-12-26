@@ -179,6 +179,8 @@ export interface Company {
   tokens?: number;
   /** 1862: the par a refinancing pays out on. */
   originalPar?: number;
+  /** 1849: the company has reached the L.377 endgame cell at any time. */
+  reached377?: boolean;
 }
 
 export interface Share {

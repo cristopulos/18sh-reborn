@@ -751,7 +751,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]lastcert[-] [yellow]CORP HOLDER[-]          Move the 20% last certificate (player, POOL or the company)\n" +
 		"  [aqua]close[-] [yellow]RSA[-]                    Close a private; [aqua]close[-] [yellow]CORP[-] closes a company\n" +
 		"  [aqua]bankrupt[-] [yellow]CORP[-] / [yellow]PLAYER[-] [aqua]rescue[-]   President cash → company, company closes; rescue +$500 (−$750 score)\n" +
-		"       company at 0 closes; at 377 ends after it operates; empty bank ends at the next SR\n\n" +
+		"       company at 0 closes; one that reached 377 ends after it operates; closed company restarts next SR\n\n" +
 		"[green]1862 ENGINE[-]\n" +
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT [[bid N] | unchartered][-]\n" +
 		"       chartered on a p cell with optional Parliament bid; unchartered on r/p cells\n" +
@@ -760,7 +760,8 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]hudson[-] [yellow]REVENUE[-]        G Hudson Manoeuvre (revenue + treasury delta)\n" +
 		"  [yellow]NAME[-] [aqua]sells[-] [yellow]n CORP @PRICE flat[-]  Off-market sale (no price move)\n" +
 		"  [yellow]NAME[-] [aqua]refinance[-] [yellow][sell|redeem H...][-]   Refinance exchange (half shares back, 10×original par)\n" +
-		"  [aqua]merge[-] [yellow]A + B [norun] [by P] [sell|redeem H...][-]  Merge into B; norun = acquisition, B is done; option choices in seat order\n" +
+		"  [aqua]merge[-] [yellow]A + B [norun] [by P] [sell|redeem H...][-]  Merge into B; B continues if A was active and B has not operated; norun = acquisition, B is done; option choices in seat order\n" +
+		"  [aqua]buys[-] [yellow]from CO[-]                   Chartered IPO at par (bank) or redeemed at market (company); @price picks, IPO first\n" +
 		"  [aqua]lner[-]                         Form the LNER (IPO→pool, cert limit, final OR set)\n" +
 		"  [yellow]NAME[-] [aqua]bankrupt[-] / [aqua]close[-] [yellow]NAME[-]   Pay holders and restart / delete company\n" +
 		"  [aqua]next[-] [yellow]SR|OR[-]                   Stock round / operating round transition\n\n" +

@@ -897,6 +897,103 @@ func Test1862SalesPriceMovement(t *testing.T) {
 	}
 }
 
+func Test1862BuyCharterShares(t *testing.T) {
+	t.Run("chartered IPO and redeemed", func(t *testing.T) {
+		tc := new1862(t, "Alice", "Bob", "Carol")
+		mustSucceed(t, tc, "Alice cash +5000")
+		mustSucceed(t, tc, "Bob cash +5000")
+		mustSucceed(t, tc, "Carol cash +5000")
+		mustSucceed(t, tc, "ECR par 90 Alice")   // chartered: Alice 3, IPO 7
+		mustSucceed(t, tc, "Bob buys 4 ECR @90") // IPO 3, Bob 4; floats
+		mustSucceed(t, tc, "Bob sells 1 ECR")    // pool 1, price 90 -> 86
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ECR buys 1 ECR from pool") // redeemed 1, price 86
+		mustSucceed(t, tc, "next SR")
+		state := tc.State()
+		ecr := state.Companies["ECR"]
+		if state.GetSharesHeld("ECR", "ECR") != 3 || state.GetSharesHeld(game.RedeemedOwner, "ECR") != 1 {
+			t.Fatalf("setup: IPO %d redeemed %d", state.GetSharesHeld("ECR", "ECR"), state.GetSharesHeld(game.RedeemedOwner, "ECR"))
+		}
+		// A price matching neither channel lists both prices.
+		mustRefuse(t, tc, "Carol buys 1 ECR @100 from ECR", "par price of chartered IPO shares")
+		// No price: IPO first, at par, money to the bank.
+		ecrCash := ecr.Cash
+		bankBefore := state.GetBankRemaining()
+		res := mustSucceed(t, tc, "Carol buys 1 ECR from ECR")
+		if got := state.GetSharesHeld("ECR", "ECR"); got != 2 {
+			t.Errorf("IPO first: IPO left %d, want 2", got)
+		}
+		if got := ecr.Cash; got != ecrCash {
+			t.Errorf("chartered IPO money goes to the bank: ECR cash %d -> %d", ecrCash, got)
+		}
+		if got := state.GetBankRemaining(); got != bankBefore+90 {
+			t.Errorf("bank should receive the par 90: %d -> %d", bankBefore, got)
+		}
+		if !has1862(res, "from the bank") {
+			t.Errorf("IPO buy should say from the bank: %q", res.Message)
+		}
+		// Price @86 takes the redeemed share and pays the company.
+		ecrCash = ecr.Cash
+		res = mustSucceed(t, tc, "Carol buys 1 ECR @86 from ECR")
+		if got := state.GetSharesHeld(game.RedeemedOwner, "ECR"); got != 0 {
+			t.Errorf("redeemed shares left: %d", got)
+		}
+		if got := ecr.Cash; got != ecrCash+86 {
+			t.Errorf("redeemed share pays the company 86: %d -> %d", ecrCash, got)
+		}
+		if !has1862(res, "company charter") {
+			t.Errorf("redeemed buy should say from the company charter: %q", res.Message)
+		}
+		// Make another redeemed share: IPO 2, redeemed 1.
+		mustSucceed(t, tc, "Bob sells 1 ECR") // pool 1, price 86 -> 82
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ECR buys 1 ECR from pool")
+		mustSucceed(t, tc, "next SR")
+		mustSucceed(t, tc, "Carol buys 1 ECR @90 from ECR") // IPO 1, redeemed 1
+		// A command for 2 must not mix the two channels.
+		mustRefuse(t, tc, "Carol buys 2 ECR from ECR", "Only 1")
+		mustRefuse(t, tc, "Carol buys 2 ECR @82 from ECR", "Only 1")
+		// Explicit @90 takes the last IPO share; @82 takes the redeemed one.
+		ecrCash = ecr.Cash
+		mustSucceed(t, tc, "Carol buys 1 ECR @90 from ECR")
+		if got := ecr.Cash; got != ecrCash {
+			t.Errorf("IPO money goes to the bank: ECR cash %d -> %d", ecrCash, got)
+		}
+		mustSucceed(t, tc, "Carol buys 1 ECR @82 from ECR")
+		if got := ecr.Cash; got != ecrCash+82 {
+			t.Errorf("redeemed money goes to the company: ECR cash %d -> %d", ecrCash, got)
+		}
+	})
+	t.Run("unchartered treasury and redeemed", func(t *testing.T) {
+		tc := new1862(t, "Alice", "Bob", "Carol")
+		mustSucceed(t, tc, "Alice cash +5000")
+		mustSucceed(t, tc, "Bob cash +5000")
+		mustSucceed(t, tc, "Carol cash +5000")
+		mustSucceed(t, tc, "ESR par 90 Alice unchartered") // Alice 3, treasury 7
+		mustSucceed(t, tc, "Bob buys 4 ESR")               // treasury 3, Bob 4; floats
+		mustSucceed(t, tc, "Bob sells 1 ESR")              // pool 1, price 90 -> 86
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ESR buys 1 ESR from pool") // redeemed 1, price 86
+		mustSucceed(t, tc, "next SR")
+		mustRefuse(t, tc, "Carol buys 1 ESR @90 from ESR", "market price")
+		// Treasury 3 + redeemed 1 = 4 at market 86, all to the company.
+		before := tc.State().Companies["ESR"].Cash
+		res := mustSucceed(t, tc, "Carol buys 4 ESR from ESR")
+		if got := tc.State().Companies["ESR"].Cash; got != before+4*86 {
+			t.Errorf("unchartered treasury+redeemed: ESR cash %d -> %d, want +%d", before, got, 4*86)
+		}
+		if got := tc.State().GetSharesHeld("ESR", "ESR"); got != 0 {
+			t.Errorf("treasury left: %d", got)
+		}
+		if got := tc.State().GetSharesHeld(game.RedeemedOwner, "ESR"); got != 0 {
+			t.Errorf("redeemed left: %d", got)
+		}
+		if !has1862(res, "treasury") {
+			t.Errorf("unchartered buy should say from the treasury: %q", res.Message)
+		}
+	})
+}
+
 func Test1862PresidencyAfterSaleAndBuy(t *testing.T) {
 	// Dropping below 30% with a qualifying holder: Bob takes over, shares keep
 	// their counts.

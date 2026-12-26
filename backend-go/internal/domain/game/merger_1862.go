@@ -83,6 +83,17 @@ func certSumPercent1862(certs []*MergerCert1862) int {
 	return total
 }
 
+// sortedOptionChoiceHolders1862 returns the option-choice holders in a stable
+// order so error messages do not depend on Go map iteration.
+func sortedOptionChoiceHolders1862(choices map[string]string) []string {
+	holders := make([]string, 0, len(choices))
+	for holder := range choices {
+		holders = append(holders, holder)
+	}
+	sort.Strings(holders)
+	return holders
+}
+
 // ExchangeMerger1862 runs the 1862 share exchange. It returns a non-empty
 // error message when the sanity checks fail (the caller then refuses before
 // mutating any state).
@@ -156,7 +167,8 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 		for _, holder := range in.Holders {
 			held[holder] = true
 		}
-		for holder, raw := range in.OptionChoices {
+		for _, holder := range sortedOptionChoiceHolders1862(in.OptionChoices) {
+			raw := in.OptionChoices[holder]
 			if strings.TrimSpace(raw) == "" {
 				continue
 			}
@@ -495,7 +507,8 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 	}
 
 	// A named holder with no option in this exchange is refused.
-	for holder, raw := range in.OptionChoices {
+	for _, holder := range sortedOptionChoiceHolders1862(in.OptionChoices) {
+		raw := in.OptionChoices[holder]
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}

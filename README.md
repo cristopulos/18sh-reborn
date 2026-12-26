@@ -152,11 +152,16 @@ start with `par` at 10 shares.
   that is the only way to buy its unsold shares; shares already in the bank pool
   can still be bought at the market price, and the money goes to the bank. In 1862 chartered IPO shares cost par
   and the money goes to the bank; an unchartered company's treasury shares cost
-  the market price and pay the company. In 1849 treasury shares cost the market
+  the market price and pay the company. In 1862 a company's redeemed shares
+  (on its charter) cost the market price and pay the company too; `@price`
+  picks between chartered IPO (par) and redeemed (market), the IPO is taken
+  first when no price is given, and one command never mixes the two channels.
+  For an unchartered company treasury and redeemed shares are the same thing to
+  a buyer (treasury first). In 1849 treasury shares cost the market
   price and pay the company.
 - `from BANK` (or no `from`) takes shares from the bank pool at the market
-  price. In 1862 an unprefixed `buys` takes the company's IPO/treasury first,
-  then the pool.
+  price. In 1862 an unprefixed `buys` takes the company's IPO/treasury or
+  redeemed shares first, then the pool.
 - Sold shares always go to the bank pool. Unsold shares stay with the company
   after it floats, so buy them with `from <CO>`. In 1830 and 1889 they are the
   initial offering: they cost par, and after the float the bank gets the money.
@@ -433,7 +438,10 @@ the 60% holding limit, the last-certificate purchase rules and the no-rebuy
 rule (a player who sold a company may not buy it until the next stock round);
 selling enforces
 the 50% pool limit, the operated rule and the 20% certificate rules; a
-presidency change swaps two shares for the president's certificate. Dividends
+presidency change swaps two shares for the president's certificate, and the
+exchange comes before the sale, so a president may sell the 10% certificates
+received for the president's certificate (the last certificate may never be
+split). Dividends
 move one cell right when the total is at least the share price, stay put for a
 lower positive dividend and move one left for nothing paid; each share sold
 moves the price one cell down, and several companies sold by one player in one
@@ -444,9 +452,12 @@ an outstanding bond repays it from the treasury then the president's cash (a
 shortfall is reported with the `cash -` command to record the rest). `done` without revenue
 withholds $0 and moves one left; bond interest is settled on `done` (the
 president covers a shortfall; `done` is refused if neither can pay). A price on
-0 closes the company, a company at 377 ends the game when it next finishes
-operating, phase 12H closes all privates, and an empty bank ends the game on the
-next `next SR`.
+0 closes the company, a company that has reached 377 at any time ends the game
+when it next finishes operating (manual `value` sets or clears this: correcting
+a mistyped 377 down does not doom the game; closing and restarting clears it),
+a closed company can start again from the next stock round (whether it closed
+in a stock round or an operating round), phase 12H closes all privates, and an
+empty bank ends the game on the next `next SR`.
 
 **Entered by hand:** the phase (`phase 6H` etc.; the tracker does not track
 trains or enforce the operating rounds in a set), the company order if wanted,
@@ -477,7 +488,7 @@ and `end_game` are typed as the table plays.
 | `CO par PRICE PRES [bid N]` | Chartered start on a `p` cell £54–£100; director certificate is 3 × par to the bank plus the bid (multiple of £5) | `ECR par 90 Alice bid 105` |
 | `CO par PRICE PRES unchartered` | Unchartered start on an `r` or `p` cell £54–£200; director certificate goes to the treasury | `ESR par 56 Bob unchartered` |
 | `CO tokens N` | After an unchartered company floats, choose 2–7 tokens at £40 each | `ESR tokens 5` |
-| `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares; default takes IPO/treasury first, then the pool | `Bob buys 2 ECR @90` |
+| `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares; default takes IPO/treasury or redeemed shares first, then the pool. `@price` picks chartered IPO (par) or redeemed (market); IPO first when no price is given; one command never mixes them | `Bob buys 2 ECR @90` |
 | `CO buys 1 CO from pool` | Redeem one own share from the bank pool per OR at the current market price (7.13); the price does not move | `ESR buys 1 ESR from pool` |
 | `PLAYER sells n CO [@price] [flat] [total]` | Sell one bundle per seller and company per stock round; `flat` leaves the price unchanged; `flat total` makes `@price` the total for an option certificate | `Alice sells 1 ESR @55 flat` |
 | `CO sells n CO [@price] [flat]` | Company sells its own charter shares (unchartered treasury or redeemed) to the pool at full price; `flat` leaves the price unchanged, which it also does before the float and after the LNER | `ESR sells 2 ESR @65` |
@@ -485,7 +496,7 @@ and `end_game` are typed as the table plays.
 | `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
 | `CO trainless` | Toggle half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
 | `CO refinance [sell HOLDER...] [redeem HOLDER...]` | Half-return exchange; the bank pays 10 × original par. Optional `sell`/`redeem` lists name option holders (each keyword takes one or more holders; a redeem must be affordable from player cash or the company treasury) | `ESR refinance redeem ALICE` |
-| `merge NON + SURV [norun] [by PLAYER] [sell HOLDER...] [redeem HOLDER...]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it; `sell`/`redeem` lists choose option outcomes in any position after the companies (each keyword takes one or more holders; name the surviving company for its own option). A named holder with no option or an unaffordable redeem is refused before anything changes. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. A merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge WSTI + NE sell LINDA redeem RICHARD EMMA NE` |
+| `merge NON + SURV [norun] [by PLAYER] [sell HOLDER...] [redeem HOLDER...]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it; `sell`/`redeem` lists choose option outcomes in any position after the companies (each keyword takes one or more holders; name the surviving company for its own option). A named holder with no option or an unaffordable redeem is refused before anything changes. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. When the active company merges into a survivor that has not operated, the survivor continues the turn; a merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge WSTI + NE sell LINDA redeem RICHARD EMMA NE` |
 | `lner` | Record LNER formation at the end of the OR set where the first H train is bought; entered during an OR set, the next SR and a full three-OR set follow | `lner` |
 | `CO bankrupt` / `close CO` | Pay holders and restart the company, or delete it for a fresh par | `WNR bankrupt` |
 
@@ -510,7 +521,8 @@ president is replaced or the company enters receivership. Company share sales
 are at full price, never move the price before the float or after the LNER, and
 honour `flat`. A company may redeem one own pool share per OR at market price
 from its treasury (the price does not move; the share pays dividends to the
-company). Dividends pay floor(total/10) per share to players and other
+company); players may buy redeemed shares from the company charter at the
+market price, paid to the company. Dividends pay floor(total/10) per share to players and other
 companies (not the pool or unsold chartered IPO stock; redeemed shares and
 unchartered treasury shares pay the company); `revenue AMT dividend` pays the
 same dividend without debiting the company (the company is still credited for
@@ -519,7 +531,8 @@ Paying moves the price 1–4 steps right by total against price, withholding one
 step left; a receivership company must withhold. `hudson` pays the treasury
 delta, pays holders revenue + delta and moves the price on that total.
 `refinance` and `merge` perform the exchange, price, par, presidency and asset
-moves; the director who initiated a merger starts the option order and wins
+moves; shareholders are listed in sorted order; the director who initiated a
+merger starts the option order and wins
 director ties ahead of the clockwise seats (5.2.4/5.2.5). Option choices in the
 command resolve holders in seat order before the state changes; unnamed holders
 keep their option lines, and an effects hint reminds you to `undo` and name the
