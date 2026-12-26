@@ -109,8 +109,12 @@ type Edit struct {
 
 // Apply makes an edit. It checks only that the pieces exist and fit the hex:
 // upgrade order is left to the page, so any mistake can be corrected directly.
-func (b *Board) Apply(def *Def, e Edit) error {
+func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 	b.fill()
+	var fl map[string]bool
+	if len(floated) > 0 {
+		fl = floated[0]
+	}
 	hex := def.Hex(e.Hex)
 	if hex == nil && (e.Op == "tile" || e.Op == "token" || e.Op == "bonus" || e.Op == "value") {
 		return fmt.Errorf("no hex %q on this map", e.Hex)
@@ -137,7 +141,7 @@ func (b *Board) Apply(def *Def, e Edit) error {
 		if e.Second {
 			stop = 1
 		}
-		if err := b.setToken(def, hex, e.Company, e.On, stop); err != nil {
+		if err := b.setToken(def, hex, e.Company, e.On, stop, fl); err != nil {
 			return err
 		}
 	case "value":
@@ -249,7 +253,7 @@ func (b *Board) stationsOn(coord string, tile Tile, stop int) []string {
 	return stations
 }
 
-func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int) error {
+func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, fl map[string]bool) error {
 	if !def.known(company) {
 		return fmt.Errorf("no company %q on this map", company)
 	}
@@ -287,8 +291,8 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int) 
 	}
 	used := len(b.stationsOn(coord, tile, stop))
 	for name, h := range def.Homes {
-		if h == coord && def.homeStop(name) == stop {
-			used++ // home stations are reserved from the start
+		if h == coord && def.homeStop(name) == stop && homeReserved(def, fl, name) {
+			used++ // floated home stations occupy a slot
 		}
 	}
 	if used >= slots {
@@ -297,6 +301,16 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int) 
 	key := cityKey(coord, stop)
 	b.Tokens[key] = append(b.Tokens[key], company)
 	return nil
+}
+
+// homeReserved reports whether a company's home station counts against its hex.
+// In 1862 a home station appears only once its company has floated; other maps
+// keep their homes reserved from the start.
+func homeReserved(def *Def, floated map[string]bool, company string) bool {
+	if !def.JointRoutes {
+		return true
+	}
+	return floated[company]
 }
 
 // SyncTurns lists the turns of the current operating round and drops

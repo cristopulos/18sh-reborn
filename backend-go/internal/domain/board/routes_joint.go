@@ -14,6 +14,7 @@ type jointRoute struct {
 	links      []link
 	hexSeq     []string
 	stopMask   hexes // every visited stop, for sharing and connectivity
+	cityMask   hexes // visited large stations (cities), for connecting runs
 	hexMask    hexes // every hex the run touches, for the house rule and subsidy
 	first      int
 	last       int
@@ -276,6 +277,9 @@ func (s *jointSolver) routeAt(trainIdx int, kind string, stops []int, links []li
 			r.towns = append(r.towns, id)
 		} else {
 			r.eligible = append(r.eligible, id)
+			if !s.net.stops[id].off {
+				r.cityMask = r.cityMask.or(s.stopMaskOf(id))
+			}
 		}
 	}
 	return r
@@ -676,7 +680,8 @@ func (s *jointSolver) evaluate(choices []*jointRoute) (jointEval, bool, bool) {
 			return ev, false, false
 		}
 	}
-	// Routes must be connected through shared stops.
+	// Routes must be connected through shared large stations (cities), even
+	// when a shared city is tokened out.
 	if len(active) > 1 {
 		seen := map[int]bool{}
 		var visit func(int)
@@ -686,7 +691,7 @@ func (s *jointSolver) evaluate(choices []*jointRoute) (jointEval, bool, bool) {
 			}
 			seen[i] = true
 			for _, j := range active {
-				if j != i && choices[i].stopMask.meets(choices[j].stopMask) {
+				if j != i && choices[i].cityMask.meets(choices[j].cityMask) {
 					visit(j)
 				}
 			}
@@ -696,70 +701,71 @@ func (s *jointSolver) evaluate(choices []*jointRoute) (jointEval, bool, bool) {
 			return ev, false, false
 		}
 	}
-	// Freight sets and their ends.
 	var freightIdx []int
 	for _, i := range active {
 		if choices[i].kind == "freight" {
 			freightIdx = append(freightIdx, i)
 		}
 	}
+	if len(freightIdx) == 0 {
+		return s.evaluateSets(choices, active, nil)
+	}
+	if len(freightIdx) == 1 {
+		return s.evaluateSets(choices, active, [][]int{{freightIdx[0]}})
+	}
+	groupings := s.freightGroupings(freightIdx, choices)
+	best := jointEval{}
+	found := false
+	for _, sets := range groupings {
+		cur, ok, timeout := s.evaluateSets(choices, active, sets)
+		if timeout {
+			return jointEval{}, false, true
+		}
+		if ok && (!found || cur.total > best.total) {
+			best = cur
+			found = true
+		}
+	}
+	if !found {
+		return ev, false, false
+	}
+	return best, true, false
+}
+
+// evaluateSets works out one complete choice of runs under a given grouping
+// of the freight routes.
+func (s *jointSolver) evaluateSets(choices []*jointRoute, active []int, sets [][]int) (jointEval, bool, bool) {
+	ev := jointEval{valid: true, routes: make([]Route, len(s.trains))}
+	for i, tr := range s.trains {
+		ev.routes[i] = Route{Train: tr.Name, Stops: []string{}, Track: []Segment{}}
+	}
+	// Freight sets and their ends.
 	freightPaid := map[int][]int{}
 	freightBonus := map[int]int{}
-	if len(freightIdx) > 0 {
-		sets := s.freightSets(freightIdx, choices)
-		nonpermSets := 0
-		var nonpermSet []int
-		for _, set := range sets {
-			hasNonperm := false
-			for _, i := range set {
-				if s.trains[i].Distance < 6 {
-					hasNonperm = true
-				}
-			}
-			if hasNonperm {
-				nonpermSets++
-				nonpermSet = set
-			}
-		}
-		if nonpermSets > 1 {
+	for _, set := range sets {
+		ends, ok := s.freightSetEnds(set, choices)
+		if !ok || len(ends) != 2 {
 			return ev, false, false
 		}
-		if nonpermSets == 1 && len(sets) > 1 {
-			allNonperm := true
-			for _, i := range nonpermSet {
-				if s.trains[i].Distance >= 6 {
-					allNonperm = false
-				}
-			}
-			if allNonperm {
-				return ev, false, false
-			}
-		}
-		for _, set := range sets {
-			ends, ok := s.freightSetEnds(set, choices)
-			if !ok {
-				return ev, false, false
-			}
-			for _, i := range set {
-				c := choices[i]
-				var paid []int
-				for _, e := range ends {
-					if (e == c.first || e == c.last) && !slices.Contains(paid, e) {
-						paid = append(paid, e)
-					}
-				}
-				freightPaid[i] = paid
-			}
-			bonus := 20
+		for _, i := range set {
+			c := choices[i]
+			var paid []int
 			for _, e := range ends {
-				if s.net.stops[e].blue {
-					bonus = 30
-					break
+				if (e == c.first || e == c.last) && !slices.Contains(paid, e) {
+					paid = append(paid, e)
 				}
 			}
-			dist := s.crowDistance(set, ends[0], ends[len(ends)-1], choices)
-			freightBonus[set[0]] = dist * bonus
+			freightPaid[i] = paid
 		}
+		bonus := 20
+		for _, e := range ends {
+			if s.net.stops[e].blue {
+				bonus = 30
+				break
+			}
+		}
+		dist := s.crowDistance(set, ends[0], ends[len(ends)-1], choices)
+		freightBonus[set[0]] = dist * bonus
 	}
 	// Fixed paid stops and M/N options.
 	var fixedMask hexes
@@ -859,22 +865,19 @@ func (s *jointSolver) evaluate(choices []*jointRoute) (jointEval, bool, bool) {
 		}
 		revenue += val
 	}
-	// Local subsidy: 10 for each hex no other local route uses.
+	// Local subsidy: 10 for each different hex visited by any local route;
+	// a hex used by two trains counts once.
 	subsidy := 0
+	var seen hexes
 	for _, i := range active {
 		if choices[i].kind != "local" {
 			continue
 		}
-		var other hexes
-		for _, j := range active {
-			if j != i && choices[j].kind == "local" {
-				other = other.or(choices[j].hexMask)
-			}
-		}
-		own := choices[i].hexMask.without(other)
+		own := choices[i].hexMask.without(seen)
 		sub := maskCount(own) * 10
 		ev.routes[i].Subsidy = sub
 		subsidy += sub
+		seen = seen.or(choices[i].hexMask)
 	}
 	ev.revenue = revenue
 	ev.subsidy = subsidy
@@ -882,108 +885,76 @@ func (s *jointSolver) evaluate(choices []*jointRoute) (jointEval, bool, bool) {
 	return ev, true, false
 }
 
-// freightSets mirrors the source's end-to-end grouping of freight routes.
-func (s *jointSolver) freightSets(freightIdx []int, choices []*jointRoute) [][]int {
-	stops := map[int][2]int{}
-	for _, i := range freightIdx {
-		c := choices[i]
-		stops[i] = [2]int{c.first, c.last}
-	}
-	order := slices.Clone(freightIdx)
-	firstRemaining := func() (int, bool) {
-		for _, i := range order {
-			if _, ok := stops[i]; ok {
-				return i, true
-			}
-		}
-		return 0, false
-	}
-	var getSetNode func(node, route int, stops map[int][2]int) []int
-	var createOneway func(visited, route int, set []int, stops map[int][2]int) []int
-	var createSet func(route int, set []int, stops map[int][2]int) []int
-	getSetNode = func(node, route int, stops map[int][2]int) []int {
-		delete(stops, route)
-		if len(stops) == 0 {
-			return nil
-		}
-		var routes []int
-		for _, i := range order {
-			if ep, ok := stops[i]; ok && (ep[0] == node || ep[1] == node) {
-				routes = append(routes, i)
-			}
-		}
-		if len(routes) == 1 {
-			return createOneway(node, routes[0], []int{routes[0]}, stops)
-		}
-		if len(routes) > 1 {
-			var branches [][]int
-			for _, r := range routes {
-				cp := map[int][2]int{}
-				for k, v := range stops {
-					cp[k] = v
+// freightGroupings lists the legal end-to-end groupings of the active freight
+// routes. Non-permanent freight trains must join into one set and must connect
+// to a permanent freight when there are other sets. Permanent freight trains
+// may also operate separately, so the search tries the joined and separate
+// groupings and takes the better one.
+func (s *jointSolver) freightGroupings(freightIdx []int, choices []*jointRoute) [][][]int {
+	var out [][][]int
+	sets := [][]int{}
+	var rec func(k int)
+	rec = func(k int) {
+		if k == len(freightIdx) {
+			if s.freightGroupingOK(sets, choices) {
+				cp := make([][]int, len(sets))
+				for i, set := range sets {
+					cp[i] = slices.Clone(set)
 				}
-				branches = append(branches, createOneway(node, r, nil, cp))
+				out = append(out, cp)
 			}
-			chosen := -1
-			for bi, b := range branches {
-				for _, r := range b {
-					if s.trains[r].Distance < 6 {
-						chosen = bi
-						break
-					}
-				}
-				if chosen >= 0 {
-					break
-				}
+			return
+		}
+		r := freightIdx[k]
+		for i := range sets {
+			sets[i] = append(sets[i], r)
+			rec(k + 1)
+			sets[i] = sets[i][:len(sets[i])-1]
+		}
+		sets = append(sets, []int{r})
+		rec(k + 1)
+		sets = sets[:len(sets)-1]
+	}
+	rec(0)
+	return out
+}
+
+func (s *jointSolver) freightGroupingOK(sets [][]int, choices []*jointRoute) bool {
+	nonpermSets := 0
+	var nonperm []int
+	for _, set := range sets {
+		ends, ok := s.freightSetEnds(set, choices)
+		if !ok || len(ends) != 2 {
+			return false
+		}
+		hasNonperm := false
+		for _, i := range set {
+			if s.trains[i].Distance < 6 {
+				hasNonperm = true
+				break
 			}
-			if chosen < 0 {
-				chosen = 0
-				for bi := range branches {
-					if len(branches[bi]) > len(branches[chosen]) {
-						chosen = bi
-					}
-				}
+		}
+		if hasNonperm {
+			nonpermSets++
+			nonperm = set
+		}
+	}
+	if nonpermSets > 1 {
+		return false
+	}
+	if nonpermSets == 1 && len(sets) > 1 {
+		allNonperm := true
+		for _, i := range nonperm {
+			if s.trains[i].Distance >= 6 {
+				allNonperm = false
+				break
 			}
-			for _, r := range branches[chosen] {
-				delete(stops, r)
-			}
-			return branches[chosen]
 		}
-		return nil
-	}
-	createOneway = func(visited, route int, set []int, stops map[int][2]int) []int {
-		set = append(set, route)
-		ep := stops[route]
-		if ep[0] != visited {
-			set = append(set, getSetNode(ep[0], route, stops)...)
-		}
-		if ep[1] != visited {
-			set = append(set, getSetNode(ep[1], route, stops)...)
-		}
-		return compactRoutes(set)
-	}
-	createSet = func(route int, set []int, stops map[int][2]int) []int {
-		set = append(set, route)
-		ep := stops[route]
-		set = append(set, getSetNode(ep[0], route, stops)...)
-		set = append(set, getSetNode(ep[1], route, stops)...)
-		return compactRoutes(set)
-	}
-	var sets [][]int
-	for _, i := range order {
-		if s.trains[i].Distance < 6 {
-			sets = append(sets, createSet(i, nil, stops))
-			break
+		if allNonperm {
+			return false
 		}
 	}
-	for {
-		next, ok := firstRemaining()
-		if !ok {
-			break
-		}
-		sets = append(sets, createSet(next, nil, stops))
-	}
-	return sets
+	return true
 }
 
 func compactRoutes(in []int) []int {

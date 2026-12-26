@@ -186,7 +186,7 @@ func moreBoard(r *rand.Rand, def *Def, company string, colors []string, n int, b
 		if stops[slot].Kind != "city" || len(companies) == 0 {
 			continue
 		}
-		_ = b.setToken(def, hex, companies[r.Intn(len(companies))], true, slot)
+		_ = b.setToken(def, hex, companies[r.Intn(len(companies))], true, slot, nil)
 	}
 	if bonuses {
 		for i := range def.Hexes {

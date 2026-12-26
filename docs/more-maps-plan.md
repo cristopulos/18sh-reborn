@@ -106,17 +106,20 @@ each hex only once in every game. Data is generated from the MIT-licensed
 
   A company may have 3 trains of each kind in phases A–D, 2 of each kind in
   E–F, and 3 trains in total from G. Warranties never change revenue, only
-  rust timing: a starred train that reaches its rust phase runs once more
-  ("last run") and is removed by hand, as in the other maps.
+  rust timing. Warranty tokens are not counted: every train that would rust
+  stays after its rust phase as "last run" and is removed by hand, and trains
+  without a warranty are removed the same way.
 - **Route rules** (source `game.rb` 1213–1718). Routes of one company may
   share track and stops; each stop or offboard group pays once per company
   across all routes. Every route contains one of the company's stations, at
   least one route contains the home station, and all routes join through
-  shared stops. A route uses each hex once, may not start or end in a town,
-  may not use two red offboards or two ports, and a local route may not use an
-  offboard. London offboards need the company's London rail-link switch. A
-  route may not pass through a full city that does not hold one of the
-  company's stations; it may end there.
+  shared large stations (cities, even if tokened out); shared offboards, ports
+  and towns do not join them. A route uses each hex once, may not start or end
+  in a town, may not use two red offboards or two ports, and a local route may
+  not use an offboard. London offboards need the company's London rail-link
+  switch. A route may not pass through a full city that does not hold one of
+  the company's stations; it may end there. A home station of a company that
+  has not floated does not reserve its slot; once floated it occupies one.
 - **Freight.** The number is the maximum route distance in hexes. Freight routes
   join end to end into sets; only the two terminal stops of a set earn revenue,
   plus a crow-flies hex-distance bonus: ×20, or ×30 when either end is a port.
@@ -124,9 +127,11 @@ each hex only once in every game. Data is generated from the MIT-licensed
   starts and ends in is not between its ends. The bonus credits
   the set's first train. Non-permanent freights (distance under 6: 1F, 2F, 3F,
   5F) must all be in one set, and that set must contain a permanent freight
-  unless it is the company's only set.
-- **Local subsidy.** 10 per route hex not shared with another of the company's
-  local routes, paid to the treasury, never distributed.
+  unless it is the company's only set. Two or more permanent freights (F6–F9)
+  may also operate separately; the search takes the better of joined and
+  separate groupings.
+- **Local subsidy.** 10 for each different hex visited by the company's local
+  trains, counting a shared hex once, paid to the treasury, never distributed.
 - **Express and local payment.** Express pays cities and offboards; local pays
   cities and towns. Trains with two numbers (`2/3`, `4/5`, `5/6`) visit up to
   the larger number of stops and are paid for the best smaller number, with

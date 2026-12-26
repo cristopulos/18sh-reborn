@@ -249,8 +249,10 @@
       (company) => def!.homes[company] === coord && (def!.homeStop?.[company] ?? 0) === slot
     );
     const tokens = [...(board.tokens[coord] ?? []), ...suffix];
-    // A company that is not running keeps its reserved slot only while nobody else is on it.
-    const shown = homes.filter((name) => game?.companies[name]?.floated || !tokens.length || (tile.slots ?? 1) > tokens.length);
+    // An unfloated 1862 home does not reserve a slot, so it is only a hint while the city is empty.
+    const shown = homes.filter(
+      (name) => game?.companies[name]?.floated || !tokens.length || (!def!.jointRoutes && (tile.slots ?? 1) > tokens.length)
+    );
     return [
       ...shown.map((name) => ({ name, ...colors(name), faded: !game?.companies[name]?.floated })),
       ...tokens.map((name) => ({ name, ...colors(name) })),

@@ -80,7 +80,11 @@ func (c *Client) handleMap(raw json.RawMessage, editing bool) {
 			err = checkCompany(def, state, edit)
 		}
 		if err == nil {
-			err = b.Apply(def, edit)
+			floated := map[string]bool{}
+			for name, company := range state.Companies {
+				floated[name] = company.Floated
+			}
+			err = b.Apply(def, edit, floated)
 		}
 		if err != nil {
 			reply("map_error", err.Error())

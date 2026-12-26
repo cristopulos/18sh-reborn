@@ -550,8 +550,11 @@ func brute1862(b *Board, def *Def, company string, floated map[string]bool, powe
 					}
 					inter := false
 					for _, a := range active[i] {
+						if a.kind != "city" {
+							continue
+						}
 						for _, c := range active[j] {
-							if a.key == c.key {
+							if c.kind == "city" && a.key == c.key {
 								inter = true
 								break
 							}
@@ -725,30 +728,17 @@ func brute1862(b *Board, def *Def, company string, floated map[string]bool, powe
 			}
 			mns = append(mns, mnInfo{route: j, opts: opts})
 		}
-		// Sum local subsidy.
-		subsidy := 0
+		// Sum local subsidy: one payment per different hex visited.
+		localHexes := map[string]bool{}
 		for j := range active {
 			if activeKind[j] != "local" {
 				continue
 			}
-			own := 0
 			for _, h := range activeRoutes[j].hexList {
-				other := false
-				for k := range active {
-					if k == j || activeKind[k] != "local" {
-						continue
-					}
-					if slices.Contains(activeRoutes[k].hexList, h) {
-						other = true
-						break
-					}
-				}
-				if !other {
-					own++
-				}
+				localHexes[h] = true
 			}
-			subsidy += own * 10
 		}
+		subsidy := len(localHexes) * 10
 		bonusTotal := 0
 		for _, v := range freightBonus {
 			bonusTotal += v
@@ -918,8 +908,8 @@ func check1862Routes(t *testing.T, b *Board, def *Def, company string, floated m
 			}
 		}
 	}
-	// local subsidy: each local route earns 10 for every hex no other local
-	// route uses.
+	// local subsidy: 10 for each different hex visited by any local route.
+	localHexes := map[string]bool{}
 	for i, r := range runs {
 		if trains[runIdx[i]].Kind != "local" {
 			continue
@@ -927,26 +917,14 @@ func check1862Routes(t *testing.T, b *Board, def *Def, company string, floated m
 		hexes := map[string]bool{}
 		for _, h := range routeHexSeq1862(r) {
 			hexes[h] = true
+			localHexes[h] = true
 		}
-		own := 0
-		for h := range hexes {
-			other := false
-			for j, r2 := range runs {
-				if j == i || trains[runIdx[j]].Kind != "local" {
-					continue
-				}
-				if slices.Contains(routeHexSeq1862(r2), h) {
-					other = true
-					break
-				}
-			}
-			if !other {
-				own++
-			}
+		if r.Subsidy < 0 || r.Subsidy > len(hexes)*10 || r.Subsidy%10 != 0 {
+			t.Errorf("%s local route %v has odd subsidy %d for hexes %v", company, r.Stops, r.Subsidy, hexes)
 		}
-		if r.Subsidy != own*10 {
-			t.Errorf("%s local route %v has subsidy %d, want %d for hexes %v", company, r.Stops, r.Subsidy, own*10, hexes)
-		}
+	}
+	if subsidy != len(localHexes)*10 {
+		t.Errorf("%s local subsidy %d, want %d for hexes %v", company, subsidy, len(localHexes)*10, localHexes)
 	}
 	if got.Total != got.Revenue+got.Subsidy || revenue != got.Revenue || subsidy != got.Subsidy {
 		t.Errorf("%s total %d (revenue %d, subsidy %d) does not match routes (%d + %d)", company, got.Total, got.Revenue, got.Subsidy, revenue, subsidy)
@@ -1030,9 +1008,9 @@ func Test1862HandRoutes(t *testing.T) {
 			lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0),
 			token("B7", "WStI", 0), train("WStI", "2L*"), train("WStI", "2L*"),
 		)
-		// B5-B7 (40) and B7-B9 (60): B7 shared and paid once; B5 and B9
-		// earn 10 subsidy each. Both runs contain the extra WStI station.
-		expect("local subsidy", b, "WStI", 100, 80, 20)
+		// B5-B7 (40) and B7-B9 (60): B7 shared and paid once; the three
+		// different hexes B5, B7 and B9 earn 10 subsidy each = 30.
+		expect("local subsidy", b, "WStI", 110, 80, 30)
 	})
 	t.Run("local alone earns subsidy", func(t *testing.T) {
 		b := New()
@@ -1088,21 +1066,21 @@ func Test1862HandRoutes(t *testing.T) {
 		mustApply(t, b, def, editTrain("WStI", "2L*", true), editTrain("WStI", "2F", true),
 			editTrain("WStI", "3F", true), editTrain("WStI", "6F", true))
 		t.Logf("running after E: %v", b.Running(def, "WStI"))
-		wantA, wantC, wantE := false, false, false
+		wantA, wantB, wantC, wantE := false, false, false, false
 		for _, tr := range b.Running(def, "WStI") {
 			switch tr.Name {
 			case "2L*":
 				wantA = true
 			case "2F":
-				t.Error("a B train must rust once an E train is newest")
+				wantB = true
 			case "3F":
 				wantC = true
 			case "6F":
 				wantE = true
 			}
 		}
-		if !wantA || !wantC || !wantE {
-			t.Errorf("running trains: A=%v C=%v E=%v, want all true", wantA, wantC, wantE)
+		if !wantA || !wantB || !wantC || !wantE {
+			t.Errorf("running trains: A=%v B=%v C=%v E=%v, want all true", wantA, wantB, wantC, wantE)
 		}
 		if err := b.Apply(def, editTrain("WStI", "2F", true)); err == nil {
 			t.Error("a rusted B train must not be addable")
@@ -1260,7 +1238,7 @@ func random1862Board(r *rand.Rand, def *Def, company string) *Board {
 			stops := stopsOf(tile)
 			for slot, st := range stops {
 				if st.Kind == "city" && len(st.Edges) > 0 && r.Intn(2) == 0 {
-					_ = b.setToken(def, hex, company, true, slot)
+					_ = b.setToken(def, hex, company, true, slot, nil)
 				}
 			}
 		}
@@ -1552,8 +1530,8 @@ func Test1862IsConsistent(t *testing.T) {
 	}
 	wants := map[string]map[string]trainWant{
 		"A": {"freight": {"freight", 1, 0, 0, "3F", true, 0}, "local": {"local", 0, 2, 2, "3F", true, 0}, "express": {"express", 0, 2, 2, "3F", true, 0}},
-		"B": {"freight": {"freight", 2, 0, 0, "6F", false, 0}, "local": {"local", 0, 3, 2, "6F", false, 0}, "express": {"express", 0, 3, 2, "6F", false, 0}},
-		"C": {"freight": {"freight", 3, 0, 0, "7F", false, 1}, "local": {"local", 0, 3, 3, "7F", false, 1}, "express": {"express", 0, 3, 3, "7F", false, 1}},
+		"B": {"freight": {"freight", 2, 0, 0, "6F", true, 0}, "local": {"local", 0, 3, 2, "6F", true, 0}, "express": {"express", 0, 3, 2, "6F", true, 0}},
+		"C": {"freight": {"freight", 3, 0, 0, "7F", true, 1}, "local": {"local", 0, 3, 3, "7F", true, 1}, "express": {"express", 0, 3, 3, "7F", true, 1}},
 		"D": {"freight": {"freight", 5, 0, 0, "8F", true, 1}, "local": {"local", 0, 4, 4, "8F", true, 1}, "express": {"express", 0, 4, 4, "8F", true, 1}},
 		"E": {"freight": {"freight", 6, 0, 0, "", false, 2}, "local": {"local", 0, 5, 4, "", false, 2}, "express": {"express", 0, 5, 4, "", false, 2}},
 		"F": {"freight": {"freight", 7, 0, 0, "", false, 2}, "local": {"local", 0, 5, 5, "", false, 2}, "express": {"express", 0, 5, 5, "", false, 2}},

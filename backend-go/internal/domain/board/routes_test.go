@@ -75,7 +75,7 @@ func randomBoard(r *rand.Rand, def *Def, colors []string, stations int) *Board {
 	for range stations {
 		hex := &def.Hexes[r.Intn(len(def.Hexes))]
 		if hex.Tile.Kind == "city" && len(companies) > 0 {
-			_ = b.setToken(def, hex, companies[r.Intn(len(companies))], true, 0)
+			_ = b.setToken(def, hex, companies[r.Intn(len(companies))], true, 0, nil)
 		}
 	}
 	return b

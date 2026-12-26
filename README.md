@@ -606,15 +606,22 @@ the TUI's `undo`.
   Felixstowe are closed.
 - **Best routes** handles the 24 A–H Freight/Local/Express trains. Routes of
   one company may share track and stops, every stop or offboard group pays once
-  per company, all routes join through shared stops and at least one includes
-  the home station. A route may not end in a town, use two red offboards or two
-  ports; local routes use no offboard. Freight trains count hexes, join into
-  end-to-end sets and earn their two terminal stops plus a crow-flies bonus
-  (×20, or ×30 with a port end). Local routes earn 10 per hex not shared with
-  another local route. The **LONDON** switch is the London rail link needed for
+  per company, all routes join through shared large stations (cities, even
+  when tokened out; shared offboards, ports and towns do not join them) and at
+  least one includes the home station. A route may not end in a town, use two
+  red offboards or two ports; local routes use no offboard. Freight trains count
+  hexes, join into end-to-end sets and earn their two terminal stops plus a
+  crow-flies bonus (×20, or ×30 with a port end). Two or more permanent freight
+  trains (F6–F9) may run separately, and the search takes the better of joined
+  and separate; non-permanent freight trains still join. Local routes earn 10
+  for each different hex visited by the company's local trains, counting a
+  shared hex once. The **LONDON** switch is the London rail link needed for
   London offboards. Permits are not entered: any train added may run. The panel
-  shows revenue and the treasury subsidy separately. Warranties keep a starred
-  train after rusting as "last run" until removed.
+  shows revenue and the treasury subsidy separately. A home station of a
+  company that has not floated does not reserve its slot; once floated it
+  occupies one. Warranty tokens are not counted, so every train that would rust
+  stays as "last run" until removed by hand, and trains without a warranty are
+  removed the same way.
 - The joint search stops after five seconds and says so when a better
   combination may exist.
 
