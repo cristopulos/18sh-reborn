@@ -1218,6 +1218,7 @@ func Profile1849() RulesProfile {
 			PoolDropOnce:               true,
 			NoHalfDividend:             true,
 			NoSaleBeforeOperated:       true,
+			NoRebuySameSR:              true, // 9.3: sold this SR → no buying back until next SR
 			PoolShareLimitPercent:      50,
 			MinPar:                     68,
 			MaxPar:                     216,

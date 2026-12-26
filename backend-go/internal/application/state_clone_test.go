@@ -66,6 +66,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.MarketClock = 77
 	s.Phase = "6H"
 	s.Options = map[string]bool{"bonds": true, "electric": false}
+	s.ETokenSold = 2
 	s.StartOrder = []string{"AFG", "ATA"}
 	s.BankBroken = true
 	s.LNERFormed = true
@@ -225,6 +226,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.MarketLayout.Rows[0][0].Value = -1
 	clone.Companies["PRR"].Tokens = -1
 	clone.LNERFormed = false
+	clone.ETokenSold = 0
 
 	if original.Players["ALICE"].Cash != 1234 ||
 		original.Log[0].Effects[0] != "PRR.cash +250" ||
@@ -242,6 +244,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 		original.Companies["PRR"].Tokens != 3 ||
 		original.Companies["PRR"].OriginalPar != 68 ||
 		original.LNERFormed != true ||
+		original.ETokenSold != 2 ||
 		original.CertCounts["ALICE"] != 6 ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||

@@ -1424,12 +1424,16 @@ func (gs *GameService) computeScores() map[string]int {
 				if gs.rules().Chartered.Enabled && comp.Trainless {
 					value = game.EffectivePrice1862(comp.Value, true)
 				}
-				worth += share.Count * value
-				// 1849: an outstanding bond takes 100 per share off each
-				// holder's worth.
+				// 1849 rules v6 14.2: each share of a corporation with an
+				// outstanding bond is worth L.100 less than the market value,
+				// to a minimum of L.0 per share.
 				if bondRules.Enabled && comp.Loans > 0 && bondRules.LiabilityPerShare > 0 {
-					worth -= share.Count * comp.Loans * bondRules.LiabilityPerShare
+					value -= comp.Loans * bondRules.LiabilityPerShare
+					if value < 0 {
+						value = 0
+					}
 				}
+				worth += share.Count * value
 			}
 		}
 		for _, short := range gs.state.Shorts {
@@ -1441,7 +1445,9 @@ func (gs *GameService) computeScores() map[string]int {
 			}
 		}
 		for _, private := range gs.state.Privates {
-			if private.Owner == name && !private.Closed && !gs.rules().MAEnabled {
+			// 1849 rules v6 section 13 scores only money and corporation
+			// stock: open privates do not count.
+			if private.Owner == name && !private.Closed && !gs.rules().MAEnabled && !gs.rules().LastCertificate {
 				// The 1846 minors (Michigan Southern, Big 4) score at their list
 				// price, recorded as Treasury (60 and 40), not the draft face
 				// value (140 and 100).
@@ -1451,6 +1457,11 @@ func (gs *GameService) computeScores() map[string]int {
 					worth += private.FaceValue
 				}
 			}
+		}
+		// 1849 rules v6 section 13: the L.750 rescue penalty lowers the total
+		// to a minimum of L.0.
+		if gs.rules().LastCertificate && worth < 0 {
+			worth = 0
 		}
 		scores[name] = worth
 	}
@@ -1646,10 +1657,6 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		gs.state.Round = game.RoundSR
 		gs.state.RoundNumber++
 		gs.state.ORNumber = 1
-		if gs.rules().Market.PreserveSaleOrder {
-			gs.snapshotSaleOrder1849()
-		}
-
 		// H8b: every stock round starts with the bank closing its shorts
 		// (engine g_1817#stock_round → #close_bank_shorts).
 		shortsEffects := gs.closeBankShorts()

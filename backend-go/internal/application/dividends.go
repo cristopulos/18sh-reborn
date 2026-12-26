@@ -48,6 +48,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	if comp.Cash < totalAmount {
 		return game.NewResult(false, fmt.Sprintf("%s has $%d but dividends would cost $%d", company, comp.Cash, totalAmount), false)
 	}
+	if reserve := gs.bondInterestReserve1849(comp); comp.Cash-totalAmount < reserve {
+		return game.NewResult(false, fmt.Sprintf("%s must keep $%d for its bond interest this turn", company, reserve), false)
+	}
 
 	if isHalf {
 		gs.markRevenueDecision(company)

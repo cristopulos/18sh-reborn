@@ -42,7 +42,9 @@ Status: built
   on the other grids.
 - Dividend total at least the share price: 1 right. A lower dividend above
   zero: no move. Nothing paid: 1 left. There is no half dividend.
-- Each 10% sold: 1 down.
+- Each 10% sold: 1 down. When one player sells several companies in one turn
+  and they land on the same cell, they keep their pre-turn operating order and
+  follow the unmoved companies there.
 - End of a stock round, companies in operating order: 1 up if players hold all
   ten shares; 1 down (once, not per share) if the pool holds any.
 - A company whose price reaches 0 closes.
@@ -94,12 +96,15 @@ effects of skipped phases also apply). The tracker does not know the trains.
 - `lastcert ATA ALICE` moves the last certificate to another holder with enough
   shares, for the cases where players may choose.
 - Holding limit 60%, pool limit 50%. No sale before the company has operated.
+- A player who sold a certificate of a company may not buy stock of that
+  company until the next stock round (9.3).
 - No short selling.
 
 ## Company turns
 
 - `done` without a revenue command counts as a run of zero: 1 left.
-- Operating rounds per set: 4H 1, 6H and 8H 2, from 10H 3.
+- Operating rounds per set: 4H 1, 6H and 8H 2, from 10H 3. A phase change
+  takes effect after the next stock round.
 - From its second operating turn a company may once per turn either
   `ATA issue 2` (sell own shares to the pool at the current price, then 1 down
   per share; the pool may hold five) or `ATA redeem 1` (buy one certificate back
@@ -115,20 +120,30 @@ effects of skipped phases also apply). The tracker does not know the trains.
 - `bankrupt ATA`: all cash of its president goes to the company and it closes.
   The players sell what they can before this, with the usual commands. A
   president left without shares may use `ALICE rescue`: 500 from the bank and
-  750 off the final score. Otherwise they are out.
+  750 off the final score, down to a minimum final total of 0. Otherwise they
+  are out.
+- Scoring counts money and corporation stock only, so open privates do not
+  count (13).
 
 ## Options, per game
 
 `option <name> on|off`, before the first par; saved with the game; undoable.
 
 - `bonds`: from 8H each company may issue one bond of 500 (`ATA loan 1`): 1
-  left. `ATA repay 1`: 500, 1 right. Not both in one turn. Interest of 50 per
-  operating round is due when the company's turn ends, also in the turn the
-  bond is repaid, but not in the turn it is issued. If the company is short, the president pays the rest. A bond takes
-  100 per share off each holder's worth.
+  left. `ATA repay 1`: 1 right, needs 500 plus the 50 interest due this turn
+  (interest is paid before the bond is repaid). Not both in one turn. Interest
+  of 50 per operating round is due when the company's turn ends, also in the
+  turn the bond is repaid, but not in the turn it is issued. If the company is
+  short, the president pays the rest. A bond takes 100 per share off each
+  holder's worth, to a minimum of 0 per share. If a company with an outstanding
+  bond closes (`close`, `bankrupt` or price 0), the bond is repaid immediately
+  from the treasury first and then from the president's cash; a shortfall is
+  reported with the amount to raise and the `PLAYER cash -N` command to record
+  the payment.
 - `tokens`: from 6H `ATA buys token SFA 100` pays SFA 100 (once per turn). SFA
   must have started and have a president.
 - `electric`: needs `bonds` and `tokens`. From 12H `ATA etoken` buys an E-token,
   one per company: 1100 in phase 12H or 800 in 16H for the first one sold, then
-  800 or 550.
+  800 or 550. The first sale is permanent, six E-tokens are sold in all, and a
+  closed company's token does not return to the supply.
 - `fivecorps`: 4 players use five companies. `lateift`: see above.

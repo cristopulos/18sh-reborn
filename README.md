@@ -279,9 +279,11 @@ Acquisitions and liquidations are recorded directly with `acquire`,
 - `order` must name every player exactly once.
 - `end_game` scores cash plus share value, minus short liability, plus the face
   value of open privates (in 1846, Michigan Southern and Big 4 score at their
-  $60 and $40 list prices); 1849 also subtracts $100 per share for an outstanding
-  bond and $750 for a rescue, and 1862 values trainless shares at half price.
-  After the game only `undo` works.
+  $60 and $40 list prices; 1849 open privates do not count). 1849 also lowers
+  each share of a company with an outstanding bond by L.100 to a minimum of
+  L.0 per share, and subtracts L.750 for a rescue down to a minimum total of
+  L.0. 1862 values trainless shares at half price. After the game only `undo`
+  works.
 - `undo` also removes the command from the history. It covers the last 200
   commands of the session and is not saved with the game.
 
@@ -324,7 +326,7 @@ companies named in the palette get their official colour.
 | **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players. | AR, IR, SR, KO, TR, KU, UR |
 | **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
 | **18Mex** | The only tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
-| **1849** | Market grid in L. Par L.68/L.100, L.144 from 6H and L.216 from 10H. 10 shares, incremental capitalization, float at 20%, 20% president certificate and a 20% last certificate. Privates, phase tracker (4H–16H), company start order, share issues and redemptions, bonds, station-token sales, E-tokens, bankruptcy and rescue. No half dividend, loans or shorts. | AFG, ATA, CTL, IFT, RCS, SFA |
+| **1849** | Market grid in L. Par L.68/L.100, L.144 from 6H and L.216 from 10H. 10 shares, incremental capitalization, float at 20%, 20% president certificate and a 20% last certificate. No rebuy of a company sold in the same stock round. Privates, phase tracker (4H–16H), company start order, share issues and redemptions, bonds, station-token sales, E-tokens, bankruptcy and rescue. No half dividend, loans or shorts. | AFG, ATA, CTL, IFT, RCS, SFA |
 | **1862** | Zigzag single-row market in £. Chartered (`p` cells, Parliament bid) and unchartered (`r`/`p` cells) 10-share corporations with a 30% director certificate, float at 50%, token choice, treasury and chartered IPO channels, Hudson manoeuvre, trainless toggle, refinancing, mergers and acquisitions, LNER and bankruptcy. No half dividend, loans or shorts; no privates. | LH, NB, WVR, YN, LE, ESR, LD, ECR, EUR, ENR, FDR, NGC, EH, WSTI, NS, IB, NE, WF, WNR, SVR |
 
 Six variants run a rules engine with a stock market model: prices, par, floats,
@@ -392,8 +394,8 @@ Only players, corporations and the bank hold shares.
 | `CO buy PRIVATE PRICE` | Company buys a player's private for 1 to 2× its value (6H–12H; not RSA) | `ATA buy SCE 30` |
 | `CO buys token CO PRICE` | Record a station-token payment (tokens option, from 6H, once per turn) | `ATA buys token SFA 100` |
 | `CO issue n` / `CO redeem n` | From the second operating turn, once per turn: sell treasury shares to the pool or redeem one certificate | `ATA issue 2` |
-| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H); not both per turn; L.50 interest is due on `done` | `ATA loan 1` |
-| `CO etoken` | Buy an E-token (electric, bonds and tokens options, from 12H): L.1100/L.800 first, L.800/L.550 later | `ATA etoken` |
+| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H); not both per turn; L.50 interest is due each turn before the bond, so repaying needs L.550 and `done` then charges the L.50 interest; closing a bonded company repays it from the treasury then the president's cash | `ATA loan 1` |
+| `CO etoken` | Buy an E-token (electric, bonds and tokens options, from 12H): L.1100/L.800 first, L.800/L.550 later; six in all, and closing the owner does not reset the first price | `ATA etoken` |
 | `lastcert CO HOLDER` | Move the last certificate to a player, POOL or the company | `lastcert ATA ALICE` |
 | `bankrupt CO` / `PLAYER rescue` | Transfer the president's cash and close the company; a shareless president may rescue | `bankrupt ATA` |
 | `close NAME` | Close the RSA private or a company (void certificates, move the company to the end of the start order) | `close RSA` |
@@ -402,13 +404,19 @@ Only players, corporations and the bank hold shares.
 order, buys the 20% president certificate, floats the company at 20% and
 deducts its token fee. With the open RSA and no company started, only the RSA
 owner may start the first company and the bank pays 2 × par. Buying enforces
-the 60% holding limit and the last-certificate purchase rules; selling enforces
+the 60% holding limit, the last-certificate purchase rules and the no-rebuy
+rule (a player who sold a company may not buy it until the next stock round);
+selling enforces
 the 50% pool limit, the operated rule and the 20% certificate rules; a
 presidency change swaps two shares for the president's certificate. Dividends
 move one cell right when the total is at least the share price, stay put for a
 lower positive dividend and move one left for nothing paid; each share sold
-moves the price one cell down; at the end of a stock round a fully held company
-moves one up and any pool shares move it one down once. `done` without revenue
+moves the price one cell down, and several companies sold by one player in one
+turn keep their pre-turn stack order when they land on the same cell; at the
+end of a stock round a fully held company
+moves one up and any pool shares move it one down once. Closing a company with
+an outstanding bond repays it from the treasury then the president's cash (a
+shortfall is reported with the `cash -` command to record the rest). `done` without revenue
 withholds $0 and moves one left; bond interest is settled on `done` (the
 president covers a shortfall; `done` is refused if neither can pay). A price on
 0 closes the company, a company at 377 ends the game when it next finishes
@@ -591,8 +599,9 @@ the TUI's `undo`.
   gauge may change only at a city or town. The E-train has no limit, cannot use
   narrow gauge, and doubles B14, C5, H12 and M13. R6H doubles normal gauge
   instead of narrow.
-- All cities and towns passed are paid. A route that uses a port needs two
-  other stops, and a port ends a route. Ports are the blue offboard hexes.
+- All cities and towns passed are paid. A route needs at least two cities, or
+  one city and one town (ports do not count for this rule), and a port ends a
+  route. Ports are the blue offboard hexes.
 - Gray places at C1, E1, M9 and C15 follow the phase listed on the map.
   Mediterranean shipping (CNM) is a company bonus of +20 on one port.
 - Once a 12H is newest the **Messina earthquake** button resets Messina to its

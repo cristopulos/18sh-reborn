@@ -61,7 +61,8 @@ each hex only once in every game. Data is generated from the MIT-licensed
   16H; R6H counts normal gauge double instead; E has no limit, runs only on
   normal and dual gauge and doubles B14, C5, H12 and M13.
 - All towns and cities passed are paid.
-- A route with a port needs two other stops. A port ends a route.
+- A route needs at least two cities, or one city and one town (ports do not
+  count for this rule). A port ends a route.
 - Gray places C1, E1, M9 and C15 follow the phase table (4H and 6H, 8H and 10H,
   12H and later).
 - Mediterranean shipping (CNM): +20 at one port for one company: a company bonus.
