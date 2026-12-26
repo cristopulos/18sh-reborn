@@ -32,6 +32,7 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	// Half dividends are split per the variant (1846 and 18USA have their own
 	// retained formulas) or the stored rounding method for the other variants.
 	companyShare, shareAmount := gs.splitHalfDividend(totalAmount, comp.ShareSize)
+	separate := gs.rules().Market.IPOSeparate
 
 	// T6: dividends are capped by the treasury. The dominant 18xx convention
 	// for an unaffordable payout is a rules violation, not a silent clamp —
@@ -43,9 +44,15 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 
 	if isHalf {
 		half := gs.distributeDividends(company, shareAmount, true)
-		// F2: the company funds only what leaves it — the kept half and any
-		// treasury cut stay in the treasury.
-		comp.AdjustCash(-half.playerCost)
+		// Treasury-funded dividend: the company pays the distributed part.
+		// Non-separate profiles debit only what leaves it; separate-IPO
+		// profiles debit the whole distributed part (the IPO portion goes to
+		// the bank; the pool cut was credited by distributeDividends).
+		if separate {
+			comp.AdjustCash(-shareAmount)
+		} else {
+			comp.AdjustCash(-half.playerCost)
+		}
 		perShare = shareAmount / comp.ShareSize
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, half.details...)
@@ -60,7 +67,11 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 
 	perShare = totalAmount / comp.ShareSize
 	full := gs.distributeDividends(company, totalAmount, true)
-	comp.AdjustCash(-full.playerCost)
+	if separate {
+		comp.AdjustCash(-totalAmount)
+	} else {
+		comp.AdjustCash(-full.playerCost)
+	}
 	details = full.details
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
@@ -115,7 +126,8 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		// Full dividend: the revenue enters the company cash and the holders
 		// are paid out of it (bank-funded — the company nets zero plus its
 		// own treasury cut, engine step/dividend.rb with :incremental
-		// capitalization).
+		// capitalization). For separate-IPO variants distributeDividends
+		// credits only the pool cut; the IPO portion stays in the bank.
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(amount)  // Company earns revenue
@@ -203,21 +215,37 @@ type dividendSplit struct {
 func (gs *GameService) distributeDividends(company string, totalAmount int, payTreasury bool) dividendSplit {
 	comp := gs.state.Companies[company]
 	perShare := totalAmount / comp.ShareSize
+	separate := gs.rules().Market.IPOSeparate
 	split := dividendSplit{}
 
 	for _, share := range gs.state.Shares {
 		if share.Company != company || share.Count <= 0 {
 			continue
 		}
-		// F2 (audit 2026-11-29): treasury shares are paid to the company
-		// itself (incremental capitalization: the corporation is a payee,
-		// engine step/dividend.rb#dividends_for_entity) — not a double-dip,
-		// because the caller debits only what actually leaves the company.
-		// The 1846 half-pay retained formula replaces this cut (`payTreasury`
-		// false): retention there is floor(revenue/2/size)×size, not the
-		// treasury share count.
-		if share.Owner == company && !payTreasury {
-			continue
+		if separate {
+			// 1830/1889: IPO shares pay nothing; bank-pool shares pay the
+			// corporation's treasury.
+			switch share.Owner {
+			case company:
+				continue
+			case game.PoolOwner:
+				payment := perShare * share.Count
+				comp.AdjustCash(payment)
+				split.details = append(split.details, formatPayment(company, payment))
+				split.treasuryCut += payment
+				continue
+			}
+		} else {
+			// F2 (audit 2026-11-29): treasury shares are paid to the company
+			// itself (incremental capitalization: the corporation is a payee,
+			// engine step/dividend.rb#dividends_for_entity) — not a double-dip,
+			// because the caller debits only what actually leaves the company.
+			// The 1846 half-pay retained formula replaces this cut (`payTreasury`
+			// false): retention there is floor(revenue/2/size)×size, not the
+			// treasury share count.
+			if share.Owner == company && !payTreasury {
+				continue
+			}
 		}
 		payment := perShare * share.Count
 		if line, ok := gs.payoutOwner(share.Owner, payment); ok {

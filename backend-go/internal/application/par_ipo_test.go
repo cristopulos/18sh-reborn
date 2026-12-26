@@ -262,8 +262,11 @@ func Test1830ParBuysPresidentCertAndFloatsAt60(t *testing.T) {
 		PlayerShares("ALICE", "PRR", 4).
 		PlayerCash("ALICE", 3000-4*90).
 		PlayerCash("BOB", 3000-2*90)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 4 {
-		t.Errorf("after the float: want 4 unsold shares passed to the bank pool, got %d", pool)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 4 {
+		t.Errorf("after the float: want 4 company-held IPO shares, got %d", held)
+	}
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Errorf("after the float: bank pool must be empty, got %d", pool)
 	}
 }
 

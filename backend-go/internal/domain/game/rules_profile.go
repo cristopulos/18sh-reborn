@@ -73,8 +73,8 @@ const (
 	IPOSourceNone IPOSourceKind = ""
 	// IPOSourceEscrow: the printed IPO escrow (1830, 1889). Pre-float the
 	// company itself possesses the unissued shares; payments accumulate in
-	// escrow and release at the float, when the remaining shares pass to the
-	// bank pool.
+	// escrow and release at the float. With IPOSeparate the remaining shares
+	// stay in the initial offering, distinct from the bank pool.
 	IPOSourceEscrow IPOSourceKind = "escrow"
 	// IPOSourceTreasury: the corporation's own treasury, capitalized at par
 	// on every sale (1846, 18USA). The company possesses its unissued shares.
@@ -100,6 +100,11 @@ type MarketRules struct {
 	// IPO purchase capitalizes the company. It replaces the market-type and
 	// layout checks in the buy / initial-issue paths.
 	IPOSource IPOSourceKind `json:"ipoSource,omitempty"`
+	// IPOSeparate keeps the initial offering under the company after the
+	// float, distinct from the bank pool (1830, 1889). IPO shares pay no
+	// dividends, cost par and pay the bank after the float; pool shares pay
+	// dividends to the treasury.
+	IPOSeparate bool `json:"ipoSeparate,omitempty"`
 
 	// DividendRule selects the payout→price movement strategy.
 	DividendRule DividendRule `json:"dividendRule,omitempty"`
@@ -129,6 +134,10 @@ type MarketRules struct {
 	PresidentSellAnytime  bool `json:"presidentSellAnytime,omitempty"`
 	OthersRequireOperated bool `json:"othersRequireOperated,omitempty"`
 	PoolShareLimitPercent int  `json:"poolShareLimitPercent,omitempty"`
+	// PresidentSaleNeedsSuccessor forbids a president from selling below the
+	// president's certificate unless another solvent player holds the
+	// certificate and can take over (1830, 1889).
+	PresidentSaleNeedsSuccessor bool `json:"presidentSaleNeedsSuccessor,omitempty"`
 
 	// Par constraints. MinPar/MaxPar bound a continuous par range; ParPrices
 	// lists the discrete par values of a variant that only allows a menu.
@@ -761,24 +770,26 @@ func Profile1830() RulesProfile {
 	return withPalette(RulesProfile{
 		Variant: "1830",
 		Market: MarketRules{
-			Type:                  MarketGrid,
-			Layout:                "1830-grid",
-			IPOSource:             IPOSourceEscrow,
-			DividendRule:          DividendRuleSimpleUp,
-			WithholdSpaces:        1,
-			SaleMode:              SaleModePerShare, // 1 row down per share sold
-			SaleDropPerShare:      1,
-			SaleDropPerBlock:      0,
-			EndOfSRSoldOutSpaces:  1,
-			SoldOutDirection:      MoveUp,
-			PoolShareDropSpaces:   0, // 1830: no pool drop at SR end
-			PoolDropsAtSREnd:      false,
-			MinPar:                67,
-			MaxPar:                100,
-			ParPrices:             ParPrices1830(),
-			NoSaleFirstSR:         true,
-			NoRebuySameSR:         true,
-			PoolShareLimitPercent: 50,
+			Type:                        MarketGrid,
+			Layout:                      "1830-grid",
+			IPOSource:                   IPOSourceEscrow,
+			IPOSeparate:                 true,
+			DividendRule:                DividendRuleSimpleUp,
+			WithholdSpaces:              1,
+			SaleMode:                    SaleModePerShare, // 1 row down per share sold
+			SaleDropPerShare:            1,
+			SaleDropPerBlock:            0,
+			EndOfSRSoldOutSpaces:        1,
+			SoldOutDirection:            MoveUp,
+			PoolShareDropSpaces:         0, // 1830: no pool drop at SR end
+			PoolDropsAtSREnd:            false,
+			MinPar:                      67,
+			MaxPar:                      100,
+			ParPrices:                   ParPrices1830(),
+			NoSaleFirstSR:               true,
+			NoRebuySameSR:               true,
+			PoolShareLimitPercent:       50,
+			PresidentSaleNeedsSuccessor: true,
 		},
 		Float: FloatRules{
 			Mode:           FloatFull,
@@ -880,30 +891,32 @@ func Profile1846() RulesProfile {
 }
 
 // Profile1889 is the 1889 Shikkoku engine (Phase G): 2D grid, full
-// capitalization at 50%, 20% president certificate, one sale bundle per
-// corporation per turn, ¥ currency.
+// capitalization at 50%, 20% president certificate, repeat sales of the same
+// corporation within one stock round, ¥ currency.
 func Profile1889() RulesProfile {
 	return withPalette(RulesProfile{
 		Variant: "1889 Shikkoku",
 		Market: MarketRules{
-			Type:                       MarketGrid,
-			Layout:                     "1889-grid",
-			IPOSource:                  IPOSourceEscrow,
-			DividendRule:               DividendRuleSimpleUp,
-			WithholdSpaces:             1,
-			SaleMode:                   SaleModePerShare,
-			SaleDropPerShare:           1,
-			EndOfSRSoldOutSpaces:       1,
-			SoldOutDirection:           MoveUp,
-			PoolShareDropSpaces:        0, // 1889: no pool drop at SR end
-			PoolDropsAtSREnd:           false,
-			MinPar:                     65,
-			MaxPar:                     100,
-			ParPrices:                  ParPrices1889(),
-			NoSaleFirstSR:              true,
-			MustSellInBlocks:           true,
-			PoolShareLimitPercent:      50,
-			PresidentCertParMultiplier: 2,
+			Type:                        MarketGrid,
+			Layout:                      "1889-grid",
+			IPOSource:                   IPOSourceEscrow,
+			IPOSeparate:                 true,
+			DividendRule:                DividendRuleSimpleUp,
+			WithholdSpaces:              1,
+			SaleMode:                    SaleModePerShare,
+			SaleDropPerShare:            1,
+			EndOfSRSoldOutSpaces:        1,
+			SoldOutDirection:            MoveUp,
+			PoolShareDropSpaces:         0, // 1889: no pool drop at SR end
+			PoolDropsAtSREnd:            false,
+			MinPar:                      65,
+			MaxPar:                      100,
+			ParPrices:                   ParPrices1889(),
+			NoSaleFirstSR:               true,
+			NoRebuySameSR:               true,
+			PoolShareLimitPercent:       50,
+			PresidentSaleNeedsSuccessor: true,
+			PresidentCertParMultiplier:  2,
 		},
 		Float: FloatRules{
 			Mode:           FloatFull,
@@ -968,9 +981,9 @@ func ProfileFor(variant string) RulesProfile {
 
 // IssueInitialShares places a newly par'd corporation's shares at the
 // variant's IPO source. In every channel the company itself possesses them:
-// grid variants (1830/1889) accumulate money in escrow and move the remaining
-// shares to the bank pool at the float; 1846/18USA capitalize the company
-// treasury on each sale.
+// grid variants (1830/1889) accumulate money in escrow and keep the remaining
+// shares in the initial offering at the float; 1846/18USA capitalize the
+// company treasury on each sale.
 func (s *State) IssueInitialShares(comp *entity.Company) {
 	if comp == nil {
 		return

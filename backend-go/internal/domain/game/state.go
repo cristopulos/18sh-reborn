@@ -76,7 +76,7 @@ type State struct {
 	// actually stops.
 	EndgameTriggered bool `json:"endgame,omitempty"`
 	// SaleBundles records the round token ("SR3") in which a player sold a
-	// company: 1830 no-rebuy-until-next-SR and 1846 must-sell-in-blocks.
+	// company: 1830/1889 no-rebuy-until-next-SR and 1846 must-sell-in-blocks.
 	SaleBundles map[string]string `json:"saleBundles,omitempty"`
 	// RulesProfile is the broadcast summary of the resolved rules profile.
 	RulesProfile *RulesProfileSummary `json:"rulesProfile,omitempty"`

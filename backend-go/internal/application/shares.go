@@ -24,6 +24,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
+	rules := gs.rules()
 
 	if count <= 0 {
 		return game.NewResult(false, "Invalid buy count", false)
@@ -50,24 +51,30 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	} else {
 		// R2-G1: before the float a market variant has issued no free shares —
 		// the IPO/treasury source above is the only legal channel. Post-float
-		// the bank pool (and any unsold company stock) is buyable through the
-		// default branch; pre-float a bank buy would mint records from thin air.
-		if gs.rules().Market.Active() && !comp.Floated {
+		// the bank pool is buyable through the default branch; pre-float a bank
+		// buy would mint records from thin air.
+		if rules.Market.Active() && !comp.Floated {
 			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float; %s buys use: %s buys <n> %s @<price> from %s",
 				company, gs.shareSourceAdjective(company), buyer, company, company), false)
 		}
 		// Bank purchase. The bank IS the default channel (user ruling
 		// 2026-11-29: with no "from" the shares come from the bank — buying a
-		// company's treasury stock requires an explicit "from <company>").
-		// The generic channel draws the company's own unsold stock first and
-		// pool shares second; an explicit "from POOL" names the pool record
-		// itself, so only pool shares count.
+		// company's IPO/treasury stock requires an explicit "from <company>").
+		// An explicit "from POOL" names the pool record itself; tracker mode
+		// keeps drawing the company's own unsold stock first.
 		available := gs.state.GetAvailableShares(company)
-		if gs.rules().Market.Active() || source == "POOL" {
+		if rules.Market.Active() || source == "POOL" {
 			available = gs.state.GetPoolShares(company)
 		}
 		if count > available {
-			if gs.rules().Market.Active() {
+			if rules.Market.Active() {
+				if rules.Market.IPOSeparate {
+					if ipo := gs.ipoSharesHeld(company); ipo > 0 {
+						return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool — for IPO shares use: %s buys %d %s @%d from %s",
+							available, company, plural(available, "share", "shares"), buyer, count, company, comp.Par, company), false)
+					}
+					return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool", available, company, plural(available, "share", "shares")), false)
+				}
 				return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool — for treasury stock use: %s buys %d %s @<price> from %s",
 					available, company, plural(available, "share", "shares"), buyer, count, company, company), false)
 			}
@@ -75,13 +82,16 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
-	// Use company's current value if no price specified. Pre-float this is the
-	// par; post-float it is the market value. An explicitly supplied @price is
-	// always honored — the player's rules authority — and capitalization
-	// follows the money actually paid (buyer pays exactly what the receiving
-	// channel receives, so no cash is minted or destroyed).
+	// Use the profile default if no price is specified: IPO shares in the
+	// separate-IPO variants cost par; everything else uses the market value.
+	// An explicitly supplied @price is always honored — the player's rules
+	// authority — and capitalization follows the money actually paid.
 	if price == 0 {
-		price = comp.Value
+		if source == company && rules.Market.IPOSeparate {
+			price = comp.Par
+		} else {
+			price = comp.Value
+		}
 	}
 
 	totalCost := price * count
@@ -183,8 +193,6 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		gs.state.AddShares(buyer, company, longCount)
 	}
 
-	rules := gs.rules()
-
 	// Source side of the trade. The share/money mutation runs before the float
 	// check so a purchase that triggers the float is already part of the
 	// capitalization the float footnote reports (the 18USA/1846 treasury is
@@ -199,10 +207,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		// to shareSize × par only when the escrow is short.
 		gs.state.AddShares(company, company, -drawCount)
 		if floatedAtPurchase {
-			// The company passed its remaining stock to the bank at the float;
-			// this branch only exists for a synthetic escrow profile.
-			comp.AdjustCash(drawCost)
-			capEffect = fmt.Sprintf("%s treasury +$%d", company, drawCost)
+			if !rules.Market.IPOSeparate {
+				// Older escrow profiles moved the stock to the pool at float;
+				// this branch remains for such synthetic profiles.
+				comp.AdjustCash(drawCost)
+				capEffect = fmt.Sprintf("%s treasury +$%d", company, drawCost)
+			}
+			// IPOSeparate: the IPO share costs par and the payment goes to the
+			// bank — full capitalization already released the treasury money.
 		} else {
 			comp.Escrow += drawCost
 		}
@@ -512,7 +524,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	// F17 (18USA §11.2): "A short sale is considered a sale, and thus a player
 	// who has shorted a company may not purchase a share of it for the
 	// remainder of the stock round." The marker is namespaced so the plain
-	// saleKey lookups (1830 no-rebuy, 1846 one bundle) can never read it.
+	// saleKey lookups (1830/1889 no-rebuy, 1846 one bundle) can never read it.
 	// Written only for market variants — like sellShares — so tracker-mode
 	// short/cover bookkeeping is untouched.
 	if gs.rules().Market.Active() {

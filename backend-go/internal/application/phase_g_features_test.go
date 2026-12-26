@@ -136,7 +136,7 @@ func TestMustSellInBlocksFlagWiring(t *testing.T) {
 		variant string
 		want    bool
 	}{
-		{"1889 Shikkoku", true},
+		{"1889 Shikkoku", false},
 		{"1830", false},
 		{"1846", true},
 		{"18USA", false},

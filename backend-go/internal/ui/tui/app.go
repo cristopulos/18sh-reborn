@@ -471,14 +471,19 @@ func (a *App) refreshData() {
 		}
 		a.companyList.SetCell(row, 3, tview.NewTableCell(fmt.Sprintf("$%d", company.Cash)))
 
-		// Build shares string with treasury highlighted
+		// Build shares string with company-held stock highlighted (IPO for
+		// the separate-IPO variants, treasury/self elsewhere).
 		var regularShares []string
-		var treasuryShares int
+		var companyShares int
+		heldLabel := "SELF"
+		if state.Rules().Market.IPOSeparate {
+			heldLabel = "IPO"
+		}
 
 		for _, shr := range state.Shares {
 			if shr.Company == company.Name && shr.Count > 0 {
 				if shr.Owner == company.Name {
-					treasuryShares += shr.Count
+					companyShares += shr.Count
 				} else {
 					regularShares = append(regularShares, fmt.Sprintf("%sx%d", shr.Owner, shr.Count))
 				}
@@ -489,11 +494,11 @@ func (a *App) refreshData() {
 		if len(regularShares) > 0 {
 			sharesText = strings.Join(regularShares, ", ")
 		}
-		if treasuryShares > 0 {
+		if companyShares > 0 {
 			if sharesText != "" {
 				sharesText += ", "
 			}
-			sharesText += fmt.Sprintf("[cyan]SELFx%d[-]", treasuryShares)
+			sharesText += fmt.Sprintf("[cyan]%sx%d[-]", heldLabel, companyShares)
 		}
 
 		if sharesText != "" {
@@ -708,7 +713,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]]       Same, naming the buyer first\n" +
 		"       buyer omitted = the player whose turn it is\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates — income stops ([aqua]closeprivs[-])\n\n" +
-		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value)\n" +
+		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value; 1830/1889 IPO buys to par)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
 		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +
 		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-][[yellow]@price[-]]       Short shares (18USA/trackers)\n" +
