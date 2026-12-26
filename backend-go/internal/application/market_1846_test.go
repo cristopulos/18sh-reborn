@@ -177,20 +177,23 @@ func Test1846Dividends(t *testing.T) {
 		t.Errorf("2× dividend: want $70, got $%d", comp.Value)
 	}
 
-	// Half dividend 100: retained = floor(50/10)×10 = 50; distributed 50.
+	// Half dividend 100: retained = floor(50/10)×10 = 50; distributed 50
+	// ($5/share). 4 player-held shares get $20 and the 6 treasury shares get
+	// $30 (6.71): treasury +50 retained +30 = +80.
 	// 50 < price/2? price 70 → 35, so 50 ≥ 35 and < 70 → no movement.
 	before := comp.Cash
 	tc.Execute("PRR revenue 100 half")
-	if got := tc.State().Companies["PRR"].Cash; got != before+50 {
-		t.Errorf("half dividend retention: want +$50, got %+d", got-before)
+	if got := tc.State().Companies["PRR"].Cash; got != before+80 {
+		t.Errorf("half dividend: want +$80 (50 retained + 6×$5 treasury), got %+d", got-before)
 	}
 	if got := tc.State().Companies["PRR"].Value; got != 70 {
 		t.Errorf("half dividend must not move the price here: got $%d", got)
 	}
 }
 
-// Test1846SaleMovement verifies that only the president's sale moves the price
-// and that one sale bundle per corporation is allowed.
+// Test1846SaleMovement verifies that only the president's sale moves the price,
+// that the president may sell in the first stock round, and that a player may
+// sell the same corporation again in the same stock round.
 func Test1846SaleMovement(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1846")
@@ -207,33 +210,46 @@ func Test1846SaleMovement(t *testing.T) {
 	// Operate + full dividend of 60 at price 60 → 1 right → idx 7 ($70).
 	tc.Execute("PRR revenue 60 dividend")
 
-	// SR1: the president cannot sell yet (SELL_AFTER :p_any_operate).
-	if tc.ExecuteSilent("Alice sells 1 PRR @70") {
-		t.Error("1846 must forbid the president selling in the first stock round")
+	// SR1: the president may sell before/without the first-round ban (5.23).
+	if !tc.ExecuteSilent("Alice sells 1 PRR @70") {
+		t.Error("1846 must allow the president to sell in the first stock round")
 	}
-	tc.Execute("next SR") // SR2
-
-	// President sells 1 → 1 left total (idx 7 → idx 6, $60).
-	tc.Execute("Alice sells 1 PRR @70")
 	comp := tc.State().Companies["PRR"]
+	// President sale moves one left total (idx 7 → idx 6, $60).
 	if comp.Value != 60 {
 		t.Errorf("president sale movement: want $60, got $%d", comp.Value)
 	}
+	// Alice is down to 1 share; Bob takes the presidency (tie clockwise).
+	if comp.President != "BOB" {
+		t.Errorf("presidency after Alice's sale: want BOB, got %q", comp.President)
+	}
 
-	// The presidency transfers to the largest holder after Alice's sale, so a
-	// different player is the non-president here: Carol's sale must not move.
+	// A non-president's sale must not move the price.
 	tc.Execute("Carol sells 1 PRR @70")
 	if comp.Value != 60 {
 		t.Errorf("non-president sale must not move the price: got $%d", comp.Value)
 	}
 
-	// A second bundle by the same player in the same SR is rejected.
-	if tc.ExecuteSilent("Carol sells 1 PRR @70") {
-		t.Error("1846 must allow one sale bundle per corporation per turn")
+	// The same player may sell the same corporation again later in the same SR.
+	if !tc.ExecuteSilent("Carol sells 1 PRR @70") {
+		t.Error("1846 must allow selling the same corporation again in the same stock round")
+	}
+	if comp.Value != 60 {
+		t.Errorf("second non-president sale must not move the price: got $%d", comp.Value)
+	}
+
+	// In the next SR the president's sale still moves the price one left per
+	// sale command.
+	tc.Execute("next SR")
+	if !tc.ExecuteSilent("Bob sells 1 PRR @70") {
+		t.Error("president sale in the next stock round must succeed")
+	}
+	if comp.Value != 50 {
+		t.Errorf("president sale movement in SR2: want $50, got $%d", comp.Value)
 	}
 }
 
-// Test1846PoolDropAndSoldOut verifies the SR-end pool drop (1 left per share)
+// Test1846PoolDropAndSoldOut verifies the SR-end pool drop (1 left total)
 // and the sold-out bump (1 right).
 func Test1846PoolDropAndSoldOut(t *testing.T) {
 	tc := testutil.NewContext(t)
@@ -274,8 +290,9 @@ func Test1846PoolDropAndSoldOut(t *testing.T) {
 	}
 }
 
-// Test1846CertLimitByCorps verifies the (players, corps-in-play) table and that
-// the limit grows when a fifth corporation floats.
+// Test1846CertLimitByCorps verifies the (players, corps-in-play) table: the
+// count starts at the variant's number for the player count (4 players: 6)
+// including unlaunched corporations, and falls when one closes.
 func Test1846CertLimitByCorps(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1846")
@@ -288,12 +305,17 @@ func Test1846CertLimitByCorps(t *testing.T) {
 		tc.Execute(co + " par 60")
 		tc.Execute("Alice buys 2 " + co + " @60 from " + co)
 	}
-	// 4 players, 4 corporations in play → limit 8.
-	tc.Assert().PlayerCount(4).CertLimit(8)
+	// 4 players, 6 corporations in play (the starting number, whether launched
+	// or not) → limit 12.
+	tc.Assert().PlayerCount(4).CertLimit(12)
 
 	tc.Execute("ERIE par 60")
 	tc.Execute("Alice buys 2 ERIE @60 from ERIE")
-	// 5 corporations in play → limit 10.
+	// Still 6 in play → limit 12.
+	tc.Assert().CertLimit(12)
+
+	tc.Execute("close ERIE")
+	// One closed → 5 in play → limit 10.
 	tc.Assert().CertLimit(10)
 }
 

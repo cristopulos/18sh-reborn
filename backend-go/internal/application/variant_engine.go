@@ -60,7 +60,7 @@ func saleKey(player, company string) string { return player + "|" + company }
 
 // shortSaleKey namespaces the F17 short-sale marker inside SaleBundles. Only
 // shorts write it and only the short-purchase guard reads it, so the plain
-// saleKey consumers (1830/1889 no-rebuy, 1846 one bundle) can never collide.
+// saleKey consumers (1830/1889/1846 no-rebuy) can never collide.
 func shortSaleKey(player, company string) string { return "short|" + saleKey(player, company) }
 
 // shortPurchaseBan returns the 18USA §11.2 prohibition message when the buyer
@@ -303,17 +303,19 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		}
 	}
 
-	// 1846: one sale bundle per corporation per turn (approximated per SR).
+	// One sale bundle per corporation per SR where the variant enables it.
 	if rules.Market.MustSellInBlocks {
 		if gs.state.SaleBundles[saleKey(seller, company)] == gs.roundToken() {
 			return fmt.Sprintf("%s already sold %s this turn — 1846 sells one bundle per corporation", seller, company)
 		}
 	}
 
-	// 1846 SELL_AFTER :p_any_operate.
+	// 1846 5.23: only the current president may sell before the corporation has
+	// operated; PresidentSellAnytime keeps the president free to sell in the
+	// first stock round too.
 	if rules.Market.OthersRequireOperated {
 		if seller == comp.President {
-			if rules.Market.PresidentSellAnytime && gs.state.Round == game.RoundSR && gs.state.RoundNumber <= 1 {
+			if !rules.Market.PresidentSellAnytime && gs.state.Round == game.RoundSR && gs.state.RoundNumber <= 1 {
 				return fmt.Sprintf("%s: the president cannot sell %s in the first stock round", seller, company)
 			}
 		} else if !comp.Operated {
@@ -477,6 +479,9 @@ func (gs *GameService) applySaleMarketMovement(comp *entity.Company, count int, 
 	comp.Value = ops.Price(newPos)
 	line := fmt.Sprintf("%s price $%d → $%d (sale)", comp.Name, old, comp.Value)
 	res.Effects = append(res.Effects, line)
+	if effects := gs.closeIfZero(comp); len(effects) > 0 {
+		res.Effects = append(res.Effects, effects...)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +513,12 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 
 	comp.Floated = true
 	var effects []string
+	// 1846 5.35: the Illinois Central receives its par price from the bank
+	// into its treasury when launched (once — Floated only transitions once).
+	if ticker := rules.Float.LaunchBonusCompany; ticker != "" && company == ticker && comp.Par > 0 {
+		comp.AdjustCash(comp.Par)
+		effects = append(effects, fmt.Sprintf("%s receives $%d launch bonus (par)", company, comp.Par))
+	}
 	switch rules.Float.Mode {
 	case game.FloatFull:
 		// Full capitalization: the treasury receives the escrow total, topped
@@ -693,6 +704,10 @@ func (gs *GameService) endOfStockRound() []string {
 
 		if comp.MarketPos != startPos {
 			comp.Value = ops.Price(comp.MarketPos)
+		}
+		// 1846 5.26/8: a pool drop to $0 closes the corporation immediately.
+		if closed := gs.closeIfZero(comp); len(closed) > 0 {
+			effects = append(effects, closed...)
 		}
 	}
 	return effects

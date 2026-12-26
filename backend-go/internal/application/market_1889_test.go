@@ -196,8 +196,8 @@ func Test1889Float50FullCap(t *testing.T) {
 }
 
 // Test1889AllowsRepeatSales verifies that 1889 lets a player sell the same
-// corporation again later in the same stock round (1830 has no such limit;
-// 1846 still requires one bundle per corporation per turn).
+// corporation again later in the same stock round (1830 and 1846 also allow
+// repeat sales).
 func Test1889AllowsRepeatSales(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1889 Shikkoku")

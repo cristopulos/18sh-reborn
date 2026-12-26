@@ -52,6 +52,9 @@ type State struct {
 	PlayerCount int            `json:"playerCount"`
 	CertLimit   int            `json:"certLimit"`
 	CertCounts  map[string]int `json:"certCounts,omitempty"`
+	// ClosedCorps counts corporations removed from the game (1846: the
+	// certificate limit is starting corporations minus closed ones).
+	ClosedCorps int `json:"closedCorps,omitempty"`
 	// Shared loan pool (18USA): total loans taken and the current $5-step rate.
 	// LoanState is the derived broadcast block; InterestRate is kept in sync
 	// with LoanState.Rate for older consumers.
@@ -340,6 +343,7 @@ func (s *State) Migrate() {
 	}
 
 	s.RefreshRulesProfile()
+	s.RefreshCertLimit()
 	s.RefreshCertCounts()
 	// LoanState arrived later: always re-derive it on load so a legacy save
 	// (or one from before this field existed) gets a valid block — Rate floors
@@ -601,15 +605,36 @@ func (s *State) buildOperatingQueue() []string {
 		}
 		queue = append(queue, name)
 	}
-	s.SortByOperatingOrder(queue)
+	if s.firstOperatingRoundReverse() {
+		s.sortByOperatingOrder(queue, true)
+	} else {
+		s.SortByOperatingOrder(queue)
+	}
 	return queue
+}
+
+// firstOperatingRoundReverse reports whether the current operating round is
+// OR 1.1 and the variant operates that round in reverse price order (1846 6.1).
+func (s *State) firstOperatingRoundReverse() bool {
+	return s.Rules().Market.FirstORReverse &&
+		s.Round == RoundOR && s.RoundNumber == 1 && s.ORNumber == 1
 }
 
 // SortByOperatingOrder sorts corporation names into operating order in place.
 func (s *State) SortByOperatingOrder(queue []string) {
+	s.sortByOperatingOrder(queue, false)
+}
+
+// sortByOperatingOrder sorts corporation names into operating order; with
+// reversePrice the printed price order is reversed while the within-price
+// tie-breakers keep their usual relative order.
+func (s *State) sortByOperatingOrder(queue []string, reversePrice bool) {
 	sort.SliceStable(queue, func(i, j int) bool {
 		a, b := s.Companies[queue[i]], s.Companies[queue[j]]
 		if a.Value != b.Value {
+			if reversePrice {
+				return a.Value < b.Value
+			}
 			return a.Value > b.Value
 		}
 		// On a grid market the same printed value can sit on different cells;
@@ -654,6 +679,34 @@ func (s *State) AdvanceActiveCompany() {
 		name := s.ORQueue[(start+offset)%len(s.ORQueue)]
 		if s.canOperate(name) {
 			s.ActiveCompany = name
+			return
+		}
+	}
+	s.ActiveCompany = ""
+}
+
+// RemoveFromOperatingQueue removes a closed corporation from the frozen
+// operating queue. If it was the active company, the spotlight advances to the
+// next still-operable entry after its old slot (wrapping once).
+func (s *State) RemoveFromOperatingQueue(name string) {
+	idx := -1
+	for i, entry := range s.ORQueue {
+		if strings.EqualFold(entry, name) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	s.ORQueue = append(s.ORQueue[:idx], s.ORQueue[idx+1:]...)
+	if !strings.EqualFold(s.ActiveCompany, name) {
+		return
+	}
+	for off := 0; off < len(s.ORQueue); off++ {
+		candidate := s.ORQueue[(idx+off)%len(s.ORQueue)]
+		if s.canOperate(candidate) {
+			s.ActiveCompany = candidate
 			return
 		}
 	}
@@ -800,6 +853,7 @@ func (s *State) Clone() *State {
 	clone.PriorityDeal = s.PriorityDeal
 	clone.PlayerCount = s.PlayerCount
 	clone.CertLimit = s.CertLimit
+	clone.ClosedCorps = s.ClosedCorps
 	clone.VariantLocked = s.VariantLocked
 	clone.EndgameTriggered = s.EndgameTriggered
 	clone.LoansTaken = s.LoansTaken

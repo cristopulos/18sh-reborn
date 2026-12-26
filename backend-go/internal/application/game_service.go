@@ -709,8 +709,12 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 		old := comp.Value
 		gs.setMarketPos(comp, pos)
 		comp.SetValue(snapped)
-		return game.NewResult(true, fmt.Sprintf("%s value manually set $%d → $%d (market position %d)",
+		res := game.NewResult(true, fmt.Sprintf("%s value manually set $%d → $%d (market position %d)",
 			company, old, snapped, pos), true)
+		if effects := gs.closeIfZero(comp); len(effects) > 0 {
+			res.Effects = append(res.Effects, effects...)
+		}
+		return res
 	}
 
 	comp.SetValue(value)
@@ -1300,7 +1304,14 @@ func (gs *GameService) computeScores() map[string]int {
 		}
 		for _, private := range gs.state.Privates {
 			if private.Owner == name && !private.Closed && !gs.rules().MAEnabled {
-				worth += private.FaceValue
+				// The 1846 minors (Michigan Southern, Big 4) score at their list
+				// price, recorded as Treasury (60 and 40), not the draft face
+				// value (140 and 100).
+				if private.Treasury > 0 {
+					worth += private.Treasury
+				} else {
+					worth += private.FaceValue
+				}
 			}
 		}
 		scores[name] = worth
@@ -1617,12 +1628,16 @@ func (gs *GameService) setSharesToBank(params map[string]interface{}) *game.Resu
 func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result {
 	name := strings.ToUpper(getString(params, "name"))
 
-	if _, exists := gs.state.Companies[name]; !exists {
+	comp, exists := gs.state.Companies[name]
+	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
 	}
 
-	gs.state.RemoveCompany(name)
-	return game.NewResult(true, fmt.Sprintf("Company %s closed", name), true)
+	effects := gs.closeCorporation(comp)
+	res := game.NewResult(true, fmt.Sprintf("Company %s closed", name), true)
+	res.Actor = name
+	res.Effects = effects
+	return res
 }
 
 func (gs *GameService) transferCash(params map[string]interface{}) *game.Result {

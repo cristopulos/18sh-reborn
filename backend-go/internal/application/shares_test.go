@@ -99,23 +99,22 @@ func TestPreFloatExplicitPricesCapitalize(t *testing.T) {
 		tc.Execute("player Bob 5000")
 		tc.Execute("PRR par 60")
 
-		tc.Execute("Alice buys 1 PRR @120 from PRR")
-		tc.Assert().PlayerCash("ALICE", 600-120)
-		if cash := tc.State().Companies["PRR"].Cash; cash != 120 {
-			t.Errorf("treasury must receive the paid price: want $120, got $%d", cash)
-		}
-		if tc.State().Companies["PRR"].Floated {
-			t.Fatal("one share must not float 1846")
-		}
-
-		// Second share: no @price → default par, and the certificate floats.
-		tc.Execute("Alice buys 1 PRR from PRR")
-		tc.Assert().PlayerCash("ALICE", 600-120-60)
-		if cash := tc.State().Companies["PRR"].Cash; cash != 120+60 {
-			t.Errorf("default price must be par: want treasury $%d, got $%d", 120+60, cash)
+		// 1846 launch requires the two-share president certificate; the explicit
+		// price is honored and the treasury receives what was paid.
+		tc.Execute("Alice buys 2 PRR @120 from PRR")
+		tc.Assert().PlayerCash("ALICE", 600-2*120)
+		if cash := tc.State().Companies["PRR"].Cash; cash != 2*120 {
+			t.Errorf("treasury must receive the paid price: want $240, got $%d", cash)
 		}
 		if !tc.State().Companies["PRR"].Floated {
 			t.Fatal("the president certificate buy must float 1846")
+		}
+
+		// A later share with no @price defaults to par and capitalizes the
+		// treasury by the paid price.
+		tc.Execute("Bob buys 1 PRR from PRR")
+		if cash := tc.State().Companies["PRR"].Cash; cash != 2*120+60 {
+			t.Errorf("default price must be par: want treasury $%d, got $%d", 2*120+60, cash)
 		}
 	})
 }

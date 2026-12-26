@@ -115,7 +115,7 @@ anything a player or a company does; the rest are global commands.
 | `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves | `PRR value 90` |
 | `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
 | `NAME done` (`end`) | Finish the company's actions in this operating round | `PRR done` |
-| `close NAME` | Remove a company | `close B&O` |
+| `close NAME` | Remove a company (1846: returns its treasury to the bank and removes its privates) | `close B&O` |
 | `NAME cash ±AMOUNT` (`c`) | Adjust a player's or company's cash | `Alice cash +100` |
 | `FROM give AMOUNT to TO` | Move cash between players and companies | `PRR give 100 to Alice` |
 
@@ -124,7 +124,7 @@ anything a player or a company does; the rest are global commands.
 and 1889 that player buys the two-share president certificate as part of par
 (1889 requires 2 × par in cash); in 18USA the player is seated and the company
 floats once the president holds two shares; in 1846 the seat stays open until
-the first share purchase. Par must be a printed par value: 1830 $67–$100, 1846
+the first purchase — the two-share president certificate. Par must be a printed par value: 1830 $67–$100, 1846
 $40–$150, 1889 $65–$100. 18USA accepts $50–$200 and snaps down to the printed
 cell. `by STARTER` records who opened the auction.
 
@@ -149,8 +149,12 @@ share has been sold.
 - Sold shares always go to the bank pool. Unsold shares stay with the company
   after it floats, so buy them with `from <CO>`. In 1830 and 1889 they are the
   initial offering: they cost par, and after the float the bank gets the money.
-- In 1830 and 1889 a president may sell below the two-share president
+- In 1830, 1846 and 1889 a president may sell below the two-share president
   certificate only if another player holds two shares and can take over.
+- In 1846 a corporation may issue its own shares for the value one column left
+  of its price, or redeem shares from the pool for one column right (at $550,
+  $600); neither moves the price. The pool holds at most 50% of a company and a
+  player may not rebuy a company sold in the same stock round.
 - In the tracker variants (18Mex, 1849, 1862) an unprefixed `buys` takes the
   company's own stock first, then the pool.
 - `short` needs a 5- or 10-share company. In 18USA it cannot be one formed in
@@ -176,7 +180,8 @@ share has been sold.
   half-dividend rules.
 - In 1830 and 1889, bank pool shares pay their dividend to the company's
   treasury. Shares in the initial offering earn nothing; the bank keeps that
-  part.
+  part. In 1846 treasury shares also receive the per-share dividend (including
+  on a half payout, on top of the retained amount).
 
 ### Privates
 
@@ -258,7 +263,8 @@ Acquisitions and liquidations are recorded directly with `acquire`,
   the turn. The next stock round starts with the priority deal holder.
 - `order` must name every player exactly once.
 - `end_game` scores cash plus share value, minus short liability, plus the face
-  value of open privates. After the game only `undo` works.
+  value of open privates (in 1846, Michigan Southern and Big 4 score at their
+  $60 and $40 list prices). After the game only `undo` works.
 - `undo` also removes the command from the history. It covers the last 200
   commands of the session and is not saved with the game.
 
@@ -297,7 +303,7 @@ companies named in the palette get their official colour.
 | Variant | Rules support | Sample companies |
 |---------|---------------|------------------|
 | **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit. | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
-| **1846** | Single-row market. Par $40–$150. Incremental capitalization, floats at 20%. 1846 dividend tiers and price movement. One sale bundle per company per turn; only the president may sell before a company has operated. Certificate limits by company count. Privates count toward the limit. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
+| **1846** | Single-row market. Par $40–$150. Incremental capitalization; the two-share president certificate launches a company, and IC also gets its par price from the bank. 1846 dividend tiers and price movement. Only the president may sell before a company has operated; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. A company closes at $0. The first operating round runs in reverse price order. Certificate limits by the number of companies still in the game, launched or not. Open privates count toward the limit. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
 | **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players. | AR, IR, SR, KO, TR, KU, UR |
 | **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
 | **18Mex** | Tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
@@ -326,8 +332,8 @@ Only players, corporations and the bank hold shares.
 - The president certificate is two shares and counts as one certificate.
 - In the market variants a player may hold at most 60% of a company (70% in a
   two-player 1846 game). 18USA companies with 2 shares have no such limit.
-- Privates count toward the certificate limit in 1830, 1846 and 1889; in 18USA
-  they do not.
+- Open privates count toward the certificate limit in 1830, 1846 and 1889
+  (closed privates do not); in 18USA they do not.
 - Old 1889 company tickers (SAN, IYO, TAKA, TER, TKR, AWA, UWA) still map to
   the right colours, so older saves keep theirs.
 

@@ -142,10 +142,12 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		return res
 
 	case "half", "halfdividend", "halfdiv":
-		// Half dividend - split per the variant, rest distributed. 18USA pays
-		// treasury shares like any other holder (§12.5); the 1846 retained
-		// formula is the company's whole share, so no cut is added there.
-		payTreasury := gs.rules().Market.DividendRule == game.DividendRuleUSATiers
+		// Half dividend - split per the variant, rest distributed. 18USA and
+		// 1846 pay treasury shares like any other holder (6.71): for 1846 the
+		// treasury receives the retained amount PLUS the per-share dividend on
+		// its own shares (e.g. revenue $250, 6 treasury shares: 120 + 6×13 = 198).
+		rule := gs.rules().Market.DividendRule
+		payTreasury := rule == game.DividendRuleUSATiers || rule == game.DividendRule1846Tiers
 		companyShare, shareAmount := gs.splitHalfDividend(amount, comp.ShareSize)
 		comp.LastRevenue = amount
 		comp.Operated = true
@@ -201,6 +203,9 @@ func (gs *GameService) applyDividendMovement(comp *entity.Company, payout int, r
 	comp.Value = ops.Price(newPos)
 	line := fmt.Sprintf("%s price $%d → $%d", comp.Name, oldValue, comp.Value)
 	res.Effects = append(res.Effects, line)
+	if effects := gs.closeIfZero(comp); len(effects) > 0 {
+		res.Effects = append(res.Effects, effects...)
+	}
 }
 
 // dividendSplit reports what a distribution actually moved, so each caller
@@ -240,9 +245,8 @@ func (gs *GameService) distributeDividends(company string, totalAmount int, payT
 			// itself (incremental capitalization: the corporation is a payee,
 			// engine step/dividend.rb#dividends_for_entity) — not a double-dip,
 			// because the caller debits only what actually leaves the company.
-			// The 1846 half-pay retained formula replaces this cut (`payTreasury`
-			// false): retention there is floor(revenue/2/size)×size, not the
-			// treasury share count.
+			// 18USA and 1846 pay treasury shares on a half dividend too
+			// (1846 6.71: retained + per-share cut for treasury shares).
 			if share.Owner == company && !payTreasury {
 				continue
 			}

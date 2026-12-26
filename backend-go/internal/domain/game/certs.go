@@ -117,15 +117,26 @@ func (s *State) privateCertCount(player string) int {
 	}
 	total := 0
 	for _, private := range s.Privates {
-		if private.Owner == player {
+		if private.Owner == player && !private.Closed {
 			total++
 		}
 	}
 	return total
 }
 
-// CorpsInPlay returns how many corporations have floated (1846 cert table).
+// CorpsInPlay returns how many corporations are in play (1846 cert table):
+// the variant's starting count for the player count minus closed corporations
+// (unlaunched corporations count). Profiles without StartingCorps fall back to
+// the floated count.
 func (s *State) CorpsInPlay() int {
+	start := s.Rules().Certs.StartingCorpsFor(s.PlayerCountForLimit())
+	if start > 0 {
+		corps := start - s.ClosedCorps
+		if corps < 0 {
+			corps = 0
+		}
+		return corps
+	}
 	corps := 0
 	for _, comp := range s.Companies {
 		if comp.Floated {

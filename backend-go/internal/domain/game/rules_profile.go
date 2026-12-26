@@ -126,6 +126,20 @@ type MarketRules struct {
 	PoolDropDirection    string `json:"poolDropDirection,omitempty"`
 	PoolDropsAtSREnd     bool   `json:"poolDropsAtSREnd"`
 	PriceOrderAtSREnd    bool   `json:"priceOrderAtSREnd,omitempty"`
+	// PoolDropOnce drops the price once per stock round when any share sits in
+	// the pool (1846) instead of once per pool share (18USA).
+	PoolDropOnce bool `json:"poolDropOnce,omitempty"`
+	// FirstORReverse operates the first operating round of the game in reverse
+	// price order (1846 6.1).
+	FirstORReverse bool `json:"firstORReverse,omitempty"`
+	// CloseAtZero lets normal price movement reach the $0 close cell and
+	// closes the corporation immediately (1846 5.26/8). 18USA's liquidation
+	// cell stays non-enterable by normal movement.
+	CloseAtZero bool `json:"closeAtZero,omitempty"`
+	// IssueRedeem enables the 1846 issue/redeem step: a corporation sells its
+	// own shares (issued at one column left) or buys pool shares back (paying
+	// one column right).
+	IssueRedeem bool `json:"issueRedeem,omitempty"`
 
 	// Selling restrictions.
 	NoSaleFirstSR         bool `json:"noSaleFirstSR,omitempty"`
@@ -190,6 +204,12 @@ type FloatRules struct {
 	// corporation's president-certificate size instead of the raw Percent
 	// (18USA incremental: 2 shares).
 	FloatByCert bool `json:"floatByCert,omitempty"`
+	// LaunchNeedsPresidentCert requires a corporation's first purchase from
+	// its treasury to be at least the president certificate (1846 5.34).
+	LaunchNeedsPresidentCert bool `json:"launchNeedsPresidentCert,omitempty"`
+	// LaunchBonusCompany names the ticker that receives its par price from
+	// the bank into its treasury when it launches (1846: IC, 5.35).
+	LaunchBonusCompany string `json:"launchBonusCompany,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +239,10 @@ type CertRules struct {
 	// PresidentCertShares is the number of shares covered by a president
 	// certificate in a 10-share corporation (0 = no president-cert cover).
 	PresidentCertShares int `json:"presidentCertShares,omitempty"`
+	// StartingCorps is the number of corporations in play at the start by
+	// player count (1846: 2p:5, 3p:5, 4p:6, 5p:7). When set, CorpsInPlay is
+	// this starting number minus the closed corporations.
+	StartingCorps map[int]int `json:"startingCorps,omitempty"`
 }
 
 // LimitFor returns the certificate limit for a player count under this rule.
@@ -279,6 +303,32 @@ func (c CertRules) LimitForCorps(playerCount, corps int) int {
 		}
 	}
 	return limit
+}
+
+// StartingCorpsFor returns the number of corporations in play at the start
+// for a player count (1846 cert table). 0 means the profile has no such table.
+func (c CertRules) StartingCorpsFor(playerCount int) int {
+	if len(c.StartingCorps) == 0 {
+		return 0
+	}
+	if n, ok := c.StartingCorps[playerCount]; ok {
+		return n
+	}
+	bestKey, best := 0, 0
+	for key, value := range c.StartingCorps {
+		if key <= playerCount && key > bestKey {
+			bestKey, best = key, value
+		}
+	}
+	if bestKey != 0 {
+		return best
+	}
+	for key, value := range c.StartingCorps {
+		if bestKey == 0 || key < bestKey {
+			bestKey, best = key, value
+		}
+	}
+	return best
 }
 
 // Describe renders the rule as a compact, machine-friendly token for the
@@ -843,18 +893,28 @@ func Profile1846() RulesProfile {
 			PoolShareDropSpaces:       -1,
 			PoolDropDirection:         MoveLeft,
 			PoolDropsAtSREnd:          true,
+			PoolDropOnce:              true, // one column total, however many pool shares
 			PriceOrderAtSREnd:         true,
+			FirstORReverse:            true, // OR 1.1 operates in reverse price order
+			CloseAtZero:               true, // $0 closes the corporation (5.26/8)
+			IssueRedeem:               true, // issue one column left, redeem one right
 			MinPar:                    40,
 			MaxPar:                    150,
 			ParPrices:                 ParPrices1846(),
-			MustSellInBlocks:          true,
-			PresidentSellAnytime:      true,
-			OthersRequireOperated:     true,
+			// MustSellInBlocks is off: a player may sell the same company again
+			// on a later turn in the same stock round.
+			NoRebuySameSR:               true,
+			PoolShareLimitPercent:       50,
+			PresidentSellAnytime:        true, // 5.23: the president may sell before operation
+			OthersRequireOperated:       true,
+			PresidentSaleNeedsSuccessor: true, // 5.25: president certificate never enters the pool
 		},
 		Float: FloatRules{
-			Mode:           FloatIncremental,
-			Percent:        20, // buying the president certificate floats the company
-			AutoFloatOnBuy: true,
+			Mode:                     FloatIncremental,
+			Percent:                  20, // buying the president certificate floats the company
+			AutoFloatOnBuy:           true,
+			LaunchNeedsPresidentCert: true, // 5.34 first purchase is the 2-share certificate
+			LaunchBonusCompany:       "IC", // 5.35 Illinois Central par bonus
 		},
 		Certs: CertRules{
 			Rule: CertRuleCorps,
@@ -864,6 +924,7 @@ func Profile1846() RulesProfile {
 				4: {6: 12, 5: 10, 4: 8},
 				5: {7: 11, 6: 10, 5: 8, 4: 6},
 			},
+			StartingCorps:       map[int]int{2: 5, 3: 5, 4: 6, 5: 7},
 			PrivatesCount:       true,
 			PresidentCertShares: 2,
 		},
