@@ -4,7 +4,7 @@
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
   import { resolveCompanyColors } from '$lib/companyColors';
-  import { SIDE, HALF, candidates, center, edgePoint, edgeSide, neighbor, parentOf, redAreas, areaOf, routeColors, segmentPath, stopsOf, tileOn, type Candidate } from '$lib/board';
+  import { SIDE, HALF, candidates, center, edgePoint, edgeSide, homeStop, neighbor, parentOf, redAreas, areaOf, routeColors, segmentPath, stopsOf, tileOn, type Candidate } from '$lib/board';
   import TileArt from '$lib/components/TileArt.svelte';
   import RoutesPanel from '$lib/components/RoutesPanel.svelte';
   import SetupPanel from '$lib/components/SetupPanel.svelte';
@@ -237,21 +237,24 @@
   /** Stations on stop `slot` of a hex; all in the first once a hex has one stop. */
   function stations(coord: string, tile: Tile, slot = 0) {
     if (!def || !board) return [];
-    if (slot > 0) return (board.tokens[`${coord}/${slot + 1}`] ?? []).map((name) => ({ name, ...colors(name) }));
     const suffix: string[] = [];
-    if (!(tile.more?.length)) {
+    if (slot === 0 && !(tile.more?.length)) {
       for (let n = 2; n < 8; n++) {
         const key = `${coord}/${n}`;
         if (board.tokens[key]?.length) suffix.push(...board.tokens[key]);
       }
     }
-    const homes = Object.keys(def.homes).filter(
-      (company) => def!.homes[company] === coord && (def!.homeStop?.[company] ?? 0) === slot
-    );
-    const tokens = [...(board.tokens[coord] ?? []), ...suffix];
+    const tokens = slot > 0 ? (board.tokens[`${coord}/${slot + 1}`] ?? []) : [...(board.tokens[coord] ?? []), ...suffix];
+    const hex = def.hexes.find((h) => h.coord === coord);
+    const homes = hex
+      ? Object.keys(def.homes).filter(
+          (company) => def!.homes[company] === coord && homeStop(def!, board!, hex, tile, company) === slot
+        )
+      : [];
+    const citySlots = stopsOf(tile)[slot]?.slots || 1;
     // An unfloated 1862 home does not reserve a slot, so it is only a hint while the city is empty.
     const shown = homes.filter(
-      (name) => game?.companies[name]?.floated || !tokens.length || (!def!.jointRoutes && (tile.slots ?? 1) > tokens.length)
+      (name) => game?.companies[name]?.floated || !tokens.length || (!def!.jointRoutes && citySlots > tokens.length)
     );
     return [
       ...shown.map((name) => ({ name, ...colors(name), faded: !game?.companies[name]?.floated })),
@@ -453,7 +456,7 @@
         {#each cityStops as { i }, k (i)}
           <div class="row">
             <span>{cityStops.length > 1 ? `City ${k + 1}:` : 'Stations:'}</span>
-            {#each companies.filter((c) => def!.homes[c] !== open!.hex.coord) as company (company)}
+            {#each companies.filter((c) => def!.homes[c] !== open!.hex.coord || cityStops.length > 1) as company (company)}
               {@const on = stations(open.hex.coord, openTile!, i).some((s) => s.name === company)}
               {@const c = colors(company)}
               <button

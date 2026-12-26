@@ -460,6 +460,8 @@ export interface Board {
   bonuses: Record<string, Bonus[]>;
   /** Company → private companies switched on by hand. */
   powers: Record<string, string[]>;
+  /** Company → home station city moved by hand, when not on its printed city. */
+  homeStops?: Record<string, number>;
 }
 
 /** A token that adds to every train through its hex, or only to one company's. */

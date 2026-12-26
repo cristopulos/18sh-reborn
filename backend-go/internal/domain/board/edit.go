@@ -36,6 +36,9 @@ type Board struct {
 	Powers map[string][]string `json:"powers"`
 	// Moves records the takeovers already carried out on the map.
 	Moves []Move `json:"moves,omitempty"`
+	// HomeStops records the city a home station is on, when it is not the one
+	// that follows from the printed hex: chosen by hand, or moved by an upgrade.
+	HomeStops map[string]int `json:"homeStops,omitempty"`
 }
 
 // New returns an empty board.
@@ -121,8 +124,13 @@ func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 	}
 	switch e.Op {
 	case "tile":
+		old, homes := b.tileOn(def, hex), b.homesOn(def, e.Hex)
 		if e.Tile == "" {
+			if _, okay := b.Tiles[e.Hex]; !okay {
+				break
+			}
 			delete(b.Tiles, e.Hex)
+			b.moveStations(def, e.Hex, homes, old, hex.Tile)
 			break
 		}
 		tile := def.Tile(e.Tile)
@@ -136,6 +144,7 @@ func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 			return fmt.Errorf("tile %s does not fit %s", e.Tile, e.Hex)
 		}
 		b.Tiles[e.Hex] = Placed{Tile: e.Tile, Rot: e.Rot}
+		b.moveStations(def, e.Hex, homes, old, b.tileOn(def, hex))
 	case "token":
 		stop := e.Stop
 		if e.Second {
@@ -229,12 +238,145 @@ func (b *Board) tokenKeys(coord string, stops int) []string {
 	return keys
 }
 
-// homeStop is the stop on a home hex where the company's station sits.
+// homeStop is the default stop on the printed home hex where the company's
+// station sits.
 func (d *Def) homeStop(company string) int {
 	if s, ok := d.HomeStop[company]; ok {
 		return s
 	}
 	return 0
+}
+
+// homeStop is the stop on the home hex where the company's station sits.
+func (b *Board) homeStop(def *Def, company string) int {
+	if s, ok := b.HomeStops[company]; ok {
+		return s
+	}
+	return b.defaultHomeStop(def, company)
+}
+
+// defaultHomeStop derives the home stop on the current tile from the printed
+// home hex's edges. With no matching edge it keeps the printed index.
+func (b *Board) defaultHomeStop(def *Def, company string) int {
+	base := def.homeStop(company)
+	hex := def.Hex(def.Homes[company])
+	if hex == nil {
+		return base
+	}
+	oldStops := hex.Tile.Stops()
+	if base < 0 || base >= len(oldStops) {
+		return base
+	}
+	newStops := b.tileOn(def, hex).Stops()
+	if len(newStops) == 1 {
+		return 0
+	}
+	return matchStop(oldStops[base], newStops, base)
+}
+
+func (b *Board) setHomeStop(def *Def, company string, stop int) {
+	if stop == b.defaultHomeStop(def, company) {
+		delete(b.HomeStops, company)
+		return
+	}
+	if b.HomeStops == nil {
+		b.HomeStops = map[string]int{}
+	}
+	b.HomeStops[company] = stop
+}
+
+func commonEdges(a, b []int) int {
+	n := 0
+	for _, e := range a {
+		if slices.Contains(b, e) {
+			n++
+		}
+	}
+	return n
+}
+
+// matchStop finds the stop of to that shares the most edges with old. When no
+// edge matches it keeps fallback.
+func matchStop(old TileStop, to []TileStop, fallback int) int {
+	if len(to) == 1 {
+		return 0
+	}
+	best, score := -1, 0
+	for i, st := range to {
+		if n := commonEdges(old.Edges, st.Edges); n > score {
+			best, score = i, n
+		}
+	}
+	if best < 0 {
+		if fallback >= 0 && fallback < len(to) {
+			return fallback
+		}
+		return 0
+	}
+	return best
+}
+
+// homesOn lists the companies with their home in a hex and the stop it is on.
+func (b *Board) homesOn(def *Def, coord string) map[string]int {
+	homes := map[string]int{}
+	for company, home := range def.Homes {
+		if home == coord {
+			homes[company] = b.homeStop(def, company)
+		}
+	}
+	return homes
+}
+
+// moveStations moves the stations and homes on a replaced tile to the stops of
+// the new tile with the same connections. homes is homesOn before the change.
+func (b *Board) moveStations(def *Def, coord string, homes map[string]int, from, to Tile) {
+	oldStops, newStops := from.Stops(), to.Stops()
+	for company, stop := range homes {
+		if stop < len(oldStops) {
+			b.setHomeStop(def, company, matchStop(oldStops[stop], newStops, stop))
+		}
+	}
+	if len(newStops) == 1 {
+		return // one city: stationsOn already lists every saved stop there
+	}
+	type group struct {
+		old      TileStop
+		list     []string
+		fallback int
+	}
+	var groups []group
+	if len(oldStops) == 1 {
+		var list []string
+		for _, key := range b.tokenKeys(coord, 8) {
+			list = append(list, b.Tokens[key]...)
+		}
+		groups = append(groups, group{oldStops[0], list, 0})
+	} else {
+		for i := range oldStops {
+			groups = append(groups, group{oldStops[i], slices.Clone(b.Tokens[cityKey(coord, i)]), i})
+		}
+		for i := len(oldStops); i < 8; i++ {
+			if there := b.Tokens[cityKey(coord, i)]; len(there) > 0 {
+				groups = append(groups, group{TileStop{}, slices.Clone(there), i})
+			}
+		}
+	}
+	moved := make([][]string, len(newStops))
+	for _, g := range groups {
+		if len(g.list) == 0 {
+			continue
+		}
+		target := matchStop(g.old, newStops, g.fallback)
+		moved[target] = append(moved[target], g.list...)
+	}
+	for _, key := range b.tokenKeys(coord, 8) {
+		delete(b.Tokens, key)
+	}
+	for i, list := range moved {
+		if len(list) > 0 {
+			b.Tokens[cityKey(coord, i)] = list
+		}
+	}
 }
 
 // stationsOn lists the stations on stop n of a hex. Once a hex has one stop,
@@ -266,16 +408,45 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, 
 		}
 		return nil
 	}
+	tile := b.tileOn(def, hex)
+	stops := tile.Stops()
 	if def.Homes[company] == coord {
-		return nil // home station is already in this hex
+		if stop == b.homeStop(def, company) {
+			return nil // home station is already on this city
+		}
+		if stop < 0 || stop >= len(stops) {
+			if len(stops) == 1 {
+				return fmt.Errorf("%s has only one city", coord)
+			}
+			return fmt.Errorf("%s has no stop %d", coord, stop)
+		}
+		if len(stops) < 2 {
+			return fmt.Errorf("%s has only one city", coord)
+		}
+		if stops[stop].Kind != "city" {
+			return fmt.Errorf("%s stop %d is not a city", coord, stop)
+		}
+		slots := stops[stop].Slots
+		if slots == 0 {
+			slots = 1
+		}
+		used := len(b.stationsOn(coord, tile, stop))
+		for name, h := range def.Homes {
+			if h == coord && name != company && b.homeStop(def, name) == stop && homeReserved(def, fl, name) {
+				used++ // floated home stations occupy a slot
+			}
+		}
+		if used >= slots {
+			return fmt.Errorf("%s has no free station slot", coord)
+		}
+		b.setHomeStop(def, company, stop)
+		return nil
 	}
 	for n := 0; n < 8; n++ {
 		if slices.Contains(b.Tokens[cityKey(coord, n)], company) {
 			return nil // one station in each hex
 		}
 	}
-	tile := b.tileOn(def, hex)
-	stops := tile.Stops()
 	if stop < 0 || stop >= len(stops) {
 		if len(stops) == 1 {
 			return fmt.Errorf("%s has only one city", coord)
@@ -291,7 +462,7 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, 
 	}
 	used := len(b.stationsOn(coord, tile, stop))
 	for name, h := range def.Homes {
-		if h == coord && def.homeStop(name) == stop && homeReserved(def, fl, name) {
+		if h == coord && b.homeStop(def, name) == stop && homeReserved(def, fl, name) {
 			used++ // floated home stations occupy a slot
 		}
 	}

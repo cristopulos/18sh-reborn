@@ -517,6 +517,9 @@ the game waits for the map, and the map never affects cash or shares.
 - Tap a hex, then a tile. Only legal tiles are offered, already turned to join
   existing track. Tap the tile again, or **Rotate**, for the next legal rotation.
 - Tap a city to add or remove stations. Home stations are shown automatically.
+  Upgrading a tile moves each station and home station to the city with the
+  same connections as before. On a home hex with two or more cities, tap the
+  company on another city to move its home there (1830 ERIE in E11).
 - The page follows the operating company and lists the turns with no tile
   entered. Pick one to fill it in, or press **No tile laid**.
 - **Best routes** shows the most a company can earn with its trains and draws
@@ -556,7 +559,9 @@ the TUI's `undo`.
 ### 1830
 
 - New York and the OO tiles have two cities; the double-town tiles carry two
-  separate towns. Blue borders are closed: track never crosses them.
+  separate towns. Blue borders are closed: track never crosses them. Upgrading
+  a tile keeps stations and home stations on the city with the same
+  connections; ERIE chooses either city of E11 by tapping it.
 - **Best routes** covers trains 2 to D as the train rows fill. A 4 rusts the 2s,
   a 6 the 3s and a D the 4s. There are no route bonuses.
 - Player-set tile colours follow the phase: yellow with the 2, green with the 3

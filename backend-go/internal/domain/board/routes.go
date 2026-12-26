@@ -650,7 +650,7 @@ func (b *Board) network(ctx context.Context, def *Def, company string, floated m
 			if st.Kind == "city" {
 				stations := b.stationsOn(hex.Coord, tile, slot)
 				for name, h := range def.Homes {
-					if h == hex.Coord && def.homeStop(name) == slot && floated[name] {
+					if h == hex.Coord && b.homeStop(def, name) == slot && floated[name] {
 						stations = append(stations, name)
 						if name == company {
 							s.home = true

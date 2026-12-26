@@ -71,11 +71,7 @@ func bruteStopInfo1862(b *Board, def *Def, coord string, slot int, company strin
 	if st.Kind == "city" {
 		stations := b.stationsOn(coord, tile, slot)
 		for name, h := range def.Homes {
-			hs := 0
-			if def.HomeStop != nil {
-				hs = def.HomeStop[name]
-			}
-			if h == coord && hs == slot && floated[name] {
+			if h == coord && b.homeStop(def, name) == slot && floated[name] {
 				stations = append(stations, name)
 				if name == company {
 					out.home = true

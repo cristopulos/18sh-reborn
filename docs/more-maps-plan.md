@@ -13,7 +13,12 @@ each hex only once in every game. Data is generated from the MIT-licensed
   further stops with their own kind, revenue, slots and edges. Stations in stop
   n are kept under `coord/n` (`coord/2` stays valid, so saved maps still load).
   Used for: OO and New York (two cities, up to two slots each), double towns,
-  Chicago in 1846 (four cities until green, as printed).
+  Chicago in 1846 (four cities until green, as printed). When a tile is
+  replaced, stations, per-stop bonuses and home-station choices move to the
+  stop of the new tile sharing their old edges after rotation; a one-city tile
+  keeps the old merge and no matching edge keeps the index. Home stations
+  derive their stop from the printed hex's edges unless moved by hand to another
+  city of a multi-city home hex; only that override is saved.
 - **Closed borders.** `Hex.Closed` lists edges where track does not connect.
   The other hex counts as closed there too. Drawn as a thick line. Tiles with
   track towards a closed border may still be placed only if the source engine
@@ -31,6 +36,8 @@ each hex only once in every game. Data is generated from the MIT-licensed
 
 - Trains 2, 3, 4, 5, 6, D (rust: 2 by 4, 3 by 6, 4 by D).
 - No route bonuses.
+- New York (G19) and the OO hexes keep their two cities on upgrades; stations
+  follow their connections. ERIE's home may be placed on either city of E11.
 
 ## 1846
 

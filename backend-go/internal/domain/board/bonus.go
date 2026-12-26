@@ -110,7 +110,7 @@ func (b *Board) SyncTakeovers(def *Def, all []Takeover) bool {
 func (b *Board) take(def *Def, t Takeover) {
 	// A fixed home station has no token of its own; its new owner needs one.
 	if home := def.Homes[t.Company]; home != "" && t.By != "" {
-		key := cityKey(home, def.homeStop(t.Company))
+		key := cityKey(home, b.homeStop(def, t.Company))
 		if def.Homes[t.By] != home && !slices.Contains(b.Tokens[key], t.Company) {
 			b.Tokens[key] = append(b.Tokens[key], t.Company)
 		}

@@ -514,11 +514,7 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 			slots = 1
 		}
 		for name, home := range def.Homes {
-			hs := 0
-			if def.HomeStop != nil {
-				hs = def.HomeStop[name]
-			}
-			if home == coord && hs == slot {
+			if home == coord && b.homeStop(def, name) == slot {
 				stations = append(stations, name)
 			}
 		}

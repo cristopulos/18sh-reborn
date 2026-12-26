@@ -61,6 +61,29 @@ export function stopsOf(tile: Tile): TileStop[] {
   ];
 }
 
+/** The stop on a home hex where the company's home station sits. */
+export function homeStop(def: MapDef, board: Board, hex: MapHex, tile: Tile, company: string): number {
+  const saved = board.homeStops?.[company];
+  if (saved !== undefined) return saved;
+  const base = def.homeStop?.[company] ?? 0;
+  const oldStops = stopsOf(hex.tile);
+  if (base < 0 || base >= oldStops.length) return base;
+  const newStops = stopsOf(tile);
+  if (newStops.length === 1) return 0;
+  const oldEdges = oldStops[base].edges ?? [];
+  let best = -1;
+  let score = 0;
+  newStops.forEach((stop, i) => {
+    const n = oldEdges.filter((e) => stop.edges?.includes(e)).length;
+    if (n > score) {
+      best = i;
+      score = n;
+    }
+  });
+  if (best < 0) return base < newStops.length ? base : 0;
+  return best;
+}
+
 /** The tile number without its hidden version suffix (16 for 16_1a). */
 export function parentOf(id: string): string {
   const cut = id.indexOf('_');
