@@ -125,8 +125,7 @@ func TestFullGame1846(t *testing.T) {
 	g.play(
 		step{"AMY cash +35", -35, "Michigan Southern runs $70 (its paper treasury 70-60+35 = 45)"},
 		step{"CARLOS cash +25", -25, "Big 4 runs $50"},
-		step{"NYC give 40 to BOB", 0, "6.91 NYC buys the Lake Shore Line from Bob"},
-		step{"BOB income 10", 0, "Bob keeps only the C&WI's $10"},
+		step{"NYC buy LSL 40", 0, "6.91 NYC buys the Lake Shore Line from Bob; Bob income 25 -> 10"},
 		step{"NYC cash -20", 20, "track to Toledo"},
 		step{"NYC cash -100", 100, "upgrades Detroit, 40 + 60"},
 		step{"NYC cash -80", 80, "token in Detroit: 240-40-20-100-80 = 0"},
@@ -134,14 +133,12 @@ func TestFullGame1846(t *testing.T) {
 		// Carlos 19, Amy 19, NYC's own share 19; the market's 4 x 19 stay in the bank.
 		// 6.75 the payout of 190 is at least twice the price of 70: 70 -> 80 -> 90.
 		step{"NYC revenue 370 half", -(180 + 19 + 57 + 19 + 19), "370 half"},
-		step{"NYC give 80 to BOB", 0, "NYC buys the Mail Contract"},
-		step{"NYC give 60 to BOB", 0, "NYC buys the C&WI: 199-80-60 = 59"},
-		step{"BOB income 0", 0, "Bob has sold all three private companies"},
+		step{"NYC buy MAIL 80", 0, "6.91 NYC buys the Mail Contract"},
+		step{"NYC buy C&WI 60", 0, "6.91 NYC buys the C&WI: 199-80-60 = 59; Bob income 10 -> 0"},
 		step{"NYC done", 0, ""},
 		step{"IC cash -80", 80, "token in Terre Haute"},
 		step{"IC cash -40", 40, "track"},
-		step{"IC give 60 to CARLOS", 0, "IC buys the Meat Packing Co.: 220-80-40-60 = 40"},
-		step{"CARLOS income 0", 0, ""},
+		step{"IC buy MPC 60", 0, "6.91 IC buys the Meat Packing Co.: 220-80-40-60 = 40"},
 		// $14 a share: Carlos 28, IC's 6 treasury shares 84, the market's 28 stay in
 		// the bank. 140 is exactly twice the price: 70 -> 80 -> 90.
 		step{"IC revenue 140 dividend", -(28 + 84), "140 full"},
@@ -149,8 +146,8 @@ func TestFullGame1846(t *testing.T) {
 		// $16 a share: Amy 48, GT's 5 treasury shares 80, the market's 32 stay in the
 		// bank. 160 is more than twice 50: 50 -> 60 -> 70.
 		step{"GT revenue 160 dividend", -(48 + 80), "160 full"},
-		step{"GT give 60 to AMY", 0, "GT buys the Michigan Southern ..."},
-		step{"GT cash +45", -45, "... and takes over its treasury: 80-60+45 = 65"},
+		step{"GT buy MS 60", 0, "6.91 GT buys the Michigan Southern at its $60 list price ..."},
+		step{"GT cash +45", -45, "... and takes over its paper treasury: 80-60+45 = 65"},
 		step{"GT done", 0, ""},
 	)
 	afterOR2 := table{
@@ -165,10 +162,10 @@ func TestFullGame1846(t *testing.T) {
 			"NYC": {cash: 59, price: 90, pres: "BOB", shares: "BOB 3, CARLOS 1, AMY 1, POOL 4, NYC 1"},
 			"IC":  {cash: 124, price: 90, pres: "CARLOS", shares: "CARLOS 2, POOL 2, IC 6"},
 		},
-		// The private companies now belong to corporations and no longer count (5.42),
-		// but the tracker cannot record that: see TestKnownIssue_1846PrivateSoldToCorporation.
-		// The counts are checked again once all private companies have closed.
-		certs: nil,
+		// The private companies now belong to corporations and no longer count (5.42);
+		// see TestRule_PrivateSoldToCorporation. Amy GT president + 1, NYC 1; Bob NYC
+		// president + 1; Carlos IC president, NYC 1, Big 4.
+		certs: map[string]int{"AMY": 3, "BOB": 2, "CARLOS": 3},
 		limit: 14, order: "NYC IC GT", priority: "BOB",
 	}
 	g.check(afterOR2)
@@ -188,15 +185,15 @@ func TestFullGame1846(t *testing.T) {
 		step{"BOB pass", 0, ""},
 		// 5.52: NYC is 100% owned by players, 90 -> 100. GT (1 share) and IC (2) have
 		// shares in the market: one column each, 70 -> 60 and 90 -> 80.
-		step{"next OR", 0, "the only income left was the Big 4's own run"},
+		step{"next OR", -40, "company income: NYC 15+10 = 25 (LSL, C&WI), IC 15 (MPC); only the Big 4's own run stays on paper"},
 	)
 	g.check(table{
-		round: "OR 2.1", bank: 6021, // 6500 - 71 - 408
+		round: "OR 2.1", bank: 5981, // 6500 - 71 - 408 - 40 income
 		cash: map[string]int{"AMY": 32, "BOB": 37, "CARLOS": 2},
 		corps: map[string]corp{
 			"GT":  {cash: 135, price: 60, pres: "AMY", shares: "AMY 4, BOB 1, POOL 1, GT 4"},
-			"NYC": {cash: 149, price: 100, pres: "BOB", shares: "BOB 5, CARLOS 3, AMY 2"},
-			"IC":  {cash: 124, price: 80, pres: "CARLOS", shares: "CARLOS 2, POOL 2, IC 6"},
+			"NYC": {cash: 174, price: 100, pres: "BOB", shares: "BOB 5, CARLOS 3, AMY 2"},
+			"IC":  {cash: 139, price: 80, pres: "CARLOS", shares: "CARLOS 2, POOL 2, IC 6"},
 		},
 		limit: 14, order: "NYC IC GT", priority: "CARLOS",
 	})
@@ -221,19 +218,19 @@ func TestFullGame1846(t *testing.T) {
 		step{"GT done", 0, ""},
 	)
 	g.check(table{
-		round: "OR 2.1", bank: 5478, // 6500 - 358 - 664
+		round: "OR 2.1", bank: 5438, // 6500 - 398 - 664
 		cash: map[string]int{"AMY": 82, "BOB": 162, "CARLOS": 114},
 		corps: map[string]corp{
 			"GT":  {cash: 55, price: 50, pres: "AMY", shares: "AMY 4, BOB 1, POOL 1, GT 4"},
-			"NYC": {cash: 399, price: 124, pres: "BOB", shares: "BOB 5, CARLOS 3, AMY 2"},
-			"IC":  {cash: 210, price: 80, pres: "CARLOS", shares: "CARLOS 2, POOL 2, IC 6"},
+			"NYC": {cash: 424, price: 124, pres: "BOB", shares: "BOB 5, CARLOS 3, AMY 2"},
+			"IC":  {cash: 225, price: 80, pres: "CARLOS", shares: "CARLOS 2, POOL 2, IC 6"},
 		},
 		limit: 14, order: "NYC IC GT", priority: "CARLOS",
 	})
 
 	// --- Operating Round 2.2: phase III begins, the private companies close ---
 	g.play(
-		step{"next OR", 0, "no income"},
+		step{"next OR", -40, "company income again: NYC 25 (LSL, C&WI), IC 15 (MPC)"},
 		step{"CARLOS cash +25", -25, "Big 4 runs $50 for the last time"},
 		// 250 paid is just over twice 124 (248): 124 -> 137 -> 150.
 		step{"NYC revenue 500 half", -500, "Bob 125, Carlos 75, Amy 50, treasury 649"},
@@ -250,12 +247,12 @@ func TestFullGame1846(t *testing.T) {
 		step{"GT done", 0, ""},
 	)
 	g.check(table{
-		round: "OR 2.2", bank: 5433, // 6500 - 665 - 402
+		round: "OR 2.2", bank: 5353, // 6500 - 745 - 402
 		cash: map[string]int{"AMY": 132, "BOB": 287, "CARLOS": 246},
 		corps: map[string]corp{
 			"GT":  {cash: 95, price: 40, pres: "AMY", shares: "AMY 4, BOB 1, POOL 3, GT 2"},
-			"NYC": {cash: 149, price: 150, pres: "BOB", shares: "BOB 5, CARLOS 3, AMY 2"},
-			"IC":  {cash: 158, price: 100, pres: "CARLOS", shares: "CARLOS 2, IC 8"},
+			"NYC": {cash: 199, price: 150, pres: "BOB", shares: "BOB 5, CARLOS 3, AMY 2"},
+			"IC":  {cash: 188, price: 100, pres: "CARLOS", shares: "CARLOS 2, IC 8"},
 		},
 		// Amy GT president + 2, NYC 2; Bob NYC president + 3, GT 1; Carlos IC president, NYC 3.
 		certs: map[string]int{"AMY": 5, "BOB": 5, "CARLOS": 4}, limit: 14,
@@ -289,12 +286,12 @@ func TestFullGame1846(t *testing.T) {
 		step{"next OR", 0, ""},
 	)
 	g.check(table{
-		round: "OR 3.1", bank: 5203, // 6500 - 525 - 772
+		round: "OR 3.1", bank: 5123, // 6500 - 605 - 772
 		cash: map[string]int{"AMY": 112, "BOB": 217, "CARLOS": 196},
 		corps: map[string]corp{
 			"GT":  {cash: 165, price: 20, pres: "BOB", shares: "BOB 3, AMY 2, POOL 5"},
-			"NYC": {cash: 149, price: 137, pres: "BOB", shares: "BOB 5, CARLOS 2, AMY 2, POOL 1"},
-			"IC":  {cash: 458, price: 100, pres: "CARLOS", shares: "CARLOS 4, AMY 1, IC 5"},
+			"NYC": {cash: 199, price: 137, pres: "BOB", shares: "BOB 5, CARLOS 2, AMY 2, POOL 1"},
+			"IC":  {cash: 488, price: 100, pres: "CARLOS", shares: "CARLOS 4, AMY 1, IC 5"},
 		},
 		// Amy NYC 2, IC 1, GT 2; Bob NYC 4 (president + 3), GT 2; Carlos NYC 2, IC 3.
 		certs: map[string]int{"AMY": 5, "BOB": 6, "CARLOS": 5}, limit: 14,
@@ -314,12 +311,12 @@ func TestFullGame1846(t *testing.T) {
 		step{"GT done", 0, ""},
 	)
 	g.check(table{
-		round: "OR 3.1", bank: 4920, // 6500 - 788 - 792
+		round: "OR 3.1", bank: 4840, // 6500 - 868 - 792
 		cash: map[string]int{"AMY": 170, "BOB": 352, "CARLOS": 266},
 		corps: map[string]corp{
 			"GT":  {cash: 165, price: 10, pres: "BOB", shares: "BOB 3, AMY 2, POOL 5"},
-			"NYC": {cash: 149, price: 150, pres: "BOB", shares: "BOB 5, CARLOS 2, AMY 2, POOL 1"},
-			"IC":  {cash: 478, price: 90, pres: "CARLOS", shares: "CARLOS 4, AMY 1, IC 5"},
+			"NYC": {cash: 199, price: 150, pres: "BOB", shares: "BOB 5, CARLOS 2, AMY 2, POOL 1"},
+			"IC":  {cash: 508, price: 90, pres: "CARLOS", shares: "CARLOS 4, AMY 1, IC 5"},
 		},
 		certs: map[string]int{"AMY": 5, "BOB": 6, "CARLOS": 5}, limit: 14,
 		order: "NYC IC GT", priority: "CARLOS",
@@ -339,11 +336,11 @@ func TestFullGame1846(t *testing.T) {
 		step{"GT revenue 0 keep", 165, "10 -> 0: 5.26 the GT closes, its $165 go to the bank, its shares are lost"},
 	)
 	g.check(table{
-		round: "OR 3.2", bank: 4530, // 6500 - 1058 - 912
+		round: "OR 3.2", bank: 4450, // 6500 - 1138 - 912
 		cash: map[string]int{"AMY": 227, "BOB": 427, "CARLOS": 404},
 		corps: map[string]corp{
-			"NYC": {cash: 299, price: 165, pres: "BOB", shares: "BOB 5, CARLOS 2, AMY 2, POOL 1"},
-			"IC":  {cash: 613, price: 112, pres: "CARLOS", shares: "CARLOS 4, AMY 1, IC 5"},
+			"NYC": {cash: 349, price: 165, pres: "BOB", shares: "BOB 5, CARLOS 2, AMY 2, POOL 1"},
+			"IC":  {cash: 643, price: 112, pres: "CARLOS", shares: "CARLOS 4, AMY 1, IC 5"},
 		},
 		certs: map[string]int{"AMY": 3, "BOB": 4, "CARLOS": 5},
 		limit: 11, // 8.2: four corporations left with 3 players
@@ -391,11 +388,11 @@ func TestFullGame1846(t *testing.T) {
 		step{"next OR", 0, "5.52 NYC 1 in the market 165 -> 150, IC 2 in the market 100 -> 90"},
 	)
 	g.check(table{
-		round: "OR 4.1", bank: 4294, // 6500 - 742 - 1464
+		round: "OR 4.1", bank: 4214, // 6500 - 822 - 1464
 		cash: map[string]int{"AMY": 180, "BOB": 222, "CARLOS": 340},
 		corps: map[string]corp{
-			"NYC": {cash: 299, price: 150, pres: "BOB", shares: "BOB 6, CARLOS 2, AMY 1, POOL 1"},
-			"IC":  {cash: 725, price: 90, pres: "AMY", shares: "AMY 3, CARLOS 1, POOL 2, IC 4"},
+			"NYC": {cash: 349, price: 150, pres: "BOB", shares: "BOB 6, CARLOS 2, AMY 1, POOL 1"},
+			"IC":  {cash: 755, price: 90, pres: "AMY", shares: "AMY 3, CARLOS 1, POOL 2, IC 4"},
 			"C&O": {cash: 280, price: 40, pres: "CARLOS", shares: "CARLOS 6, BOB 1, C&O 3"},
 			"B&O": {cash: 160, price: 40, pres: "CARLOS", shares: "CARLOS 4, B&O 6"},
 		},
@@ -422,11 +419,11 @@ func TestFullGame1846(t *testing.T) {
 		step{"B&O done", 0, ""},
 	)
 	g.check(table{
-		round: "OR 4.1", bank: 3880, // 6500 - 1176 - 1444
+		round: "OR 4.1", bank: 3800, // 6500 - 1256 - 1444
 		cash: map[string]int{"AMY": 241, "BOB": 498, "CARLOS": 437},
 		corps: map[string]corp{
-			"NYC": {cash: 299, price: 180, pres: "BOB", shares: "BOB 6, CARLOS 2, AMY 1, POOL 1"},
-			"IC":  {cash: 785, price: 90, pres: "AMY", shares: "AMY 3, CARLOS 1, POOL 2, IC 4"},
+			"NYC": {cash: 349, price: 180, pres: "BOB", shares: "BOB 6, CARLOS 2, AMY 1, POOL 1"},
+			"IC":  {cash: 815, price: 90, pres: "AMY", shares: "AMY 3, CARLOS 1, POOL 2, IC 4"},
 			"C&O": {cash: 280, price: 30, pres: "CARLOS", shares: "CARLOS 6, BOB 1, C&O 3"},
 			"B&O": {cash: 80, price: 30, pres: "CARLOS", shares: "CARLOS 4, B&O 6"},
 		},
@@ -452,11 +449,11 @@ func TestFullGame1846(t *testing.T) {
 		step{"B&O done", 0, ""},
 	)
 	g.check(table{
-		round: "OR 4.2", bank: 3190, // 6500 - 1776 - 1534
+		round: "OR 4.2", bank: 3110, // 6500 - 1856 - 1534
 		cash: map[string]int{"AMY": 349, "BOB": 828, "CARLOS": 599},
 		corps: map[string]corp{
-			"NYC": {cash: 299, price: 230, pres: "BOB", shares: "BOB 6, CARLOS 2, AMY 1, POOL 1"},
-			"IC":  {cash: 857, price: 112, pres: "AMY", shares: "AMY 3, CARLOS 1, POOL 2, IC 4"},
+			"NYC": {cash: 349, price: 230, pres: "BOB", shares: "BOB 6, CARLOS 2, AMY 1, POOL 1"},
+			"IC":  {cash: 887, price: 112, pres: "AMY", shares: "AMY 3, CARLOS 1, POOL 2, IC 4"},
 			"C&O": {cash: 298, price: 50, pres: "CARLOS", shares: "CARLOS 6, BOB 1, C&O 3"},
 			"B&O": {cash: 80, price: 20, pres: "CARLOS", shares: "CARLOS 4, B&O 6"},
 		},

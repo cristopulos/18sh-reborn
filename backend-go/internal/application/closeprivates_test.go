@@ -47,11 +47,12 @@ func TestClosePrivatesZeroesPlayerIncome(t *testing.T) {
 		t.Errorf("closeprivates message: want %q, got %q", want, res.Message)
 	}
 
-	// Closed privates pay nothing: the next OR leaves ALICE at 955.
+	// Closed privates pay nothing: their revenue leaves the income once at
+	// closing, so the next OR leaves ALICE at 955 and income is 0.
 	tc.Execute("next OR")
 	tc.Assert().
 		PlayerCash("ALICE", 955).
-		PlayerIncome("ALICE", 15) // the displayed income field is untouched
+		PlayerIncome("ALICE", 0)
 }
 
 // TestClosePrivatesUndoRestoresIncome verifies undo reopens the privates so
@@ -73,9 +74,43 @@ func TestClosePrivatesUndoRestoresIncome(t *testing.T) {
 		if private.Closed {
 			t.Errorf("%s stayed closed after undo", private.Name)
 		}
+		if private.IncomeRemoved {
+			t.Errorf("%s kept IncomeRemoved after undo", private.Name)
+		}
 	}
 	tc.Execute("next OR")
 	tc.Assert().PlayerCash("ALICE", 970) // 5 + 10 paid again
+}
+
+// TestLegacyClosedPrivateStillSubtractedFromIncome covers old saves: a private
+// closed before IncomeRemoved existed still has its revenue subtracted by
+// payIncome.
+func TestLegacyClosedPrivateStillSubtractedFromIncome(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 1830")
+	tc.Execute("player Alice 1000")
+	tc.Execute("buy SVN Alice") // face 20, revenue 5: Alice 980, income 5
+	tc.State().Players["ALICE"].Income = 10
+	// Simulate a legacy save: closed without the IncomeRemoved flag.
+	tc.State().GetPrivate("SVN").Closed = true
+
+	tc.Execute("next OR")
+	tc.Assert().PlayerCash("ALICE", 985) // 10 - 5 legacy subtraction
+}
+
+// TestClosePrivateClampsIncomeAtZero verifies closing never drives income below 0.
+func TestClosePrivateClampsIncomeAtZero(t *testing.T) {
+	tc := testutil.NewContext(t)
+	tc.Execute("variant 1830")
+	tc.Execute("player Alice 1000")
+	tc.Execute("buy SVN Alice")
+	tc.Execute("Alice income 0")
+
+	closePrivates(t, tc)
+	tc.Assert().PlayerIncome("ALICE", 0)
+	if !tc.State().GetPrivate("SVN").IncomeRemoved {
+		t.Error("new close must mark IncomeRemoved")
+	}
 }
 
 // TestClosePrivatesZeroesCompanyIncome covers the company branch: a

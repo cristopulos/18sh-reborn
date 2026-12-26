@@ -148,9 +148,7 @@ func TestFullGame1889(t *testing.T) {
 		// 7 a share: Red 28, Blue 14, Yellow 7.
 		step{"IR revenue 70 dividend", -49, "R7c2 50 -> R7c3 55"},
 		step{"IR cash -180", 180, "the first 3-train: 310"},
-		step{"IR give 160 to RED", 0, "8.8 the IR buys the Pilgrimage Railway for twice its 80: 150"},
-		step{"RED income 5", 0, ""},
-		step{"IR income 20", 0, ""},
+		step{"IR buy SIR 160", 0, "8.8 the IR buys the Pilgrimage Railway for twice its 80: 150; Red +160, income 25 -> 5"},
 		step{"IR done", 0, ""},
 	)
 	g.check(table{
@@ -160,9 +158,8 @@ func TestFullGame1889(t *testing.T) {
 			"KO": {cash: 350, price: 65, pres: "BLUE", shares: "BLUE 3, YELLOW 3, RED 1, KO 3"},
 			"IR": {cash: 150, price: 55, pres: "RED", shares: "RED 4, BLUE 2, YELLOW 1, IR 3"},
 		},
-		// Red's count is left out while the IR owns the Pilgrimage Railway:
-		// TestKnownIssue_PrivateSoldToCorporation.
-		certs: map[string]int{"BLUE": 5, "YELLOW": 7}, limit: 19,
+		// Red holds the TR private, the IR president certificate (4 shares = 3 certs) and 1 KO.
+		certs: map[string]int{"BLUE": 5, "YELLOW": 7, "RED": 5}, limit: 19,
 		order: "KO IR", priority: "RED",
 	})
 
@@ -311,8 +308,7 @@ func TestFullGame1889(t *testing.T) {
 		step{"IR done", 0, ""},
 		step{"KO revenue 230 keep", -230, "R10c1 20 -> R10c0 10"},
 		step{"KO cash -450", 450, "the first 5-train: 220+230-450 = 0"},
-		step{"closeprivates", 0, "phase 5"},
-		step{"IR income 0", 0, ""},
+		step{"closeprivates", 0, "phase 5; the IR's private closes and its income drops to 0"},
 		step{"KO done", 0, ""},
 	)
 	g.check(table{
@@ -464,12 +460,10 @@ func TestFullGame1889RulebookExamples(t *testing.T) {
 	g.saveAndLoad()
 	g.play(
 		step{"IR cash -450", 450, "the first 5-train"},
-		step{"closeprivates", 0, "the ferry is owned by a player and stays"},
+		step{"closeprivates", 0, "15 (G): the player-owned ferry stays open with revenue 50"},
 		step{"IR done", 0, ""},
 		step{"UR revenue 0 keep", 0, "R4c3 70 -> R4c2 65"},
 		step{"UR done", 0, ""},
-		// The tracker keeps paying 30: TestKnownIssue_1889FerryIncome.
-		step{"ONE income 50", 0, "15: from phase 5 the ferry pays 50"},
 		step{"next OR", -50, "One 350"},
 	)
 	if got := g.svc.GetState().Players["ONE"].Cash; got != 350 {
@@ -492,15 +486,13 @@ func TestFullGame1889RulebookExamples(t *testing.T) {
 	g.finish()
 }
 
-// TestKnownIssue_1889FerryIncome: 15 (G) "If owned by a player when the first
+// TestRule_1889FerryIncome: 15 (G) "If owned by a player when the first
 // 5-train is purchased, instead of closing, this Private Company may no longer be
 // sold to a Corporation and its revenue is increased to 50."
 //
-// Expected: after closeprivates (phase 5) the owner gets 50 in the next operating
-// round. Actual: 30, unless the income is changed by hand.
-func TestKnownIssue_1889FerryIncome(t *testing.T) {
-	t.Skip("1889: the Uno-Takamatsu Ferry keeps paying 30 after phase 5 begins")
-
+// After closeprivates (phase 5) the ferry stays open at 50 and the owner gets 50
+// in the next operating round; a second closeprivates changes nothing.
+func TestRule_1889FerryIncome(t *testing.T) {
 	g := newFullGame(t, "1889 Shikkoku", 7000)
 	g.play(
 		step{"player ONE 420", -420, ""},
@@ -509,59 +501,44 @@ func TestKnownIssue_1889FerryIncome(t *testing.T) {
 		step{"player FOUR 420", -420, ""},
 		step{"buy UTF ONE", 150, "One 270"},
 		step{"next OR", -30, "One 300"},
-		step{"closeprivates", 0, "the first 5-train; the ferry stays open"},
+		step{"closeprivates", 0, "the first 5-train; the ferry stays open at 50"},
+		step{"closeprivates", 0, "nothing changes the second time"},
 		step{"next OR", -50, "One 350"},
 	)
+	utf := g.svc.GetState().GetPrivate("UTF")
+	if utf == nil || utf.Closed || utf.Revenue != 50 {
+		t.Errorf("UTF after closeprivates: %+v, want open with revenue 50", utf)
+	}
+	if got := g.svc.GetState().Players["ONE"].Income; got != 50 {
+		t.Errorf("One's income after the ferry rises: got %d, want 50", got)
+	}
 }
 
-// TestKnownIssue_ClosedPrivateTakenFromIncome: One owns the ferry (30) and the
-// Ehime Railway (10) and sells the Ehime Railway to a corporation, which has to be
-// entered by hand as "ONE income 30". When the private companies close, the ferry
-// stays open (1889 15 G).
-//
-// Expected: One still gets the 30 that was entered (the ferry's revenue). Actual:
-// 20. Every closed private company the tracker still books under One is taken off
-// the income again, although the entered amount no longer contains it; "ONE income
-// 50" then pays 40. The same happens to any income entered after closeprivates in
-// 1830 and 1846.
-func TestKnownIssue_ClosedPrivateTakenFromIncome(t *testing.T) {
-	t.Skip("the revenue of closed private companies is taken off an income that was entered by hand")
-
+// TestRule_ClosedPrivateTakenFromIncome: closing a private company takes its
+// revenue off its owner's income once; an income typed in afterwards (here 30)
+// is paid exactly as typed.
+func TestRule_ClosedPrivateTakenFromIncome(t *testing.T) {
 	g := newFullGame(t, "1889 Shikkoku", 7000)
 	g.play(
 		step{"player ONE 1000", -1000, ""},
 		step{"player TWO 420", -420, ""},
 		step{"player THREE 420", -420, ""},
 		step{"player FOUR 420", -420, ""},
-		step{"buy UTF ONE", 150, ""},
-		step{"buy ER ONE", 40, "One 810"},
-		step{"IR par 65 10 ONE", 130, ""},
+		step{"buy ER ONE", 40, "pays 10 income: One 960"},
+		step{"next OR", -10, "One 970"},
+		step{"closeprivates", 0, "ER closes; One's income drops to 0"},
+		step{"ONE income 30", 0, "typed after closing"},
 	)
-	g.buyIPO("ONE", "IR", 2, 65)
-	g.play(
-		step{"ONE buys 1 IR from IR", 65 - 650, "5 shares: floats"},
-		step{"next OR", -40, ""},
-		step{"IR give 80 to ONE", 0, "8.8 the IR buys the Ehime Railway"},
-		step{"ONE income 30", 0, "only the ferry is left"},
-		step{"closeprivates", 0, ""},
-		step{"next OR", -30, "the ferry's 30"},
-	)
+	g.saveAndLoad()
+	g.play(step{"next OR", -30, "paid exactly 30, not 20"})
 }
 
-// TestKnownIssue_PrivateSoldToCorporation: a corporation may buy a private
-// company from a player (1846 6.91, 1830 3.2, 1889 8.8). It then no longer counts
+// TestRule_PrivateSoldToCorporation: a corporation may buy a private
+// company from a player (1846 6.91, 1830 3.1, 1889 8.8). It then no longer counts
 // towards the seller's certificate limit (1846 5.42 says so outright) and is worth
 // nothing at the end (1830 7.0 "Private companies that are owned by corporations
 // ... have no value").
-//
-// Expected: the seller has one certificate less and does not score the private
-// company. Actual: no command records the sale ("NYC buy LSL 40" is answered "A
-// company buying a private is only available in 1849"). Cash and income can be
-// moved by hand, but the seller keeps the certificate and its face value until
-// closeprivates.
-func TestKnownIssue_PrivateSoldToCorporation(t *testing.T) {
-	t.Skip("1846, 1830, 1889: a private company sold to a corporation still counts for the player who sold it")
-
+func TestRule_PrivateSoldToCorporation(t *testing.T) {
 	t.Run("1846", func(t *testing.T) {
 		g := newFullGame(t, "1846", 6500)
 		g.play(

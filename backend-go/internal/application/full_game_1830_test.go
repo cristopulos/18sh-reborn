@@ -103,11 +103,8 @@ func TestFullGame1830(t *testing.T) {
 	// --- Operating Round 1.1 ---
 	g.play(
 		step{"B&O revenue 0 keep", 0, "no train, no dividend: R0c6 100 -> R0c5 90"},
-		step{"B&O cash -160", 160, "two 2-trains: 840. Its first train closes the BO private company (3.2)"},
-		// The tracker cannot close one private company: TestKnownIssue_1830BOPrivateCloses.
-		// Dave's income is corrected by hand; the certificate count is not checked until
-		// all private companies have closed.
-		step{"DAVE income 5", 0, "only the Schuylkill Valley is left"},
+		step{"B&O cash -160", 160, "two 2-trains: 840"},
+		step{"close BO", 0, "3.2 the B&O's first train closes the BO private; Dave keeps the SVN's $5"},
 		step{"B&O done", 0, ""},
 		step{"NYC cash -80", 80, "a tile across water"},
 		step{"NYC revenue 0 keep", 0, "R3c6 76 -> R3c5 71"},
@@ -121,7 +118,7 @@ func TestFullGame1830(t *testing.T) {
 			"B&O": {cash: 840, price: 90, pres: "DAVE", shares: "DAVE 5, GERALD 2, B&O 3"},
 			"NYC": {cash: 390, price: 71, pres: "BRUCE", shares: "BRUCE 5, ALEX 3, GERALD 2"},
 		},
-		certs: map[string]int{"GERALD": 5, "BRUCE": 5}, limit: 16,
+		certs: map[string]int{"GERALD": 5, "DAVE": 5, "BRUCE": 5}, limit: 16,
 		order: "B&O NYC", priority: "DAVE",
 	})
 
@@ -170,9 +167,9 @@ func TestFullGame1830(t *testing.T) {
 			"PRR": {cash: 820, price: 71, pres: "DAVE", shares: "DAVE 4, POOL 2, PRR 4"},
 			"C&O": {cash: 710, price: 71, pres: "BRUCE", shares: "BRUCE 3, ALEX 3, GERALD 1, C&O 3"},
 		},
-		// Gerald M&H, B&O 3, NYC 1, C&O 1; Bruce D&H, NYC 3, C&O 2; Alex 2 private
-		// companies, NYC 3, C&O 3.
-		certs: map[string]int{"GERALD": 6, "BRUCE": 6, "ALEX": 8}, limit: 16,
+		// Gerald B&O 4, NYC 1, C&O 1; Dave SVN, B&O 2, PRR president + 2; Bruce
+		// D&H, NYC 3, C&O 2; Alex 2 private companies, NYC 3, C&O 3.
+		certs: map[string]int{"GERALD": 6, "DAVE": 6, "BRUCE": 6, "ALEX": 8}, limit: 16,
 		// 6.0, three at $71: C&O and PRR are further right (R4c6) than the B&O (R3c5),
 		// and the C&O was there before the PRR.
 		order: "C&O PRR B&O NYC", priority: "GERALD", // Alex was the last to act
@@ -186,17 +183,13 @@ func TestFullGame1830(t *testing.T) {
 		step{"C&O done", 0, ""},
 		step{"PRR revenue 0 keep", 0, "R4c6 71 -> R4c5 67, under the C&O"},
 		step{"PRR cash -360", 360, "two 3-trains: 460"},
-		step{"PRR give 40 to DAVE", 0, "phase 3: the PRR buys the SVN at twice its face value: 420"},
-		step{"DAVE income 0", 0, ""},
-		step{"PRR income 5", 0, "the revenue now goes to the PRR"},
+		step{"PRR buy SVN 40", 0, "3.1: the PRR buys the SVN at twice its $20 face: 420; Dave +40"},
 		step{"PRR done", 0, ""},
 		// $5 a share: Gerald 20, Dave 10, the pool share pays the treasury 5 (6.5), the
 		// 3 shares of the initial offering pay nothing.
 		step{"B&O revenue 50 dividend", -(20 + 10 + 5), "R3c5 71 -> R3c6 76"},
 		step{"B&O cash -180", 180, "a 3-train: 840+5-180 = 665"},
-		step{"B&O give 220 to GERALD", 0, "the B&O buys the M&H for twice $110: 445"},
-		step{"GERALD income 0", 0, ""},
-		step{"B&O income 20", 0, ""},
+		step{"B&O buy M&H 220", 0, "3.1: the B&O buys the M&H for twice $110: 445; Gerald +220"},
 		step{"B&O done", 0, ""},
 		// $12 a share: Bruce 48, Alex 36, Gerald 12, the pool's 24 go to the treasury.
 		step{"NYC revenue 120 dividend", -120, "R5c5 65 -> R5c6 67; treasury 414"},
@@ -212,8 +205,8 @@ func TestFullGame1830(t *testing.T) {
 			"C&O": {cash: 450, price: 67, pres: "BRUCE", shares: "BRUCE 3, ALEX 3, GERALD 1, C&O 3"},
 		},
 		// Gerald's and Dave's private companies belong to railroads now and count for
-		// nobody (4.3); see TestKnownIssue_PrivateSoldToCorporation.
-		certs: map[string]int{"BRUCE": 6, "ALEX": 8}, limit: 16,
+		// nobody (4.3); see TestRule_PrivateSoldToCorporation.
+		certs: map[string]int{"GERALD": 5, "DAVE": 5, "BRUCE": 6, "ALEX": 8}, limit: 16,
 		order: "C&O PRR B&O NYC", priority: "GERALD",
 	})
 
@@ -380,9 +373,7 @@ func TestFullGame1830(t *testing.T) {
 		step{"NYC done", 0, ""},
 		step{"PRR revenue 200 keep", -200, "R8c3 30 -> R8c2 20"},
 		step{"PRR cash -450", 450, "the first 5-train: 385+200-450 = 135"},
-		step{"closeprivates", 0, "3.2 all private companies close"},
-		step{"PRR income 0", 0, ""},
-		step{"B&O income 0", 0, ""},
+		step{"closeprivates", 0, "3.2 all private companies close; PRR and B&O income drop to 0"},
 		step{"PRR done", 0, ""},
 	)
 	g.check(table{
@@ -782,18 +773,14 @@ func TestFullGame1830MarketEdges(t *testing.T) {
 	g.finish()
 }
 
-// TestKnownIssue_1830BOPrivateCloses: 3.1/3.2 "When the B&O railroad purchases
-// its first train this private company is closed." The tracker has no command to
-// close one private company: "closeprivates" closes all of them, "close B&O"
-// closes the railroad.
+// TestRule_1830BOPrivateCloses: 3.2 "The BO private company is closed down
+// immediately when the B&O railroad purchases its first train." `close BO`
+// closes that private alone while `close B&O` acts on the railroad.
 //
-// Expected after the B&O's first train: Dave holds the Schuylkill Valley and 5
-// B&O shares (president's certificate + 3) = 5 certificates, and is worth
-// 380 + 5 x 100 + 20 = $900. Actual: 6 certificates and $1120, because the
-// closed private company still counts as a certificate and for its $220.
-func TestKnownIssue_1830BOPrivateCloses(t *testing.T) {
-	t.Skip("1830: the BO private company cannot be closed on its own when the B&O buys its first train")
-
+// After the B&O's first train: Dave holds the Schuylkill Valley and 5 B&O
+// shares (president's certificate + 3) = 5 certificates, and is worth
+// 380 + 5 x 100 + 20 = $900.
+func TestRule_1830BOPrivateCloses(t *testing.T) {
 	g := newFullGame(t, "1830", 12000)
 	g.play(
 		step{"player GERALD 1120", -1120, ""},
@@ -809,9 +796,12 @@ func TestKnownIssue_1830BOPrivateCloses(t *testing.T) {
 		step{"next OR", -35, "Dave 615"},
 		step{"DAVE cash -235", 235, "Dave 380"},
 		step{"B&O cash -80", 80, "the B&O's first train: the BO private company closes"},
-		step{"DAVE income 5", 0, ""},
+		step{"close BO", 0, "3.2: the BO private closes, leaving Dave the SVN's $5"},
 	)
 	g.certs(map[string]int{"DAVE": 5})
+	if got := g.svc.GetState().Players["DAVE"].Income; got != 5 {
+		t.Errorf("Dave's income after closing the BO private is %d, want 5", got)
+	}
 	g.scores(map[string]int{"DAVE": 380 + 500 + 20, "GERALD": 1020 + 100})
 }
 

@@ -234,15 +234,16 @@ func TestManualRedDirectLiquidation(t *testing.T) {
 	}
 }
 
-// TestUnredClearsMarker verifies `unred` clears a mistaken marker so a later
-// liquidation no longer treats the company as liquidating.
+// TestUnredClearsMarker verifies `unred` clears a legacy/manual marker on a
+// healthy market cell so a later liquidation no longer treats the company as
+// liquidating.
 func TestUnredClearsMarker(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
 	tc.Execute("banksize 500000")
 	tc.Execute("player Alice 5000")
 	tc.Execute("PRR par 100")
-	tc.Execute("PRR red")
+	tc.State().Companies["PRR"].Status = game.CompanyStatusRed
 
 	tc.Execute("PRR unred")
 	tc.Assert().CompanyStatus("PRR", "")
@@ -334,8 +335,8 @@ func TestRepayFromLiquidationKeepsRed(t *testing.T) {
 		t.Fatalf("manual red must set the marker, got %q", comp.Status)
 	}
 
-	tc.Execute("PRR repay 1") // +2 columns → index 3
-	if comp.MarketPos != 3 {
+	tc.Execute("PRR repay 1") // +2 columns from 0l → index 2
+	if comp.MarketPos != 2 {
 		t.Errorf("repay must move right, got index %d", comp.MarketPos)
 	}
 	if comp.Status != game.CompanyStatusRed {
@@ -451,7 +452,7 @@ func TestAcquireFollowsTokenArea(t *testing.T) {
 
 	tc.Execute("PRR red")
 	reject(t, tc, "PRR acquire B&O 10", "use: PRR liquidate")
-	tc.Execute("PRR unred")
+	tc.Execute("undo")
 
 	tc.Execute("PRR acquire B&O 10")
 	tc.Assert().CompanyStatus("PRR", "LIQUIDATED")

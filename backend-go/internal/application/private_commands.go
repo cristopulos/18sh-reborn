@@ -131,3 +131,152 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	res.Actor = buyer
 	return res
 }
+
+// closePrivate marks a private company closed and takes its revenue off the
+// owner's Income once. It reports whether the private was open.
+func (gs *GameService) closePrivate(private *game.PrivateCompany) bool {
+	if private == nil || private.Closed {
+		return false
+	}
+	private.Closed = true
+	if !private.IncomeRemoved {
+		private.IncomeRemoved = true
+		gs.removePrivateIncome(private)
+	}
+	return true
+}
+
+// removePrivateIncome subtracts a closed private's revenue from its owner,
+// never leaving a negative Income.
+func (gs *GameService) removePrivateIncome(private *game.PrivateCompany) {
+	if private == nil || private.Owner == "" || private.Revenue <= 0 {
+		return
+	}
+	if player, ok := gs.state.Players[private.Owner]; ok {
+		player.Income -= private.Revenue
+		if player.Income < 0 {
+			player.Income = 0
+		}
+		return
+	}
+	if comp, ok := gs.state.Companies[private.Owner]; ok {
+		comp.Income -= private.Revenue
+		if comp.Income < 0 {
+			comp.Income = 0
+		}
+	}
+}
+
+// closePrivateResult closes one named private company.
+func (gs *GameService) closePrivateResult(name string, private *game.PrivateCompany) *game.Result {
+	if !gs.closePrivate(private) {
+		res := game.NewResult(true, fmt.Sprintf("%s is already closed", private.Name), false)
+		res.Actor = name
+		return res
+	}
+	res := game.NewResult(true, fmt.Sprintf("%s closed", private.Name), true)
+	res.Actor = name
+	return res
+}
+
+// buyPrivateCompanyForRule runs the profile's corporation-buys-private rule
+// (1830, 1846, 1889). The buyer pays the seller, ownership and revenue move
+// to the corporation, and the seller loses the certificate and its value.
+func (gs *GameService) buyPrivateCompanyForRule(params map[string]interface{}) *game.Result {
+	rules := gs.rules()
+	purchase := rules.PrivatePurchase
+	buyer := strings.ToUpper(getString(params, "buyer"))
+	if resolved, _, ok := gs.state.ResolveCompanyToken(buyer); ok {
+		buyer = resolved
+	}
+	privateName := getString(params, "private")
+	price := getInt(params, "price")
+
+	comp, exists := gs.state.Companies[buyer]
+	if !exists {
+		return game.NewResult(false, fmt.Sprintf("Company %s not found", buyer), false)
+	}
+	if comp.Status == game.CompanyStatusLiquidated || comp.Par == 0 {
+		return game.NewResult(false, fmt.Sprintf("%s has not started", buyer), false)
+	}
+	if !comp.Floated {
+		return game.NewResult(false, fmt.Sprintf("%s has not floated", buyer), false)
+	}
+
+	private, candidates, ok := gs.state.ResolvePrivateToken(privateName)
+	if !ok {
+		if len(candidates) > 1 {
+			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+				strings.ToUpper(privateName), strings.Join(candidates, ", ")), false)
+		}
+		return game.NewResult(false, fmt.Sprintf("Private %s is not owned by a player (record ownership first: buy %s <player>)",
+			strings.ToUpper(privateName), strings.ToUpper(privateName)), false)
+	}
+	if private.Closed {
+		return game.NewResult(false, fmt.Sprintf("%s is closed", private.Name), false)
+	}
+	if purchase.PrivateNotSellable(private.Name) {
+		return game.NewResult(false, fmt.Sprintf("%s cannot be sold to a corporation", private.Name), false)
+	}
+	if raised, raisedRule := rules.PrivateKeepOpenRevenue(private.Name); raisedRule && private.Revenue >= raised {
+		return game.NewResult(false, fmt.Sprintf("%s may no longer be sold to a corporation", private.Name), false)
+	}
+	owner := gs.state.Players[private.Owner]
+	if owner == nil {
+		if private.Owner == "" {
+			return game.NewResult(false, fmt.Sprintf("%s is not owned by a player", private.Name), false)
+		}
+		return game.NewResult(false, fmt.Sprintf("%s is owned by %s, not a player — companies can only buy a player's private",
+			private.Name, private.Owner), false)
+	}
+
+	minPrice := purchase.MinPrice
+	if minPrice < 1 {
+		minPrice = 1
+	}
+	if purchase.MinPercent > 0 {
+		minPrice = (private.FaceValue*purchase.MinPercent + 99) / 100
+	}
+	maxPrice := private.FaceValue
+	switch {
+	case purchase.ListPriceMax:
+		if private.Treasury > 0 {
+			maxPrice = private.Treasury
+		}
+	case purchase.MaxPercent > 0:
+		maxPrice = private.FaceValue * purchase.MaxPercent / 100
+	}
+	if price < minPrice || price > maxPrice {
+		if purchase.ListPriceMax {
+			return game.NewResult(false, fmt.Sprintf("The price for %s must be $%d to $%d (at most its $%d list price)",
+				private.Name, minPrice, maxPrice, maxPrice), false)
+		}
+		return game.NewResult(false, fmt.Sprintf("The price for %s must be $%d to $%d (half to twice its $%d value)",
+			private.Name, minPrice, maxPrice, private.FaceValue), false)
+	}
+	if comp.Cash < price {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, private.Name, comp.Cash), false)
+	}
+
+	comp.AdjustCash(-price)
+	owner.AdjustCash(price)
+	private.Owner = buyer
+	private.SoldFor = price
+	if private.Revenue > 0 {
+		owner.Income -= private.Revenue
+		if owner.Income < 0 {
+			owner.Income = 0
+		}
+		comp.Income += private.Revenue
+	}
+	res := game.NewResult(true, fmt.Sprintf("%s buys %s from %s for $%d", buyer, private.Name, owner.Name, price), true)
+	res.Actor = buyer
+	if private.Revenue > 0 {
+		res.Effects = append(res.Effects, fmt.Sprintf("%s income $%d → %s", private.Name, private.Revenue, buyer))
+	}
+	if private.Treasury > 0 {
+		// 1846 6.92: an Independent Railroad brings its treasury and train.
+		res.Effects = append(res.Effects, fmt.Sprintf("%s's treasury goes to %s: record it with `%s cash +<amount>`", private.Name, buyer, buyer))
+	}
+	return res
+}

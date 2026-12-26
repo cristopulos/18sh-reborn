@@ -1006,15 +1006,16 @@ func (s *State) Clone() *State {
 	// Clone the private-company roster (deep copy: each record is mutable).
 	for _, c := range s.Privates {
 		clone.Privates = append(clone.Privates, &PrivateCompany{
-			ID:        c.ID,
-			Name:      c.Name,
-			FullName:  c.FullName,
-			FaceValue: c.FaceValue,
-			Revenue:   c.Revenue,
-			Owner:     c.Owner,
-			SoldFor:   c.SoldFor,
-			Treasury:  c.Treasury,
-			Closed:    c.Closed,
+			ID:            c.ID,
+			Name:          c.Name,
+			FullName:      c.FullName,
+			FaceValue:     c.FaceValue,
+			Revenue:       c.Revenue,
+			Owner:         c.Owner,
+			SoldFor:       c.SoldFor,
+			Treasury:      c.Treasury,
+			Closed:        c.Closed,
+			IncomeRemoved: c.IncomeRemoved,
 		})
 	}
 

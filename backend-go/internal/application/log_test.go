@@ -262,8 +262,8 @@ func TestLoanFeedbackConvention(t *testing.T) {
 // TestTrackerFeedbackDoesNotEchoAction pins the message/effect convention for
 // the turn-tracking commands: the main message states the action once and the
 // effects carry only information the main does not (never the same status
-// again). `red` keeps its consequence as the sole effect; `done` and `unred`
-// have no effect at all.
+// again). `red` reports where the token went and the pending liquidation;
+// `done` and `unred` have no effect at all.
 func TestTrackerFeedbackDoesNotEchoAction(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -271,14 +271,23 @@ func TestTrackerFeedbackDoesNotEchoAction(t *testing.T) {
 	tc.Execute("player Alice 5000")
 	tc.Execute("DRG par 100")
 
+	// A legacy/manual RED marker on a healthy cell can still be cleared.
+	tc.State().Companies["DRG"].Status = game.CompanyStatusRed
+	res := tc.Service().Execute(mustParse(t, "DRG unred"))
+	if !res.Success || res.Message != "DRG RED marker cleared" || len(res.Effects) != 0 {
+		t.Errorf("DRG unred: got success=%v message=%q effects=%v", res.Success, res.Message, res.Effects)
+	}
+
 	cases := []struct {
 		cmd    string
 		main   string
 		effect []string
 	}{
 		{"DRG done", "DRG done for OR 1.1", nil},
-		{"DRG red", "DRG marked RED", []string{"liquidation pending — record it directly with `<CO> liquidate <bid> [<buyer>]`"}},
-		{"DRG unred", "DRG RED marker cleared", nil},
+		{"DRG red", "DRG marked RED", []string{
+			"DRG token forced to 0l",
+			"liquidation pending — record it directly with `<CO> liquidate <bid> [<buyer>]`",
+		}},
 	}
 	for _, c := range cases {
 		res := tc.Service().Execute(mustParse(t, c.cmd))

@@ -222,8 +222,7 @@ func (gs *GameService) closeAllPrivates1849() []string {
 	}
 	closed := 0
 	for _, private := range gs.state.Privates {
-		if !private.Closed {
-			private.Closed = true
+		if gs.closePrivate(private) {
 			closed++
 		}
 	}
@@ -806,10 +805,13 @@ func (gs *GameService) moveDown1849(comp *entity.Company, count int, reason stri
 // ---------------------------------------------------------------------------
 
 func (gs *GameService) buyPrivateCompany(params map[string]interface{}) *game.Result {
-	if res := gs.require1849("A company buying a private"); res != nil {
-		return res
-	}
 	rules := gs.rules()
+	if rules.PrivatePurchase.Enabled {
+		return gs.buyPrivateCompanyForRule(params)
+	}
+	if !gs.is1849() {
+		return game.NewResult(false, "A company buying a private is only available in 1849, 1830, 1846 and 1889", false)
+	}
 	buyer := strings.ToUpper(getString(params, "buyer"))
 	privateName := strings.ToUpper(getString(params, "private"))
 	price := getInt(params, "price")
@@ -1117,15 +1119,7 @@ func (gs *GameService) bondInterest1849(comp *entity.Company) (companyPay, presi
 
 func (gs *GameService) close1849(name string) *game.Result {
 	if private := gs.state.GetPrivate(name); private != nil {
-		if private.Closed {
-			res := game.NewResult(true, fmt.Sprintf("%s is already closed", private.Name), false)
-			res.Actor = name
-			return res
-		}
-		private.Closed = true
-		res := game.NewResult(true, fmt.Sprintf("%s closed", private.Name), true)
-		res.Actor = name
-		return res
+		return gs.closePrivateResult(name, private)
 	}
 	if comp, exists := gs.state.Companies[name]; exists {
 		if comp.Status == game.CompanyStatusLiquidated {

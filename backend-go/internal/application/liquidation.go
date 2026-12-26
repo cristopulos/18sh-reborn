@@ -101,11 +101,13 @@ func (gs *GameService) markCompanyRed(params map[string]interface{}) *game.Resul
 		res.Actor = company
 		return res
 	}
+	// The token goes to the liquidation space now, just like the forced path
+	// for unpaid interest; syncCompanyStatus derives RED from the token.
+	effects := gs.forceLiquidation(comp)
 	comp.Status = game.CompanyStatusRed
-	// Main = the action (marking RED); the effect carries only the consequence.
 	res := game.NewResult(true, fmt.Sprintf("%s marked RED", company), true)
 	res.Actor = company
-	res.Effects = []string{"liquidation pending — record it directly with `<CO> liquidate <bid> [<buyer>]`"}
+	res.Effects = append(effects, "liquidation pending — record it directly with `<CO> liquidate <bid> [<buyer>]`")
 	return res
 }
 
@@ -543,11 +545,12 @@ func (gs *GameService) transferPrivates(from, to string) []string {
 func (gs *GameService) closePrivates(company string) []string {
 	var effects []string
 	for _, private := range gs.state.Privates {
-		if private.Owner != company || private.Closed {
+		if private.Owner != company {
 			continue
 		}
-		private.Closed = true
-		effects = append(effects, fmt.Sprintf("Private %s closes", private.Name))
+		if gs.closePrivate(private) {
+			effects = append(effects, fmt.Sprintf("Private %s closes", private.Name))
+		}
 	}
 	return effects
 }

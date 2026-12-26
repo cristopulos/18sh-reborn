@@ -43,8 +43,13 @@ func TestHalfDividendUSA10Shares(t *testing.T) {
 }
 
 // TestHalfDividendUSA2SharesOddRevenue verifies the G1817 exact-half override:
-// a 2-share corporation keeps floor(revenue/2) and distributes the rest, so the
-// odd dollar goes to the shareholders.
+// 18USA 12.5: "If the company pays half dividends, the bank pays half of the
+// earnings into the company's treasury, and the remaining half is paid out to
+// the shareholders as normal", and "When a 2-share company pays dividends the
+// president receives the full earnings amount from the bank." 1817 6.6 gives
+// the same split for $190: $95 to the treasury and $95 to the owner. For $101
+// the treasury keeps floor(101/2) = $50 and the president receives the full
+// remaining $51; no dollar is lost.
 func TestHalfDividendUSA2SharesOddRevenue(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 18USA")
@@ -54,13 +59,12 @@ func TestHalfDividendUSA2SharesOddRevenue(t *testing.T) {
 	tc.Execute("PRR par 62 2") // 2 shares issued to the company treasury
 	tc.Execute("Alice buys 2 PRR @62 from PRR")
 
-	// 101 half: retained 101/2 = 50, distributed 51. Per-share floor 25 →
-	// the president +$50; the odd dollar is not payable at $25/share.
+	// 101 half: retained 101/2 = 50, distributed 51 to the president.
 	tc.Execute("PRR revenue 101 half")
 
 	tc.Assert().
 		CompanyCash("PRR", 2*62+50).
-		PlayerCash("ALICE", 2000-2*62+50).
+		PlayerCash("ALICE", 2000-2*62+51).
 		PlayerCash("BOB", 2000).
 		CompanyLastRevenue("PRR", 101)
 

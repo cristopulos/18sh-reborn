@@ -137,10 +137,9 @@ func TestFullGame18USA(t *testing.T) {
 		// A 2-share company pays everything to its president. 60 is over 50% of 70.
 		step{"GN revenue 60 dividend", -60, "70 -> 74"},
 		step{"GN done", 0, ""},
-		// 25 retained, 25 to Cal: exactly 50% of 50, 50 -> 53. The tracker pays only
-		// 24: TestKnownIssue_18USAHalfPayTwoShare.
-		step{"B&O revenue 50 half", -49, ""},
-		step{"CAL cash +1", -1, "corrected by hand"},
+		// 25 retained, 25 to Cal: 1817 6.6 and 18USA 12.5: the president of a
+		// 2-share company receives the full half. Exactly 50% of 50, 50 -> 53.
+		step{"B&O revenue 50 half", -50, ""},
 		step{"B&O done", 0, ""},
 	)
 	g.check(table{
@@ -538,10 +537,8 @@ func TestFullGame18USALiquidation(t *testing.T) {
 		// $190 in full, 10 shares: $19 each: Cal 38, PRR 152. Over 150% of 110 (165).
 		step{"PRR revenue 190 dividend", -190, "372; 110 -> 115 -> 120 -> 127"},
 		step{"PRR done", 0, ""},
-		// $190 by half, 2 shares: 95 and 95. Over 150% of 62 (93). The tracker pays Cal
-		// only 94: TestKnownIssue_18USAHalfPayTwoShare.
-		step{"GN revenue 190 half", -189, "195; 62 -> 66 -> 70 -> 74"},
-		step{"CAL cash +1", -1, "corrected by hand"},
+		// $190 by half, 2 shares: 95 and 95 (1817 6.6). Over 150% of 62 (93).
+		step{"GN revenue 190 half", -190, "195; 62 -> 66 -> 70 -> 74"},
 		step{"GN done", 0, ""},
 		step{"next MA", 0, ""},
 		step{"next SR", 0, ""},
@@ -584,9 +581,7 @@ func TestFullGame18USALiquidation(t *testing.T) {
 	g.refuse("NYC repay 1", "12.9 no repayment in a round in which it took a loan")
 	g.play(
 		step{"NYC done", 0, ""},
-		step{"NYC red", 0, "12.6 it ends its turn without a train: liquidation"},
-		// The token belongs in the red space: TestKnownIssue_18USARedKeepsPrice.
-		step{"NYC value 0", 0, "corrected by hand"},
+		step{"NYC red", 0, "12.6 token immediately to the liquidation space (0l)"},
 		step{"GN revenue 0 keep", 0, "74 -> 70"},
 		step{"GN loan 2", -200, "395; 70 -> 56"},
 		step{"GN cash -390", 390, "track: 5"},
@@ -633,18 +628,13 @@ func TestFullGame18USALiquidation(t *testing.T) {
 	g.finish()
 }
 
-// TestKnownIssue_18USAHalfPayTwoShare: 12.5 "If the company pays half dividends,
+// TestRule_18USAHalfPayTwoShare: 12.5 "If the company pays half dividends,
 // the bank pays half of the earnings into the company's treasury, and the
-// remaining half is paid out to the shareholders", and "when a 2-share company
-// pays dividends the president receives the full earnings amount". The table in
-// 1817 6.6 gives 95 and 95 for a 2-share company with a revenue of $190.
-//
-// Expected: Ann gets $95. Actual: $94. The half is first divided by two shares and
-// rounded down (95/2 = 47) and then paid twice; $1 is lost whenever the half is an
-// odd number. (half_pay_18usa_test.go accepts the same loss for a revenue of $101.)
-func TestKnownIssue_18USAHalfPayTwoShare(t *testing.T) {
-	t.Skip("18USA: the president of a 2-share company loses $1 when half the revenue is an odd number")
-
+// remaining half is paid out to the shareholders", and "When a 2-share company
+// pays dividends the president receives the full earnings amount from the
+// bank." 1817 6.6: a company that earned $190 pays a 2-share company's half
+// dividend as $95 to the treasury and $95 to its owner.
+func TestRule_18USAHalfPayTwoShare(t *testing.T) {
 	g := newFullGame(t, "18USA", 20000)
 	g.play(
 		step{"player ANN 420", -420, ""},
@@ -652,20 +642,17 @@ func TestKnownIssue_18USAHalfPayTwoShare(t *testing.T) {
 		step{"GN par 50 2 ANN", 0, ""},
 		step{"ANN buys 2 GN from GN", 0, "Ann 320, GN 100"},
 		step{"next OR", 0, ""},
-		step{"GN revenue 190 half", -190, "Ann 415, GN 195"},
+		step{"GN revenue 190 half", -190, "95 to the treasury, Ann gets the full 95: 415; GN 195"},
 	)
 }
 
-// TestKnownIssue_18USARedKeepsPrice: 12.6 "If a company ends its turn without a
+// TestRule_18USARedKeepsPrice: 12.6 "If a company ends its turn without a
 // train, its share price token is immediately placed in the liquidation space",
 // where a share is worth nothing (16: "each share at its current market price").
 //
-// Expected after "NYC red": the NYC stands at $0 and Ann's two shares add nothing
-// to a score of 220. Actual: the NYC keeps its price of $100 and Ann scores 420.
-// A liquidation forced by unpaid interest does move the token.
-func TestKnownIssue_18USARedKeepsPrice(t *testing.T) {
-	t.Skip("18USA: a company marked red keeps its share price, also in the final scores")
-
+// After "NYC red": the NYC token is on the liquidation space, its price is $0
+// and Ann's two shares add nothing to a score of 220.
+func TestRule_18USARedKeepsPrice(t *testing.T) {
 	g := newFullGame(t, "18USA", 20000)
 	g.play(
 		step{"player ANN 420", -420, ""},
@@ -678,5 +665,9 @@ func TestKnownIssue_18USARedKeepsPrice(t *testing.T) {
 	if got := g.svc.GetState().Companies["NYC"].Value; got != 0 {
 		t.Errorf("the NYC stands at %d, want 0", got)
 	}
+	if pos := g.svc.GetState().Companies["NYC"].MarketPos; pos != 0 {
+		t.Errorf("the NYC token is at position %d, want 0 (liquidation space)", pos)
+	}
+	g.saveAndLoad()
 	g.scores(map[string]int{"ANN": 220, "BEN": 420})
 }

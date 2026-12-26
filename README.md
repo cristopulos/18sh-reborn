@@ -115,7 +115,7 @@ anything a player or a company does; the rest are global commands.
 | `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves | `PRR value 90` |
 | `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
 | `NAME done` (`end`) | Finish the company's actions in this operating round | `PRR done` |
-| `close NAME` | Remove a company (1846: returns its treasury to the bank and removes its privates) | `close B&O` |
+| `close NAME` | Close a company (1846: returns its treasury to the bank and removes its privates), or a private by its token (`close BO` is the private, `close B&O` the railroad) | `close B&O` |
 | `NAME cash ±AMOUNT` (`c`) | Adjust a player's or company's cash | `Alice cash +100` |
 | `FROM give AMOUNT to TO` | Move cash between players and companies | `PRR give 100 to Alice` |
 
@@ -190,6 +190,8 @@ start with `par` at 10 shares.
   cannot be more than the company's cash.
 - `rounding` (see Settings) decides who gets the odd dollar of a half dividend
   in 1830, 1889 and 18Mex. 1846 and 18USA use their own half-dividend rules.
+  In 18USA a 2-share company's half dividend pays the president the exact
+  distributed half (1817 6.6: $190 half = $95 treasury + $95 owner).
 - In 1830 and 1889, bank pool shares pay their dividend to the company's
   treasury. Shares in the initial offering earn nothing; the bank keeps that
   part. In 1846 treasury shares also receive the per-share dividend (including
@@ -199,16 +201,36 @@ start with `par` at 10 shares.
 
 | Command | What it does | Example |
 |---------|--------------|---------|
-| `buy [NAME] [PLAYER]` or `PLAYER buy [NAME]` | Record a private purchase at face value | `buy P15 Alice` |
-| `closeprivates` (`closeprivs`) | Close every closable private; its income stops | `closeprivates` |
+| `buy [NAME] [PLAYER]` or `PLAYER buy [NAME]` | Record a player's private purchase at face value | `buy P15 Alice` |
+| `CO buy PRIVATE PRICE` | A company buys a player's private (1830/1889: half to twice face; 1846: $1 to list price; 1849: 1–2× value) | `PRR buy SVN 40` |
+| `closeprivates` (`closeprivs`) | Close every closable private; its income leaves the owner once | `closeprivates` |
 
 Private companies exist in 1830, 1846, 1889 Shikkoku, 18USA (P1–P30) and 1849
 (SCE, SIGI, CNM, SMS, RSA); 1862 has none. The private auction (1830) and the
 private draft (1846) are played at the table: record the result with `buy`.
 With no player named, the buyer is the player whose turn it is. The face value
 is taken from the buyer, and the private's revenue is added to the buyer's
-income, paid at the start of each operating round. The 1889 private UTF never
-closes. 1849 privates, company purchases and token sales are covered below.
+income, paid at the start of each operating round.
+
+- `CO buy PRIVATE PRICE` transfers a player's private to a floated company with
+  enough cash: the price moves to the seller, the private's revenue moves from
+  the seller's income to the company's (never below 0), and the seller loses
+  the certificate and its face value from the score. 1830 and 1889 allow half
+  to twice the face value (odd face rounded up); 1830's BO private cannot be
+  sold; 1846 allows $1 to the list price (MS 60, Big 4 40, Mail Contract 80,
+  otherwise face value); 1849 is covered below. The tracker does not know phases: the
+  table plays 1846 purchases in phases I–II, and 1830 and 1889 purchases in
+  phases 3–4.
+- In 1846 a Mail Contract owned by a corporation stays open on `closeprivates`.
+- Closing a private immediately takes its revenue off its owner's income once;
+  income entered later is paid exactly as typed. `close BO` and `close MH`
+  close that private alone, while `close B&O` still closes the railroad;
+  `closeprivates` closes every closable private.
+- 1889's UTF stays open when privates close (phase 5) only if a player owns it:
+  its revenue becomes ¥50, the owner's income rises by 20 once, and it may no
+  longer be sold to a corporation. A corporate-owned or unowned UTF closes.
+
+1849 privates, company purchases and token sales are covered below.
 
 ### 18USA loans and liquidation
 
@@ -232,8 +254,9 @@ closes. 1849 privates, company purchases and token sales are covered below.
   round in which the company borrowed.
 - The price token's area decides the sale: gray cells are acquired with
   `acquire`, white cells need `friendly`, red cells are liquidated with
-  `liquidate`. `red` marks a company for a liquidation you then record with
-  `liquidate`.
+  `liquidate`. `red` puts the token straight in the liquidation space (price
+  $0) and marks the company pending liquidation; record the settlement with
+  `liquidate`. `unred` only clears a stray marker while the token is off 0l.
 - A new company pays for its station tokens when it floats: $50 with 5 shares,
   $150 with 10. A 10-share company that cannot pay owes the money, pays as soon
   as its treasury allows, and goes into liquidation if it still owes when the
@@ -319,9 +342,9 @@ companies named in the palette get their official colour.
 
 | Variant | Rules support | Sample companies |
 |---------|---------------|------------------|
-| **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit. | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
-| **1846** | Single-row market. Par $40–$150. Incremental capitalization; the two-share president certificate launches a company, and IC also gets its par price from the bank. 1846 dividend tiers and price movement. Only the president may sell before a company has operated; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. A company closes at $0. The first operating round runs in reverse price order. Certificate limits by the number of companies still in the game, launched or not. Open privates count toward the limit. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
-| **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players. | AR, IR, SR, KO, TR, KU, UR |
+| **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit; companies buy players' privates for half to twice face (the BO private is not sellable). | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
+| **1846** | Single-row market. Par $40–$150. Incremental capitalization; the two-share president certificate launches a company, and IC also gets its par price from the bank. 1846 dividend tiers and price movement. Only the president may sell before a company has operated; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. A company closes at $0. The first operating round runs in reverse price order. Certificate limits by the number of companies still in the game, launched or not. Open privates count toward the limit; companies buy players' privates for $1 to the list price (MS 60, Big 4 40; phases I–II by the table), and a corporate-owned Mail Contract stays open when privates close. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
+| **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players; companies buy players' privates for half to twice face (phases 3–4 by the table). A player-owned UTF stays open at ¥50 after privates close and cannot then be sold. | AR, IR, SR, KO, TR, KU, UR |
 | **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
 | **18Mex** | The only tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
 | **1849** | Market grid in L. Par L.68/L.100, L.144 from 6H and L.216 from 10H. 10 shares, incremental capitalization, float at 20%, 20% president certificate and a 20% last certificate. Privates, phase tracker (4H–16H), company start order, share issues and redemptions, bonds, station-token sales, E-tokens, bankruptcy and rescue. No half dividend, loans or shorts. | AFG, ATA, CTL, IFT, RCS, SFA |
@@ -753,7 +776,8 @@ connection follows the game that is open in the TUI.
 - Private company abilities are not tracked; `buy` records the purchase and its
   revenue. The exceptions are the 1849 RSA starting rule, P17, P19 and P30 on
   the 18USA map page, the 1846 Mail Contract on its map page and the 1862
-  London rail link switch.
+  London rail link switch. Private purchase phase windows (1846 I–II, 1830 and 1889
+  3–4) are not tracked: only prices and ownership rules are checked.
 - The 1830 private auction and the 1846 private draft are played at the table.
 - 1889 Shikkoku, 18USA, 1830, 1846, 1849 and 1862 have a map page.
 - The 18USA station-token exceptions (the 8-token skip and 7-token half-price

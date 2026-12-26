@@ -706,13 +706,15 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set price ([aqua]val[-], [aqua]v[-]; on the market snaps to a cell)\n" +
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Raise share size (not 18USA; market: [aqua]float 0 SIZE[-])\n" +
 		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
-		"  [aqua]close[-] [yellow]NAME[-]                  Close company\n" +
-		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Mark/clear pending liquidation (liquidate needs 0l or RED)\n\n" +
+		"  [aqua]close[-] [yellow]NAME[-]                  Close company; a private token closes that private (close BO vs close B&O)\n" +
+		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Pending liquidation: red moves token to 0l (price $0); unred clears a stray mark\n\n" +
 		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
 		"  [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]     Buy a private at face value (cheapest if omitted)\n" +
 		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]]       Same, naming the buyer first\n" +
 		"       buyer omitted = the player whose turn it is\n" +
-		"  [aqua]closeprivates[-]              Close all closable privates — income stops ([aqua]closeprivs[-])\n\n" +
+		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]    Company buys a player's private (1830/1889: half–2× face; 1846: $1–list; 1849: 1–2×)\n" +
+		"       phases not tracked (1846 I–II, 1830 and 1889 3–4); buyer must be floated with cash\n" +
+		"  [aqua]closeprivates[-]              Close all closable privates; income leaves the owner once ([aqua]closeprivs[-])\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value; 1830/1889 IPO buys to par)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
 		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +

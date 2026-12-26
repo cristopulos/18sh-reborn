@@ -802,11 +802,9 @@ func (gs *GameService) closeAllPrivates() *game.Result {
 	}
 	rules := gs.rules()
 	closed := 0
+	var effects []string
 	for _, private := range gs.state.Privates {
 		if private.Closed {
-			continue
-		}
-		if rules.PrivateNeverCloses(private.Name) {
 			continue
 		}
 		if rules.PrivateSurvivesCorporateOwner(private.Name) {
@@ -815,11 +813,26 @@ func (gs *GameService) closeAllPrivates() *game.Result {
 				continue
 			}
 		}
-		private.Closed = true
-		closed++
+		if newRevenue, keepOpen := rules.PrivateKeepOpenRevenue(private.Name); keepOpen {
+			if player, isPlayer := gs.state.Players[private.Owner]; isPlayer {
+				// The ferry stays open and raises its revenue while a player
+				// owns it; the owner's income rises by the difference once.
+				if newRevenue > private.Revenue {
+					player.Income += newRevenue - private.Revenue
+					private.Revenue = newRevenue
+					effects = append(effects, fmt.Sprintf("%s stays open — income now $%d; it may no longer be sold to a corporation", private.Name, newRevenue))
+				}
+				continue
+			}
+		}
+		if gs.closePrivate(private) {
+			closed++
+		}
 	}
-	if closed == 0 {
+	if closed == 0 && len(effects) == 0 {
 		return game.NewResult(true, "All privates already closed", false)
 	}
-	return game.NewResult(true, fmt.Sprintf("Closed %d %s — no longer paying income", closed, plural(closed, "private", "privates")), true)
+	res := game.NewResult(true, fmt.Sprintf("Closed %d %s — no longer paying income", closed, plural(closed, "private", "privates")), true)
+	res.Effects = effects
+	return res
 }
