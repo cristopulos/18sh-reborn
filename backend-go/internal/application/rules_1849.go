@@ -54,13 +54,16 @@ func (gs *GameService) markRevenueDecision(company string) {
 	gs.state.SaleBundles[revenueDecisionKey(company)] = gs.setToken()
 }
 
-// Per-stock-round sale reordering (1849 reorder_corps).
-func saleOrderSnapshotKey(round int) string { return "saleorder|" + strconv.Itoa(round) }
-func saleOrderRankKey(round int, company string) string {
-	return "saleorder|" + strconv.Itoa(round) + "|" + company
+// Per-turn sale reordering (1849 reorder_corps). The token includes the
+// round type and number; the actor marks whose stock-round turn the snapshot
+// and moved set belong to, so old per-round keys in saves are simply ignored.
+func saleActorKey(token string) string         { return "saleactor|" + token }
+func saleOrderSnapshotKey(token string) string { return "saleorder|" + token }
+func saleOrderRankKey(token, company string) string {
+	return "saleorder|" + token + "|" + company
 }
-func saleMovedKey(round int, company string) string {
-	return "salemoved|" + strconv.Itoa(round) + "|" + company
+func saleMovedKey(token, company string) string {
+	return "salemoved|" + token + "|" + company
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +209,7 @@ func (gs *GameService) setPhase1849(params map[string]interface{}) *game.Result 
 		effects = append(effects, gs.closeAllPrivates1849()...)
 	}
 	if perSet := rules.Phases.ORsPerSet[gs.state.Phase]; perSet > 0 {
-		effects = append(effects, fmt.Sprintf("%d %s per set from now on", perSet, plural(perSet, "operating round", "operating rounds")))
+		effects = append(effects, fmt.Sprintf("%d %s per set after the next stock round", perSet, plural(perSet, "operating round", "operating rounds")))
 	}
 
 	res := game.NewResult(true, fmt.Sprintf("Phase %s", gs.state.Phase), true)
@@ -934,6 +937,28 @@ func (gs *GameService) buyToken(params map[string]interface{}) *game.Result {
 // <CO> etoken
 // ---------------------------------------------------------------------------
 
+// eTokensTotal1849 is the total number of E-tokens sold in all (rules v6
+// 14.3: the first E token plus five subsequent ones).
+const eTokensTotal1849 = 6
+
+// eTokenSoldCount1849 returns how many E-tokens have been sold in all. E-token
+// sales are permanent and a closed company's token does not return to the
+// supply, so closing the first buyer does not make another first token. Old
+// saves without the counter still count the tokens corporations hold now.
+func (gs *GameService) eTokenSoldCount1849() int {
+	sold := gs.state.ETokenSold
+	held := 0
+	for _, other := range gs.state.Companies {
+		if other != nil && other.EToken {
+			held++
+		}
+	}
+	if held > sold {
+		sold = held
+	}
+	return sold
+}
+
 func (gs *GameService) buyEToken(params map[string]interface{}) *game.Result {
 	if res := gs.require1849("E-tokens"); res != nil {
 		return res
@@ -956,14 +981,11 @@ func (gs *GameService) buyEToken(params map[string]interface{}) *game.Result {
 	if comp.EToken {
 		return game.NewResult(false, fmt.Sprintf("%s already has an E-token", company), false)
 	}
-	first := true
-	for _, other := range gs.state.Companies {
-		if other != nil && other.EToken {
-			first = false
-			break
-		}
+	sold := gs.eTokenSoldCount1849()
+	if sold >= eTokensTotal1849 {
+		return game.NewResult(false, "All six E-tokens have been sold", false)
 	}
-	price, ok := eTokenPrice1849(rules, phase, first)
+	price, ok := eTokenPrice1849(rules, phase, sold == 0)
 	if !ok {
 		return game.NewResult(false, "E-tokens are not available in this phase", false)
 	}
@@ -976,6 +998,7 @@ func (gs *GameService) buyEToken(params map[string]interface{}) *game.Result {
 
 	comp.AdjustCash(-price)
 	comp.EToken = true
+	gs.state.ETokenSold = sold + 1
 	res := game.NewResult(true, fmt.Sprintf("%s buys an E-token for $%d", company, price), true)
 	res.Actor = company
 	return res
@@ -1185,6 +1208,53 @@ func (gs *GameService) close1849(name string) *game.Result {
 func (gs *GameService) closeCompany1849(comp *entity.Company) []string {
 	name := comp.Name
 	s := gs.state
+	// Capture the president before the fields are cleared: an outstanding bond
+	// falls back to them after the treasury (rules v6 14.2).
+	presidentName := comp.President
+	president := s.Players[presidentName]
+	treasury := comp.Cash
+	bond := 0
+	if rules := gs.rules(); rules.Bonds.Enabled && comp.Loans > 0 {
+		bond = rules.Bonds.Value * comp.Loans
+	}
+	effects := []string{fmt.Sprintf("%s closed — its certificates are void", name)}
+	if bond > 0 {
+		treasuryPaid := treasury
+		if treasuryPaid > bond {
+			treasuryPaid = bond
+		}
+		remaining := bond - treasuryPaid
+		presidentPaid := 0
+		if remaining > 0 && president != nil {
+			presidentPaid = president.Cash
+			if presidentPaid > remaining {
+				presidentPaid = remaining
+			}
+			if presidentPaid > 0 {
+				president.AdjustCash(-presidentPaid)
+			}
+			remaining -= presidentPaid
+		}
+		line := fmt.Sprintf("%s repays its $%d bond: $%d from the treasury", name, bond, treasuryPaid)
+		if presidentPaid > 0 {
+			line += fmt.Sprintf(", $%d from %s", presidentPaid, president.Name)
+		}
+		effects = append(effects, line)
+		if leftover := treasury - treasuryPaid; leftover > 0 {
+			effects = append(effects, fmt.Sprintf("%s treasury $%d → bank", name, leftover))
+		}
+		if remaining > 0 {
+			if president != nil {
+				effects = append(effects, fmt.Sprintf(
+					"%s must raise the remaining $%d by selling shares; record the payment with `%s cash -%d`",
+					president.Name, remaining, president.Name, remaining))
+			} else {
+				effects = append(effects, fmt.Sprintf(
+					"$%d of the $%d bond remains unpaid and there is no president to cover it; record the payment with `<PLAYER> cash -%d`",
+					remaining, bond, remaining))
+			}
+		}
+	}
 	s.ClearCompanyShares(name)
 	s.ClearCompanyShorts(name)
 	comp.Cash = 0
@@ -1225,7 +1295,7 @@ func (gs *GameService) closeCompany1849(comp *entity.Company) []string {
 		}
 		s.StartOrder = order
 	}
-	return []string{fmt.Sprintf("%s closed — its certificates are void", name)}
+	return effects
 }
 
 // ---------------------------------------------------------------------------
@@ -1318,16 +1388,17 @@ func (gs *GameService) lastCert1849(params map[string]interface{}) *game.Result 
 }
 
 // ---------------------------------------------------------------------------
-// Sale reordering (1849 reorder_corps): corporations moved through sales that
-// land on the same price cell keep their relative operating order from before
-// the stock round, and follow the unmoved corporations of that cell.
+// Sale reordering (1849 reorder_corps): when one player sells several
+// corporations in one turn and they land on the same price cell, they keep
+// their relative operating order from before that turn and follow the
+// unmoved corporations of that cell. The snapshot and moved set belong to the
+// seller's current turn only.
 // ---------------------------------------------------------------------------
 
-// snapshotSaleOrder1849 records the operating order at the start of the stock
-// round (lazily, before the first sale movement of the round).
-func (gs *GameService) snapshotSaleOrder1849() {
-	round := gs.state.RoundNumber
-	if gs.state.SaleBundles[saleOrderSnapshotKey(round)] == "set" {
+// snapshotSaleOrder1849 records the operating order at the start of the
+// seller's turn (lazily, before the first sale movement of the turn).
+func (gs *GameService) snapshotSaleOrder1849(token string) {
+	if gs.state.SaleBundles[saleOrderSnapshotKey(token)] == "set" {
 		return
 	}
 	names := make([]string, 0, len(gs.state.Companies))
@@ -1338,22 +1409,67 @@ func (gs *GameService) snapshotSaleOrder1849() {
 	}
 	gs.state.SortByOperatingOrder(names)
 	for rank, name := range names {
-		gs.state.SaleBundles[saleOrderRankKey(round, name)] = strconv.Itoa(rank)
+		gs.state.SaleBundles[saleOrderRankKey(token, name)] = strconv.Itoa(rank)
 	}
-	gs.state.SaleBundles[saleOrderSnapshotKey(round)] = "set"
+	gs.state.SaleBundles[saleOrderSnapshotKey(token)] = "set"
+}
+
+// clearSaleTurn1849 drops the sale-turn snapshot and moved set for the current
+// round, starting the next seller's turn afresh.
+func (gs *GameService) clearSaleTurn1849(token string) {
+	s := gs.state
+	delete(s.SaleBundles, saleActorKey(token))
+	delete(s.SaleBundles, saleOrderSnapshotKey(token))
+	for name := range s.Companies {
+		delete(s.SaleBundles, saleOrderRankKey(token, name))
+		delete(s.SaleBundles, saleMovedKey(token, name))
+	}
+}
+
+// beginSaleTurn1849 starts a new sale turn when the seller differs from the
+// player whose sale turn is being tracked, and snapshots the current operating
+// order before its first price move.
+func (gs *GameService) beginSaleTurn1849(seller string) string {
+	token := gs.roundToken()
+	if gs.state.SaleBundles[saleActorKey(token)] != seller {
+		gs.clearSaleTurn1849(token)
+		gs.state.SaleBundles[saleActorKey(token)] = seller
+		gs.snapshotSaleOrder1849(token)
+	}
+	return token
+}
+
+// noteSaleTurnActor1849 ends the tracked sale turn when another player acts
+// in the stock round, or anyone passes. A player's own buy between two sales
+// keeps the turn open.
+func (gs *GameService) noteSaleTurnActor1849(cmd *game.Command, result *game.Result) {
+	if !gs.rules().Market.PreserveSaleOrder || gs.state.Round != game.RoundSR {
+		return
+	}
+	token := gs.roundToken()
+	if cmd.Type == game.CmdPass {
+		gs.clearSaleTurn1849(token)
+		return
+	}
+	current := gs.state.SaleBundles[saleActorKey(token)]
+	if current == "" {
+		return
+	}
+	if taker := gs.srTurnTaker(cmd, result); taker != "" && taker != current {
+		gs.clearSaleTurn1849(token)
+	}
 }
 
 // reorderCorps1849 reorders every price cell whose corporations moved through
-// sales this stock round: unmoved corporations keep their current order, then
-// the moved ones follow in their pre-round operating order.
-func (gs *GameService) reorderCorps1849() {
+// sales this turn: unmoved corporations keep their current order, then the
+// moved ones follow in their pre-turn operating order.
+func (gs *GameService) reorderCorps1849(token string) {
 	s := gs.state
-	round := s.RoundNumber
 	// 1849 reorder_corps: nothing happens unless more than one corporation
-	// moved through sales in the round.
+	// moved through sales in the turn.
 	movedTotal := 0
 	for name := range s.Companies {
-		if s.SaleBundles[saleMovedKey(round, name)] == "1" {
+		if s.SaleBundles[saleMovedKey(token, name)] == "1" {
 			movedTotal++
 		}
 	}
@@ -1374,7 +1490,7 @@ func (gs *GameService) reorderCorps1849() {
 		s.SortByOperatingOrder(names)
 		var unmoved, moved []string
 		for _, name := range names {
-			if s.SaleBundles[saleMovedKey(round, name)] == "1" {
+			if s.SaleBundles[saleMovedKey(token, name)] == "1" {
 				moved = append(moved, name)
 			} else {
 				unmoved = append(unmoved, name)
@@ -1384,7 +1500,7 @@ func (gs *GameService) reorderCorps1849() {
 			continue
 		}
 		rank := func(name string) int {
-			value := s.SaleBundles[saleOrderRankKey(round, name)]
+			value := s.SaleBundles[saleOrderRankKey(token, name)]
 			if value == "" {
 				return 1 << 30
 			}
@@ -1414,17 +1530,17 @@ func (gs *GameService) reorderCorps1849() {
 }
 
 // applySaleReorder1849 records a sale-driven price move and re-applies the
-// 1849 same-cell operating order.
-func (gs *GameService) applySaleReorder1849(company string, moved bool) {
+// 1849 same-cell operating order within the seller's current turn.
+func (gs *GameService) applySaleReorder1849(seller, company string, moved bool) {
 	if !gs.rules().Market.PreserveSaleOrder {
 		return
 	}
 	if !moved {
 		return
 	}
-	gs.snapshotSaleOrder1849()
-	gs.state.SaleBundles[saleMovedKey(gs.state.RoundNumber, company)] = "1"
-	gs.reorderCorps1849()
+	token := gs.beginSaleTurn1849(seller)
+	gs.state.SaleBundles[saleMovedKey(token, company)] = "1"
+	gs.reorderCorps1849(token)
 }
 
 // ---------------------------------------------------------------------------

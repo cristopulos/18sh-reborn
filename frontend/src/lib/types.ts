@@ -286,6 +286,8 @@ export interface GameState {
   options?: Record<string, boolean>;
   /** 1849: order in which companies may start. Absent when the players track it themselves. */
   startOrder?: string[];
+  /** 1849: number of E-tokens sold in all (0 omitted). */
+  eTokenSold?: number;
   /** The bank ran out: the game ends after this set of operating rounds. */
   bankBroken?: boolean;
   /** 1862: the LNER has formed. */

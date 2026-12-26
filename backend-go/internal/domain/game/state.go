@@ -115,7 +115,11 @@ type State struct {
 	Phase      string          `json:"phase,omitempty"`
 	Options    map[string]bool `json:"options,omitempty"`
 	StartOrder []string        `json:"startOrder,omitempty"`
-	BankBroken bool            `json:"bankBroken,omitempty"`
+	// ETokenSold is the number of E-tokens sold in all (1849 electric option).
+	// Once the first is sold every later one costs the subsequent price; a
+	// closed company's token does not return to the supply.
+	ETokenSold int  `json:"eTokenSold,omitempty"`
+	BankBroken bool `json:"bankBroken,omitempty"`
 	// 1862: the LNER has formed (recorded by `lner`); selling no longer moves
 	// prices, chartered IPO stock is in the pool, and the final SR + OR set
 	// leads to the end of the game.
@@ -932,6 +936,7 @@ func (s *State) Clone() *State {
 	clone.ActiveCompany = s.ActiveCompany
 	clone.Takeovers = slices.Clone(s.Takeovers)
 	clone.Phase = s.Phase
+	clone.ETokenSold = s.ETokenSold
 	clone.BankBroken = s.BankBroken
 	clone.LNERFormed = s.LNERFormed
 	clone.StartOrder = slices.Clone(s.StartOrder)

@@ -394,8 +394,8 @@ Only players, corporations and the bank hold shares.
 | `CO buy PRIVATE PRICE` | Company buys a player's private for 1 to 2× its value (6H–12H; not RSA) | `ATA buy SCE 30` |
 | `CO buys token CO PRICE` | Record a station-token payment (tokens option, from 6H, once per turn) | `ATA buys token SFA 100` |
 | `CO issue n` / `CO redeem n` | From the second operating turn, once per turn: sell treasury shares to the pool or redeem one certificate | `ATA issue 2` |
-| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H); not both per turn; L.50 interest is due each turn before the bond, so repaying needs L.550 and `done` then charges the L.50 interest | `ATA loan 1` |
-| `CO etoken` | Buy an E-token (electric, bonds and tokens options, from 12H): L.1100/L.800 first, L.800/L.550 later | `ATA etoken` |
+| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H); not both per turn; L.50 interest is due each turn before the bond, so repaying needs L.550 and `done` then charges the L.50 interest; closing a bonded company repays it from the treasury then the president's cash | `ATA loan 1` |
+| `CO etoken` | Buy an E-token (electric, bonds and tokens options, from 12H): L.1100/L.800 first, L.800/L.550 later; six in all, and closing the owner does not reset the first price | `ATA etoken` |
 | `lastcert CO HOLDER` | Move the last certificate to a player, POOL or the company | `lastcert ATA ALICE` |
 | `bankrupt CO` / `PLAYER rescue` | Transfer the president's cash and close the company; a shareless president may rescue | `bankrupt ATA` |
 | `close NAME` | Close the RSA private or a company (void certificates, move the company to the end of the start order) | `close RSA` |
@@ -411,8 +411,12 @@ the 50% pool limit, the operated rule and the 20% certificate rules; a
 presidency change swaps two shares for the president's certificate. Dividends
 move one cell right when the total is at least the share price, stay put for a
 lower positive dividend and move one left for nothing paid; each share sold
-moves the price one cell down; at the end of a stock round a fully held company
-moves one up and any pool shares move it one down once. `done` without revenue
+moves the price one cell down, and several companies sold by one player in one
+turn keep their pre-turn stack order when they land on the same cell; at the
+end of a stock round a fully held company
+moves one up and any pool shares move it one down once. Closing a company with
+an outstanding bond repays it from the treasury then the president's cash (a
+shortfall is reported with the `cash -` command to record the rest). `done` without revenue
 withholds $0 and moves one left; bond interest is settled on `done` (the
 president covers a shortfall; `done` is refused if neither can pay). A price on
 0 closes the company, a company at 377 ends the game when it next finishes

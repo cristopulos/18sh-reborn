@@ -2320,8 +2320,8 @@ func Test1849PresidentHalfCertificateSale(t *testing.T) {
 }
 
 func Test1849SaleOrderPreserved(t *testing.T) {
-	// D8: two corporations moved through sales to the same cell keep their
-	// relative operating order from before the stock round even when the
+	// D8: two corporations moved through sales by the same player in one turn
+	// keep their relative operating order from before the turn even when the
 	// sales happen in the reverse order.
 	tc := new1849(t, "Alice", "Bob", "Carol")
 	mustSucceed(t, tc, "phase 6H")
@@ -2340,9 +2340,9 @@ func Test1849SaleOrderPreserved(t *testing.T) {
 		t.Fatalf("setup prices: AFG %d ATA %d", state.Companies["AFG"].Value, state.Companies["ATA"].Value)
 	}
 	// Sell ATA first (row 3 → row 4) then AFG (row 2 → row 4): both land on
-	// the same cell (4,5) = 95.
+	// the same cell (4,5) = 95. Both sales are Bob's in one turn.
 	mustSucceed(t, tc, "Bob sells 1 ATA")
-	mustSucceed(t, tc, "Alice sells 2 AFG")
+	mustSucceed(t, tc, "Bob sells 2 AFG")
 	afg, ata := state.Companies["AFG"], state.Companies["ATA"]
 	if afg.MarketPos != pos1849(4, 5) || ata.MarketPos != pos1849(4, 5) {
 		t.Fatalf("both sales must land on (4,5): AFG %v ATA %v", afg.MarketPos, ata.MarketPos)
@@ -2375,7 +2375,8 @@ func Test1849MessagesAndPhaseORs(t *testing.T) {
 		t.Errorf("RSA refusal must not mention the phase gate: %q", res.Message)
 	}
 
-	// D9: every phase result names the operating rounds per set from then on.
+	// D9: every phase result names the operating rounds per set after the next
+	// stock round (rules v6 section 6).
 	profile := game.ProfileFor("1849")
 	wantORs := map[string]int{"4H": 1, "6H": 2, "8H": 2, "10H": 3, "12H": 3, "16H": 3}
 	for phase, want := range wantORs {
@@ -2388,11 +2389,11 @@ func Test1849MessagesAndPhaseORs(t *testing.T) {
 		phase string
 		want  string
 	}{
-		{"6H", "2 operating rounds per set from now on"},
-		{"8H", "2 operating rounds per set from now on"},
-		{"10H", "3 operating rounds per set from now on"},
-		{"12H", "3 operating rounds per set from now on"},
-		{"16H", "3 operating rounds per set from now on"},
+		{"6H", "2 operating rounds per set after the next stock round"},
+		{"8H", "2 operating rounds per set after the next stock round"},
+		{"10H", "3 operating rounds per set after the next stock round"},
+		{"12H", "3 operating rounds per set after the next stock round"},
+		{"16H", "3 operating rounds per set after the next stock round"},
 	} {
 		res := mustSucceed(t, tcP, "phase "+step.phase)
 		if !hasEffect1849(res, step.want) {

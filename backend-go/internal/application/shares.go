@@ -506,11 +506,14 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	res.Actor = seller
 	// F2/F3: sale-driven price movement (1830 per share, 1846 president block).
 	posBefore := comp.MarketPos
-	gs.applySaleMarketMovement(comp, count, sellerWasPresident, res)
-	// 1849: keep the pre-round relative operating order of corporations that
-	// land on the same price cell through sales.
 	if gs.rules().Market.PreserveSaleOrder {
-		gs.applySaleReorder1849(company, comp.MarketPos != posBefore)
+		gs.beginSaleTurn1849(seller) // the order before the first price move
+	}
+	gs.applySaleMarketMovement(comp, count, sellerWasPresident, res)
+	// 1849: keep the pre-turn relative operating order of corporations that
+	// land on the same price cell through one player's sales in a turn.
+	if gs.rules().Market.PreserveSaleOrder {
+		gs.applySaleReorder1849(seller, company, comp.MarketPos != posBefore)
 	}
 	res.Effects = append(res.Effects, holdEffects...)
 	return res

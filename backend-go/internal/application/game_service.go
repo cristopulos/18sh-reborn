@@ -1657,10 +1657,6 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		gs.state.Round = game.RoundSR
 		gs.state.RoundNumber++
 		gs.state.ORNumber = 1
-		if gs.rules().Market.PreserveSaleOrder {
-			gs.snapshotSaleOrder1849()
-		}
-
 		// H8b: every stock round starts with the bank closing its shorts
 		// (engine g_1817#stock_round → #close_bank_shorts).
 		shortsEffects := gs.closeBankShorts()

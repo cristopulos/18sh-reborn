@@ -225,6 +225,7 @@ func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *ga
 	if gs.state.Round != game.RoundSR {
 		return
 	}
+	gs.noteSaleTurnActor1849(cmd, result)
 	next := gs.state.SeatAfter(gs.srTurnTaker(cmd, result))
 	if next == "" {
 		return
