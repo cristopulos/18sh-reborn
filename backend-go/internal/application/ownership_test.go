@@ -92,10 +92,10 @@ func Test1830PreFloatBuyOwnsShareAndGrowsEscrow(t *testing.T) {
 	}
 }
 
-// Test1830FloatMovesUnsoldStockToPool verifies the float transition: the
-// company's remaining IPO shares pass to the bank pool and post-float
-// purchases draw from the pool at market price.
-func Test1830FloatMovesUnsoldStockToPool(t *testing.T) {
+// Test1830FloatKeepsIPOStock verifies the float transition: the company's
+// remaining IPO shares stay out of the bank pool and post-float purchases
+// from the company take them at par, paying the bank.
+func Test1830FloatKeepsIPOStock(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1830")
 	tc.Execute("player Alice 3000")
@@ -111,38 +111,46 @@ func Test1830FloatMovesUnsoldStockToPool(t *testing.T) {
 	if !comp.Floated {
 		t.Fatal("1830 must float at 60%")
 	}
-	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 0 {
-		t.Errorf("the company must hold no shares after the float, got %d", held)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 4 {
+		t.Errorf("the company must keep 4 IPO shares after the float, got %d", held)
 	}
-	if pool := tc.State().GetPoolShares("PRR"); pool != 4 {
-		t.Fatalf("remaining IPO shares must move to the bank pool: want 4, got %d", pool)
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Fatalf("the float must not move IPO shares to the bank pool: want 0, got %d", pool)
 	}
 	if comp.Cash != 10*90 {
 		t.Errorf("full capitalization: want treasury $%d, got $%d", 10*90, comp.Cash)
 	}
 
-	// Post-float IPO purchases come from the pool at market price; no further
-	// capitalization (the treasury already received 10 × par).
-	tc.Execute("Carol buys 2 PRR @90")
-	tc.Assert().PlayerShares("CAROL", "PRR", 2)
-	if pool := tc.State().GetPoolShares("PRR"); pool != 2 {
-		t.Errorf("bank pool after the purchase: want 2, got %d", pool)
+	// A default buy sees an empty pool and points at the IPO channel.
+	res := tc.Service().Execute(mustParse(t, "Carol buys 2 PRR @90"))
+	if res.Success {
+		t.Fatalf("a pool-only buy must fail while the IPO still holds shares")
 	}
-	if comp.Cash != 10*90 {
-		t.Errorf("pool purchases must not re-capitalize the company: treasury $%d", comp.Cash)
+	if !strings.Contains(res.Message, "CAROL buys 2 PRR @90 from PRR") {
+		t.Errorf("rejection should point at the IPO purchase, got %q", res.Message)
 	}
 
-	// The float footnote reports the release and the bank transfer.
-	// (The purchase above is a plain market buy: no capitalization footnote.)
-	res := tc.Service().Execute(mustParse(t, "Bob buys 2 PRR @90"))
+	// Post-float IPO purchases take company-held stock; no further
+	// capitalization (the treasury already received 10 × par).
+	res = tc.Service().Execute(mustParse(t, "Carol buys 2 PRR @90 from PRR"))
 	if !res.Success {
-		t.Fatalf("last pool purchase failed: %s", res.Message)
+		t.Fatalf("post-float IPO purchase failed: %s", res.Message)
+	}
+	tc.Assert().PlayerShares("CAROL", "PRR", 2)
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 2 {
+		t.Errorf("IPO after the purchase: want 2, got %d", held)
+	}
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Errorf("IPO purchases must not move shares into the pool, got %d", pool)
+	}
+	if comp.Cash != 10*90 {
+		t.Errorf("IPO purchases must not re-capitalize the company: treasury $%d", comp.Cash)
 	}
 	if hasEffect(res, "capitalized") {
-		t.Errorf("pool purchases must not report capitalization, got %v", res.Effects)
+		t.Errorf("IPO purchases must not report capitalization, got %v", res.Effects)
 	}
 	if strings.Contains(res.Message, "treasury") {
-		t.Errorf("bank purchases use the neutral wording, got %q", res.Message)
+		t.Errorf("IPO purchases use the IPO wording, got %q", res.Message)
 	}
 }
 
@@ -166,13 +174,13 @@ func Test1830PresidencySecurityFromHoldings(t *testing.T) {
 		t.Errorf("the 60%% wording must be gone, got %v", res.Effects)
 	}
 
-	// Float at 60%, Alice 4 / bank 4 — still not strictly ahead of the pool.
+	// Float at 60%, Alice 4 / IPO 4 — still not strictly ahead of the IPO.
 	tc.Execute("Bob buys 2 PRR @90 from PRR")
 	tc.Execute("Alice buys 2 PRR @90 from PRR")
 	tc.Assert().Secure("PRR", false)
 
-	// Alice takes two more from the bank: 6 of 10 with only 2 buyable.
-	res = buyResult(t, "Alice buys 2 PRR @90", tc)
+	// Alice takes two more from the IPO: 6 of 10 with only 2 buyable.
+	res = buyResult(t, "Alice buys 2 PRR @90 from PRR", tc)
 	tc.Assert().President("PRR", "ALICE").Secure("PRR", true)
 	if !hasEffect(res, "presidency secure") {
 		t.Errorf("the secure transition must be footnoted, got %v", res.Effects)

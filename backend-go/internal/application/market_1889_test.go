@@ -173,15 +173,21 @@ func Test1889Float50FullCap(t *testing.T) {
 	}
 
 	// Complete the sale and check the sold-out bump: (2,3) $80 → (1,3) $90.
-	// At the float the company's remaining stock passed to the bank pool, so
-	// post-float purchases draw from POOL at market price.
-	if pool := tc.State().GetPoolShares("PRR"); pool != 5 {
-		t.Fatalf("expected 5 unsold shares in the bank pool after the float, got %d", pool)
+	// At the float the company's remaining stock stays in the initial
+	// offering; post-float IPO purchases draw from the company at par.
+	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
+		t.Fatalf("the float must not move IPO shares to the bank pool, got %d", pool)
 	}
-	tc.Execute("Alice buys 3 PRR @80") // Alice 6 (60% cap)
-	tc.Execute("Carol buys 2 PRR @80") // 10 held
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 5 {
+		t.Fatalf("expected 5 company-held IPO shares after the float, got %d", held)
+	}
+	tc.Execute("Alice buys 3 PRR @80 from PRR") // Alice 6 (60% cap)
+	tc.Execute("Carol buys 2 PRR @80 from PRR") // 10 held
 	if pool := tc.State().GetPoolShares("PRR"); pool != 0 {
 		t.Errorf("expected the bank pool empty, got %d", pool)
+	}
+	if held := tc.State().GetSharesHeld("PRR", "PRR"); held != 0 {
+		t.Errorf("expected the IPO empty, got %d", held)
 	}
 	tc.Execute("next OR") // sold-out bump lands at the SR→OR transition
 	if comp.MarketPos != game.GridPos(1, 3) || comp.Value != 90 {
@@ -201,8 +207,8 @@ func Test1889AllowsRepeatSales(t *testing.T) {
 	tc.Execute("PRR par 80")
 	tc.Execute("Alice buys 2 PRR @80 from PRR")
 	tc.Execute("Bob buys 2 PRR @80 from PRR")
-	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50% (unsold → bank pool)
-	tc.Execute("Alice buys 2 PRR @80")          // Alice 6, from the bank pool
+	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50% (4 IPO shares remain)
+	tc.Execute("Alice buys 2 PRR @80 from PRR") // Alice 6, from the IPO
 
 	// No selling in SR1.
 	if tc.ExecuteSilent("Alice sells 1 PRR @80") {
@@ -233,8 +239,8 @@ func Test1889NoRebuySameStockRound(t *testing.T) {
 	tc.Execute("PRR par 80")
 	tc.Execute("Alice buys 2 PRR @80 from PRR")
 	tc.Execute("Bob buys 2 PRR @80 from PRR")
-	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50% (unsold → bank pool)
-	tc.Execute("Alice buys 2 PRR @80")          // Alice 6, from the bank pool
+	tc.Execute("Alice buys 2 PRR @80 from PRR") // floats at 50% (4 IPO shares remain)
+	tc.Execute("Alice buys 2 PRR @80 from PRR") // Alice 6, from the IPO
 	tc.Execute("next SR")
 
 	// Two sales of the same corporation by the same player in one SR.

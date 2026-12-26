@@ -146,7 +146,7 @@ func floatThreshold(shareSize, percent int) int {
 
 // ipoSharesHeld returns the shares still held at the variant's IPO source.
 // The issuing company possesses the unissued stock in every channel (escrow
-// variants included) — the bank pool only holds player-sold shares and the
+// variants included) — the bank pool only holds player-sold shares, and the
 // escrow holds money, not shares.
 func (gs *GameService) ipoSharesHeld(company string) int {
 	switch gs.rules().Market.IPOSource {
@@ -286,9 +286,16 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		return fmt.Sprintf("%s: no share sales in the first stock round", rules.Variant)
 	}
 
-	// 1830: pool cap (50% of the company). The bank pool is the bank's
-	// holding bucket — it includes any stock the company passed to the bank at
-	// the float plus everything players sold.
+	// 1830/1889: a president cannot sell below the president's certificate
+	// unless another solvent player holds the certificate and can take over.
+	if rules.Market.PresidentSaleNeedsSuccessor {
+		if msg := gs.presidentCertSaleBan(seller, comp, count, true); msg != "" {
+			return msg
+		}
+	}
+
+	// Pool cap (50% of the company): counts only shares in the bank pool,
+	// not the company's own IPO stock.
 	if limitPercent := rules.Market.PoolShareLimitPercent; limitPercent > 0 {
 		maxPool := (comp.ShareSize*limitPercent + 99) / 100
 		if pool := gs.state.GetPoolShares(company); pool+count > maxPool {
@@ -325,14 +332,24 @@ func (gs *GameService) usaSaleRestriction(seller string, comp *entity.Company, c
 	if gs.formedThisRound(comp.Name) {
 		return fmt.Sprintf("%s was formed this stock round — its shares cannot be sold until the next one", comp.Name)
 	}
+	return gs.presidentCertSaleBan(seller, comp, count, false)
+}
+
+// presidentCertSaleBan rejects a president's sale that would leave them below
+// the president's certificate unless another player holds the certificate and
+// can take over. With skipBankrupt set, bankrupt players cannot take over.
+func (gs *GameService) presidentCertSaleBan(seller string, comp *entity.Company, count int, skipBankrupt bool) string {
 	cert := game.PresidentCertShares(comp.ShareSize)
 	if comp.President != seller || gs.state.GetSharesHeld(seller, comp.Name)-count >= cert {
 		return ""
 	}
 	// The president's certificate never enters the open market: somebody else
 	// must be able to take it over first.
-	for name := range gs.state.Players {
-		if name != seller && gs.state.GetSharesHeld(name, comp.Name) >= cert {
+	for name, player := range gs.state.Players {
+		if name == seller || skipBankrupt && player.Bankrupt {
+			continue
+		}
+		if gs.state.GetSharesHeld(name, comp.Name) >= cert {
 			return ""
 		}
 	}
@@ -493,12 +510,12 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 		}
 		comp.AdjustCash(received)
 		comp.Escrow = 0
-		// The float ends the company's possession of its unissued stock: any
-		// remaining shares pass to the bank pool (the bank is the only other
-		// shareholder entity). Post-float purchases then draw from the pool at
-		// market price through the default buy branch.
+		// Older escrow profiles passed the remaining shares to the bank pool at
+		// the float. With IPOSeparate (1830, 1889) the unsold shares stay in
+		// the initial offering under the company and remain distinct from the
+		// bank pool.
 		moved := 0
-		if rules.Market.IPOSource == game.IPOSourceEscrow {
+		if rules.Market.IPOSource == game.IPOSourceEscrow && !rules.Market.IPOSeparate {
 			if held := gs.state.GetSharesHeld(company, company); held > 0 {
 				gs.state.AddShares(company, company, -held)
 				gs.state.AddShares(game.PoolOwner, company, held)
