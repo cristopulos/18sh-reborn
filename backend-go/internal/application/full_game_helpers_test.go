@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"18sh-backend/internal/application"
+	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/infrastructure/persistence"
 )
@@ -45,7 +46,7 @@ type corp struct {
 	// (POOL) and the company's own unsold stock (its own name). A holder that is
 	// not listed must hold nothing.
 	shares string
-	loans  int
+	loans  int    // 18USA loans, 1849 bond
 	status string // 18USA: "RED" or "LIQUIDATED"
 }
 
@@ -72,6 +73,7 @@ type fullGame struct {
 	size  int                      // the printed bank: all the money of the game
 	bank  int                      // hand-kept bank: size plus every stated step.bank
 	snaps []string                 // state after every successful command, snaps[0] = empty table
+	last  string                   // the last successful command
 }
 
 // newFullGame starts a game. bankSize is the printed bank of the variant; it is
@@ -97,6 +99,20 @@ func snapshot(t *testing.T, svc *application.GameService) string {
 		t.Fatalf("cannot read the state back: %v", err)
 	}
 	delete(fields, "log")
+	if svc.GetState().GameVariant == "1862" {
+		// A refinancing lists the new shareholders in random order
+		// (TestKnownIssue_1862RefinanceShareOrder); compare them sorted.
+		shares := append([]*entity.Share(nil), svc.GetState().Shares...)
+		sort.Slice(shares, func(i, j int) bool {
+			if shares[i].Company != shares[j].Company {
+				return shares[i].Company < shares[j].Company
+			}
+			return shares[i].Owner < shares[j].Owner
+		})
+		if fields["shares"], err = json.Marshal(shares); err != nil {
+			t.Fatalf("cannot render the shares: %v", err)
+		}
+	}
 	data, err = json.Marshal(fields)
 	if err != nil {
 		t.Fatalf("cannot render the state: %v", err)
@@ -129,6 +145,22 @@ func (g *fullGame) play(steps ...step) {
 		g.bank += s.bank
 		g.conserved(fmt.Sprintf("step %d %q (%s)", len(g.snaps), s.cmd, s.why))
 		g.snaps = append(g.snaps, snapshot(g.t, g.svc))
+		g.last = s.cmd
+	}
+}
+
+// undoRedo undoes the last command and types it again: the first must give back
+// the state before it, the second the state after it.
+func (g *fullGame) undoRedo() {
+	g.t.Helper()
+	after := len(g.snaps) - 1
+	for i, cmd := range []string{"undo", g.last} {
+		if res := g.run(g.svc, cmd); !res.Success {
+			g.t.Fatalf("%q was refused while undoing and repeating %q: %s", cmd, g.last, res.Message)
+		}
+		if got, want := snapshot(g.t, g.svc), g.snaps[after-1+i]; got != want {
+			g.t.Errorf("%q while undoing and repeating %q gave another state\n got %s\nwant %s", cmd, g.last, got, want)
+		}
 	}
 }
 
@@ -163,10 +195,19 @@ func (g *fullGame) conserved(where string) {
 		if c.Status == "LIQUIDATED" {
 			want = 0 // out of the game, all its shares are returned
 		}
+		if returned1862(st, c) {
+			want = 0
+		}
 		if held[name] != want {
 			g.t.Errorf("%s: %s has %d shares in play, want %d", where, name, held[name], want)
 		}
 	}
+}
+
+// returned1862 reports whether an 1862 corporation went back to the IPO after a
+// merger or a bankruptcy. The tracker keeps its name; it must be empty.
+func returned1862(st *game.State, c *entity.Company) bool {
+	return st.GameVariant == "1862" && c.Par == 0 && c.Cash == 0 && c.President == "" && !c.Floated
 }
 
 // refuse runs a command the rules forbid: it must be refused and change nothing.
@@ -212,8 +253,8 @@ func (g *fullGame) check(want table) {
 	same("player cash", cash, want.cash)
 	g.certs(want.certs)
 
-	for name := range st.Companies {
-		if _, ok := want.corps[name]; !ok {
+	for name, c := range st.Companies {
+		if _, ok := want.corps[name]; !ok && !returned1862(st, c) {
 			g.t.Errorf("%s: company %s should not be in the game", roundName(st), name)
 		}
 	}
@@ -337,8 +378,13 @@ func (g *fullGame) scores(want map[string]int) {
 	}
 }
 
+// undoDepth is how many commands the tracker can undo (its history holds 200
+// states, one of them the current one).
+const undoDepth = 199
+
 // finish compares the game with its loaded copy, then undoes every command and
-// checks that each undo restores exactly the state before that command.
+// checks that each undo restores exactly the state before that command. Of a
+// longer game it undoes the last undoDepth commands.
 func (g *fullGame) finish() {
 	g.t.Helper()
 	if g.twin != nil {
@@ -346,7 +392,8 @@ func (g *fullGame) finish() {
 			g.t.Errorf("the game continued from the save file ended differently\n got %s\nwant %s", got, want)
 		}
 	}
-	for i := len(g.snaps) - 2; i >= 0; i-- {
+	first := max(0, len(g.snaps)-1-undoDepth)
+	for i := len(g.snaps) - 2; i >= first; i-- {
 		if res := g.run(g.svc, "undo"); !res.Success {
 			g.t.Fatalf("undo back to step %d was refused: %s", i, res.Message)
 		}
@@ -354,7 +401,10 @@ func (g *fullGame) finish() {
 			g.t.Fatalf("undo back to step %d gave another state\n got %s\nwant %s", i, got, g.snaps[i])
 		}
 	}
-	g.t.Logf("%d commands played and undone", len(g.snaps)-1)
+	g.t.Logf("%d commands played, %d undone", len(g.snaps)-1, len(g.snaps)-1-first)
+	if first > 0 {
+		return
+	}
 	st := g.svc.GetState()
 	if len(st.Players) != 0 || len(st.Companies) != 0 || len(st.Shares) != 0 {
 		g.t.Errorf("after undoing everything the table should be empty")
