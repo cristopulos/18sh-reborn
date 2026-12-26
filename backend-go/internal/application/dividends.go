@@ -58,7 +58,7 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 			comp.Operated = true
 			comp.LastRevenue = totalAmount
 		}
-		half := gs.distributeDividends(company, shareAmount, true)
+		half := gs.distributeHalfDividends(company, shareAmount, true)
 		// Treasury-funded dividend: the company pays the distributed part.
 		// Non-separate profiles debit only what leaves it; separate-IPO
 		// profiles debit the whole distributed part (the IPO portion goes to
@@ -184,7 +184,7 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 		comp.Operated = true
 		comp.AdjustCash(companyShare)
 		gs.markRevenueDecision(company)
-		split := gs.distributeDividends(company, shareAmount, payTreasury)
+		split := gs.distributeHalfDividends(company, shareAmount, payTreasury)
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
 		details = append(details, split.details...)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (half dividend)", company, amount), true)
@@ -249,11 +249,38 @@ type dividendSplit struct {
 	shorters    []string // players who paid the bank on a short position
 }
 
+// distributeHalfDividends routes a half dividend. In 18USA a 2-share company's
+// president receives the exact distributed half (12.5; 1817 6.6), not a
+// rounded per-share amount.
+func (gs *GameService) distributeHalfDividends(company string, totalAmount int, payTreasury bool) dividendSplit {
+	comp := gs.state.Companies[company]
+	exactTwo := gs.rules().Market.DividendRule == game.DividendRuleUSATiers && comp.ShareSize == 2
+	return gs.distributeDividendsExact(company, totalAmount, payTreasury, exactTwo)
+}
+
 func (gs *GameService) distributeDividends(company string, totalAmount int, payTreasury bool) dividendSplit {
+	return gs.distributeDividendsExact(company, totalAmount, payTreasury, false)
+}
+
+func (gs *GameService) distributeDividendsExact(company string, totalAmount int, payTreasury, exactTwo bool) dividendSplit {
 	comp := gs.state.Companies[company]
 	perShare := totalAmount / comp.ShareSize
 	separate := gs.rules().Market.IPOSeparate
 	split := dividendSplit{}
+	remainder := 0
+	if exactTwo {
+		remainder = totalAmount - perShare*comp.ShareSize
+	}
+	// The extra dollars of an exact 2-share half belong to the president.
+	remainderOwner := comp.President
+	if remainder > 0 && remainderOwner == "" {
+		for _, share := range gs.state.Shares {
+			if share.Company == company && share.Count > 0 && share.Owner != game.PoolOwner {
+				remainderOwner = share.Owner
+				break
+			}
+		}
+	}
 
 	for _, share := range gs.state.Shares {
 		if share.Company != company || share.Count <= 0 {
@@ -284,6 +311,18 @@ func (gs *GameService) distributeDividends(company string, totalAmount int, payT
 			}
 		}
 		payment := perShare * share.Count
+		if remainder > 0 && share.Owner == remainderOwner {
+			if line, ok := gs.payoutOwner(share.Owner, payment+remainder); ok {
+				split.details = append(split.details, line)
+				if share.Owner == company {
+					split.treasuryCut += payment + remainder
+				} else {
+					split.playerCost += payment + remainder
+				}
+				remainder = 0
+				continue
+			}
+		}
 		if line, ok := gs.payoutOwner(share.Owner, payment); ok {
 			split.details = append(split.details, line)
 			if share.Owner == company {
@@ -292,6 +331,14 @@ func (gs *GameService) distributeDividends(company string, totalAmount int, payT
 				split.playerCost += payment
 			}
 		}
+	}
+	// If no share record could receive the exact 2-share remainder (no share
+	// held by the president, or the holder could not be paid), keep it in the
+	// treasury; never drop a dollar.
+	if remainder > 0 {
+		comp.AdjustCash(remainder)
+		split.details = append(split.details, formatPayment(company, remainder))
+		split.treasuryCut += remainder
 	}
 
 	// Short positions pay the per-share amount to the BANK (§12.5).

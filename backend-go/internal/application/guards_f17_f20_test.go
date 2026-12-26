@@ -210,10 +210,10 @@ func TestBankruptcySkipsUnsellableHoldings(t *testing.T) {
 	tc.Execute("Bob buys 2 B&O @100 from B&O")
 	tc.Execute("B&O red")
 
-	// The marker leaves the stale $100 price behind — exactly the value the
-	// cascade would (wrongly) credit if it sold these shares.
-	if comp := tc.State().Companies["B&O"]; comp.Value != 100 || comp.Status != game.CompanyStatusRed {
-		t.Fatalf("setup: want B&O RED at stale $100, got value $%d status %q", comp.Value, comp.Status)
+	// `red` moves the token to the liquidation space and zeros the price, so
+	// the cascade must skip the unsellable holding.
+	if comp := tc.State().Companies["B&O"]; comp.Value != 0 || comp.MarketPos != 0 || comp.Status != game.CompanyStatusRed {
+		t.Fatalf("setup: want B&O RED at $0 on 0l, got value $%d pos %d status %q", comp.Value, comp.MarketPos, comp.Status)
 	}
 
 	// PRR: 2 shares, 2 loans, no cash. Interest $10 takes Alice to $0, then the

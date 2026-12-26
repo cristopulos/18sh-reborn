@@ -409,8 +409,9 @@ func Test1889RegistryProfile(t *testing.T) {
 	}
 }
 
-// Test1889ClosePrivates verifies the convenience command closes every private
-// except the UTF, which never closes.
+// Test1889ClosePrivates verifies the convenience command: a player-owned UTF
+// stays open with revenue 50 and the owner's income rises by 20 once; the
+// other privates close.
 func Test1889ClosePrivates(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("variant 1889 Shikkoku")
@@ -418,32 +419,41 @@ func Test1889ClosePrivates(t *testing.T) {
 	tc.Execute("player Bob 1000")
 	tc.Execute("player Carol 1000")
 	tc.Execute("player Dave 1000")
-	tc.Execute("buy") // materialise the roster; the buy itself is irrelevant here
+	tc.Execute("buy UTF Alice")
 
 	tc.Execute("closeprivates")
 	closed := 0
-	var utfClosed bool
+	var utf *game.PrivateCompany
 	for _, private := range tc.State().Privates {
 		if private.Closed {
 			closed++
-			if private.Name == "UTF" {
-				utfClosed = true
-			}
+		}
+		if private.Name == "UTF" {
+			utf = private
 		}
 	}
-	if utfClosed {
-		t.Error("UTF must never close")
+	if utf == nil || utf.Closed {
+		t.Fatal("player-owned UTF must stay open")
+	}
+	if utf.Revenue != 50 {
+		t.Errorf("UTF revenue after closeprivates: got %d, want 50", utf.Revenue)
+	}
+	if got := tc.State().Players["ALICE"].Income; got != 50 {
+		t.Errorf("owner income after UTF rises 30 -> 50: got %d, want 50", got)
 	}
 	if closed != 6 {
-		t.Errorf("closeprivates must close the 6 non-UTF privates, got %d", closed)
+		t.Errorf("closeprivates must close the 6 other privates, got %d", closed)
 	}
 
-	// Idempotent: nothing left to close.
+	// Idempotent: nothing left to close and no extra income.
 	res := tc.Service().Execute(&game.Command{
 		Type:   game.CmdClosePrivates,
 		Params: map[string]interface{}{},
 	})
 	if !res.Success || res.Message != "All privates already closed" {
 		t.Errorf("second closeprivates: got success=%v message=%q", res.Success, res.Message)
+	}
+	if got := tc.State().Players["ALICE"].Income; got != 50 {
+		t.Errorf("repeated closeprivates must not raise income again: got %d", got)
 	}
 }

@@ -46,15 +46,12 @@ func DefaultPrivates1830() []*game.PrivateCompany {
 			// corporation, but unlike 1889's TR (which carries the
 			// namespaced ID "TR-PRIV") this private needs no separate ID:
 			// privates live in State.Privates while corporations live in
-			// State.Companies, and no code path resolves a name across both
-			// collections. State.GetPrivate only sees privates (so
+			// State.Companies. State.GetPrivate only sees privates (so
 			// GetPrivate("B&O") can never return the corporation) and every
 			// corporation lookup (par, float, cash, income, dividends) uses
-			// State.Companies only. The name is therefore collision-free in
-			// the backend; renaming would only churn saves, tests and the
-			// payload. If a future feature ever needs a single private+corp
-			// namespace (e.g. a combined autocomplete), give this private an
-			// ID like "B&O-PRIV" the same way 1889 does.
+			// State.Companies only. `close` resolves an exact corporation
+			// name first (`close B&O` closes the railroad) and otherwise
+			// resolves the private token (`close BO` closes this private).
 			Name:      "B&O",
 			FaceValue: 220,
 			Revenue:   30,

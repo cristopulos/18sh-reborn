@@ -121,15 +121,16 @@ func newCloneFixture(t *testing.T) *game.State {
 
 	s.Privates = []*game.PrivateCompany{
 		{
-			ID:        "SVN",
-			Name:      "SVN",
-			FullName:  "Savannah & Western",
-			FaceValue: 40,
-			Revenue:   15,
-			Owner:     "CAROL",
-			SoldFor:   55,
-			Treasury:  70,
-			Closed:    true,
+			ID:            "SVN",
+			Name:          "SVN",
+			FullName:      "Savannah & Western",
+			FaceValue:     40,
+			Revenue:       15,
+			Owner:         "CAROL",
+			SoldFor:       55,
+			Treasury:      70,
+			Closed:        true,
+			IncomeRemoved: true,
 		},
 	}
 

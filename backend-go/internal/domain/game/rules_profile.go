@@ -581,11 +581,14 @@ type RulesProfile struct {
 	// (the variants registry keys its deck builders by this id). Empty = the
 	// variant's full private list.
 	PrivateSet string `json:"privateSet,omitempty"`
-	// PrivateCloseExempt lists privates that never close (e.g. 1889 UTF).
-	PrivateCloseExempt []string `json:"privateCloseExempt,omitempty"`
+	// PrivateKeepOpen lists privates that stay open when a player owns them
+	// as privates close, with the revenue they rise to (1889 UTF).
+	PrivateKeepOpen []PrivateKeepOpenRule `json:"privateKeepOpen,omitempty"`
 	// PrivateCloseCompanyExempt lists privates that stay open when a
 	// corporation owns them (1846 Mail Contract).
 	PrivateCloseCompanyExempt []string `json:"privateCloseCompanyExempt,omitempty"`
+	// PrivatePurchase configures a corporation buying a player's private.
+	PrivatePurchase PrivatePurchaseRules `json:"privatePurchase,omitempty"`
 	// LoanPrivateID is the private that grants its corporate owner one extra
 	// loan (18USA P15 Western Land Grant). Empty = no loan bonus.
 	LoanPrivateID string `json:"loanPrivateId,omitempty"`
@@ -638,11 +641,45 @@ func (p RulesProfile) TrackerMode() bool {
 	return p.Market.Type == MarketNone
 }
 
-// PrivateNeverCloses reports whether the named private is exempt from the
-// `closeprivates` command.
-func (p RulesProfile) PrivateNeverCloses(name string) bool {
-	for _, exempt := range p.PrivateCloseExempt {
-		if exempt == name {
+// PrivateKeepOpenRule is a private company that survives the closing of
+// privates while a player owns it and raises its revenue.
+type PrivateKeepOpenRule struct {
+	Name       string `json:"name"`
+	NewRevenue int    `json:"newRevenue"`
+}
+
+// PrivateKeepOpenRevenue returns the raised revenue of a private that stays
+// open while a player owns it.
+func (p RulesProfile) PrivateKeepOpenRevenue(name string) (int, bool) {
+	for _, rule := range p.PrivateKeepOpen {
+		if rule.Name == name {
+			return rule.NewRevenue, true
+		}
+	}
+	return 0, false
+}
+
+// PrivatePurchaseRules bounds a corporation's purchase of a player's private.
+type PrivatePurchaseRules struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// MinPercent/MaxPercent bound the price as a percentage of face value
+	// (1830, 1889: 50 and 200; an odd half rounds up).
+	MinPercent int `json:"minPercent,omitempty"`
+	MaxPercent int `json:"maxPercent,omitempty"`
+	// MinPrice is an absolute floor when MinPercent is zero (1846: $1).
+	MinPrice int `json:"minPrice,omitempty"`
+	// ListPriceMax caps the price at the list price (face value, or Treasury
+	// for the 1846 Independent Railroads) instead of a percentage.
+	ListPriceMax bool `json:"listPriceMax,omitempty"`
+	// NotSellable lists privates a corporation may never buy (1830 B&O).
+	NotSellable []string `json:"notSellable,omitempty"`
+}
+
+// PrivateNotSellable reports whether the named private may not be sold to a
+// corporation.
+func (r PrivatePurchaseRules) PrivateNotSellable(name string) bool {
+	for _, blocked := range r.NotSellable {
+		if blocked == name {
 			return true
 		}
 	}
@@ -1042,6 +1079,12 @@ func Profile1830() RulesProfile {
 		MAEnabled:          false,
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
+		PrivatePurchase: PrivatePurchaseRules{
+			Enabled:     true,
+			MinPercent:  50,
+			MaxPercent:  200,
+			NotSellable: []string{"B&O"}, // the BO private may not be sold to a corporation
+		},
 		Presets: Presets{
 			Bank:             12000,
 			StartingCash:     map[int]int{2: 1200, 3: 800, 4: 600, 5: 480, 6: 400},
@@ -1120,6 +1163,11 @@ func Profile1846() RulesProfile {
 		ShortsEnabled:      false,
 		// The Mail Contract stays open while a corporation owns it.
 		PrivateCloseCompanyExempt: []string{"MAIL"},
+		PrivatePurchase: PrivatePurchaseRules{
+			Enabled:      true,
+			MinPrice:     1,
+			ListPriceMax: true,
+		},
 		Presets: Presets{
 			BankByPlayers:    map[int]int{2: 7000, 3: 6500, 4: 7500, 5: 9000},
 			StartingCash:     map[int]int{2: 600, 3: 400, 4: 400, 5: 400},
@@ -1180,8 +1228,15 @@ func Profile1889() RulesProfile {
 		MAEnabled:          false,
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
-		PrivateCloseExempt: []string{"UTF"}, // the Uno-Takamatsu Ferry never closes
-		PrivateSet:         "1889",          // roster-aware private composition
+		// The Uno-Takamatsu Ferry stays open with ¥50 revenue while a player
+		// owns it when privates close (rule 15 G).
+		PrivateKeepOpen: []PrivateKeepOpenRule{{Name: "UTF", NewRevenue: 50}},
+		PrivatePurchase: PrivatePurchaseRules{
+			Enabled:    true,
+			MinPercent: 50,
+			MaxPercent: 200,
+		},
+		PrivateSet: "1889", // roster-aware private composition
 		Presets: Presets{
 			Bank:             7000,
 			StartingCash:     map[int]int{2: 420, 3: 420, 4: 420, 5: 390, 6: 390},

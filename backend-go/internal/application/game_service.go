@@ -264,7 +264,6 @@ func commandActor(cmd *game.Command, result *game.Result) string {
 // company resolution must never shadow a player token.
 var companyTokenParams = map[game.CommandType][]string{
 	game.CmdAddCompany:     {"name"},
-	game.CmdRemoveCompany:  {"name"},
 	game.CmdSetPar:         {"company"},
 	game.CmdSetValue:       {"company"},
 	game.CmdSplitShares:    {"company"},
@@ -1702,9 +1701,11 @@ func (gs *GameService) payIncome() string {
 	// owner's Income at acquisition, so subtract the closed portion when the
 	// owner is paid (player- and company-owned privates alike). The Open
 	// privates keep paying through the same Income field.
+	// Only legacy saves (closed before IncomeRemoved existed) still need the
+	// subtraction; new closes take the revenue off once at closing time.
 	closedRevenue := make(map[string]int)
 	for _, private := range gs.state.Privates {
-		if private.Closed && private.Owner != "" {
+		if private.Closed && !private.IncomeRemoved && private.Owner != "" {
 			closedRevenue[private.Owner] += private.Revenue
 		}
 	}
@@ -1798,23 +1799,56 @@ func (gs *GameService) setSharesToBank(params map[string]interface{}) *game.Resu
 }
 
 func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result {
-	name := strings.ToUpper(getString(params, "name"))
+	name := strings.ToUpper(strings.TrimSpace(getString(params, "name")))
 
 	// 1862: `close X` unconditionally deletes the corporation; parring it
 	// again recreates it fresh.
 	if gs.rules().Chartered.Enabled {
+		if resolved, candidates, ok := gs.state.ResolveCompanyToken(name); ok {
+			name = resolved
+		} else if len(candidates) > 1 {
+			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+				name, strings.Join(candidates, ", ")), false)
+		}
 		return gs.close1862(name)
 	}
 
 	// 1849: `close X` closes a private (RSA) or a company; it never deletes
 	// the record, so a closed company can start again later.
 	if gs.rules().Phases.Enabled {
+		if gs.state.GetPrivate(name) == nil {
+			if resolved, candidates, ok := gs.state.ResolveCompanyToken(name); ok {
+				name = resolved
+			} else if len(candidates) > 1 {
+				return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+					name, strings.Join(candidates, ", ")), false)
+			}
+		}
 		return gs.close1849(name)
 	}
 
-	comp, exists := gs.state.Companies[name]
-	if !exists {
-		return game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
+	// An exact corporation name wins (1830 `close B&O` closes the railroad);
+	// otherwise a private token closes that private (`close BO`, `close MH`).
+	comp, companyExists := gs.state.Companies[name]
+	if !companyExists {
+		if private, candidates, ok := gs.state.ResolvePrivateToken(name); ok {
+			return gs.closePrivateResult(name, private)
+		} else if len(candidates) > 1 {
+			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+				name, strings.Join(candidates, ", ")), false)
+		}
+	}
+	if !companyExists {
+		resolved, candidates, ok := gs.state.ResolveCompanyToken(name)
+		if !ok {
+			if len(candidates) > 1 {
+				return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+					name, strings.Join(candidates, ", ")), false)
+			}
+			return game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
+		}
+		name = resolved
+		comp = gs.state.Companies[name]
 	}
 
 	effects := gs.closeCorporation(comp)
