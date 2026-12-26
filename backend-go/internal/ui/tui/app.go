@@ -482,7 +482,7 @@ func (a *App) refreshData() {
 
 		for _, shr := range state.Shares {
 			if shr.Company == company.Name && shr.Count > 0 {
-				if shr.Owner == company.Name {
+				if shr.Owner == company.Name || shr.Owner == game.RedeemedOwner {
 					companyShares += shr.Count
 				} else {
 					regularShares = append(regularShares, fmt.Sprintf("%sx%d", shr.Owner, shr.Count))

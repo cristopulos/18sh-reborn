@@ -529,7 +529,7 @@ func (gs *GameService) addPlayer(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s is already a company", name), false)
 	}
 
-	if name == game.PoolOwner {
+	if name == game.PoolOwner || name == game.RedeemedOwner {
 		return game.NewResult(false, name+" is a reserved owner name", false)
 	}
 
@@ -640,7 +640,7 @@ func (gs *GameService) companyNameTaken(name string) string {
 	if _, exists := gs.state.Players[name]; exists {
 		return fmt.Sprintf("%s is already a player", name)
 	}
-	if name == game.PoolOwner || name == "BANK" {
+	if name == game.PoolOwner || name == game.RedeemedOwner || name == "BANK" {
 		return name + " is a reserved owner name"
 	}
 	return ""
@@ -747,7 +747,7 @@ func (gs *GameService) sharesSold(company string) bool {
 			continue
 		}
 		switch share.Owner {
-		case game.PoolOwner, company:
+		case game.PoolOwner, company, game.RedeemedOwner:
 			continue
 		}
 		return true

@@ -209,8 +209,8 @@ func (gs *GameService) setPar1862(company string, params map[string]interface{},
 	comp.ShareSize = 10
 	comp.Par = par
 	comp.Value = par
-	gs.setMarketPos(comp, pos)
 	comp.Chartered = !unchartered
+	gs.setMarketPos(comp, pos)
 	comp.President = president
 	comp.Trainless = false
 	comp.Receivership = false
@@ -279,9 +279,6 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 	source := strings.ToUpper(strings.TrimSpace(getString(params, "source")))
 	rules := gs.rules()
 
-	if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
-		return game.NewResult(false, "Only players may buy shares in 1862", false)
-	}
 	company, ok := gs.resolveCompany1862(rawCompany)
 	if !ok {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", strings.ToUpper(rawCompany)), false)
@@ -299,6 +296,14 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 
 	if source == "BANK" {
 		source = game.PoolOwner
+	}
+	// 7.13: a corporation may redeem one of its own pool shares per OR. The
+	// company itself is the only non-player buyer allowed.
+	if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
+		if buyer == company && source == game.PoolOwner {
+			return gs.redeemShare1862(comp, count, price)
+		}
+		return game.NewResult(false, "Only players may buy shares in 1862", false)
 	}
 	if source == "" {
 		// Default channel: shares still in the company's IPO/treasury first
@@ -409,7 +414,7 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 
 	effects := append([]string(nil), lockEffects...)
 	effects = append(effects, gs.updatePresidency1862(comp, buyer)...)
-	if !comp.Floated && gs.playerHeld(company) >= floatThreshold(comp.ShareSize, rules.Float.Percent) {
+	if !comp.Floated && gs.floatCount1862(company) >= floatThreshold(comp.ShareSize, rules.Float.Percent) {
 		effects = append(effects, gs.float1862(comp)...)
 	}
 
@@ -426,13 +431,23 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 	return res
 }
 
-// float1862 floats a corporation at 50% player-held: a chartered corporation
-// receives 10×par from the bank and pays for its three tokens; an unchartered
-// one chooses 2–7 tokens from its treasury.
+// floatCount1862 counts the shares that count toward flotation (6.5.4):
+// shares bought from the IPO or company, including any now sitting in the
+// bank pool after a sale.
+func (gs *GameService) floatCount1862(company string) int {
+	return gs.playerHeld(company) + gs.state.GetPoolShares(company)
+}
+
+// float1862 floats a corporation at 50% bought from the IPO or company: a
+// chartered corporation receives 10×par from the bank and pays for its three
+// tokens; an unchartered one chooses 2–7 tokens from its treasury.
 func (gs *GameService) float1862(comp *entity.Company) []string {
 	rules := gs.rules()
 	comp.Floated = true
 	if comp.Chartered {
+		// 4.2: a chartered company's market marker is placed when it floats,
+		// at the bottom of any stack on its par space.
+		gs.state.StampMarketPosition(comp)
 		payout := comp.ShareSize * comp.Par
 		comp.AdjustCash(payout)
 		effects := []string{fmt.Sprintf("%s floats at 50%% — the bank pays $%d", comp.Name, payout)}
@@ -448,6 +463,101 @@ func (gs *GameService) float1862(comp *entity.Company) []string {
 	return []string{fmt.Sprintf("%s floats at 50%% — choose 2–7 tokens from the treasury: %s tokens <n>", comp.Name, comp.Name)}
 }
 
+// stampOperated1862 places a company's market marker at the bottom of its
+// price stack when it operates (7.1), even if its price did not move.
+func (gs *GameService) stampOperated1862(comp *entity.Company) {
+	if gs.is1862() && comp != nil && comp.Floated && comp.MarketPos != game.NotOnMarket {
+		gs.state.StampMarketPosition(comp)
+	}
+}
+
+// redeemShare1862 is 7.13: the corporation buys one of its own shares from the
+// bank pool per operating round at the current market price, paid from its
+// treasury; the price does not move. The redeemed share sits in the company's
+// REDEEMED holding, separate from any unsold IPO stock, and pays dividends to
+// the company.
+func (gs *GameService) redeemShare1862(comp *entity.Company, count, price int) *game.Result {
+	company := comp.Name
+	if gs.state.Round != game.RoundOR {
+		return game.NewResult(false, fmt.Sprintf("%s can only redeem a share during an operating round", company), false)
+	}
+	if count != 1 {
+		return game.NewResult(false, fmt.Sprintf("%s may redeem only one share per operating round", company), false)
+	}
+	if comp.Receivership {
+		return game.NewResult(false, fmt.Sprintf("%s is in receivership — it cannot redeem shares", company), false)
+	}
+	if !comp.Floated {
+		return game.NewResult(false, fmt.Sprintf("%s has not floated yet — it cannot redeem shares", company), false)
+	}
+	key := "redeem|" + company
+	if gs.state.SaleBundles[key] == gs.setToken() {
+		return game.NewResult(false, fmt.Sprintf("%s already redeemed a share this operating round", company), false)
+	}
+	pool := gs.state.GetPoolShares(company)
+	if pool < 1 {
+		return game.NewResult(false, fmt.Sprintf("The bank pool holds no %s shares to redeem", company), false)
+	}
+	if price > 0 && price != comp.Value {
+		return game.NewResult(false, fmt.Sprintf("%s shares redeem at the current market price $%d", company, comp.Value), false)
+	}
+	price = comp.Value
+	if price <= 0 {
+		return game.NewResult(false, fmt.Sprintf("%s has no share price", company), false)
+	}
+	if comp.Cash < price {
+		return game.NewResult(false, fmt.Sprintf("%s needs $%d to redeem 1 %s share (has $%d)", company, price, company, comp.Cash), false)
+	}
+	gs.state.SaleBundles[key] = gs.setToken()
+	comp.AdjustCash(-price)
+	gs.state.AddShares(game.PoolOwner, company, -1)
+	gs.state.AddShares(game.RedeemedOwner, company, 1)
+	res := game.NewResult(true, fmt.Sprintf("%s redeems 1 %s from the bank pool @ $%d", company, company, price), true)
+	res.Actor = company
+	return res
+}
+
+// seatOrderFromLeft1862 lists the players in seating order starting just to
+// the left of reference (6.3: ties go to the player closest to the previous
+// director's left). Without a reference it uses the turn order as given.
+func (gs *GameService) seatOrderFromLeft1862(reference string) []string {
+	base := make([]string, 0, len(gs.state.Players))
+	seen := make(map[string]bool)
+	for _, name := range gs.state.TurnOrder {
+		if _, ok := gs.state.Players[name]; ok && !seen[name] {
+			base = append(base, name)
+			seen[name] = true
+		}
+	}
+	for _, name := range sortedPlayerNames1862(gs.state.Players) {
+		if !seen[name] {
+			base = append(base, name)
+		}
+	}
+	if reference != "" {
+		for i, name := range base {
+			if strings.EqualFold(name, reference) {
+				base = append(base[i+1:], base[:i+1]...)
+				break
+			}
+		}
+	}
+	return base
+}
+
+// bestHolder1862 returns the largest holder of at least minShares; ties go to
+// the first player in seat order from reference's left.
+func (gs *GameService) bestHolder1862(comp *entity.Company, minShares int, reference string) (string, int) {
+	best, bestHeld := "", 0
+	for _, pname := range gs.seatOrderFromLeft1862(reference) {
+		held := gs.state.GetSharesHeld(pname, comp.Name)
+		if held >= minShares && held > bestHeld {
+			best, bestHeld = pname, held
+		}
+	}
+	return best, bestHeld
+}
+
 // updatePresidency1862 keeps the presidency on the largest holder of at least
 // 30%: a vacant or receivership seat is taken, and a strictly larger holder
 // takes the seat from the sitting president.
@@ -455,14 +565,8 @@ func (gs *GameService) updatePresidency1862(comp *entity.Company, buyer string) 
 	threshold := gs.presidencyShares1862(comp)
 	name := comp.Name
 	wasReceivership := comp.Receivership
-	best, bestHeld := "", 0
-	for _, pname := range sortedPlayerNames1862(gs.state.Players) {
-		held := gs.state.GetSharesHeld(pname, name)
-		if held > bestHeld {
-			best, bestHeld = pname, held
-		}
-	}
 	if comp.President == "" {
+		best, bestHeld := gs.bestHolder1862(comp, threshold, comp.LastPresident)
 		if bestHeld >= threshold {
 			comp.President = best
 			comp.Receivership = false
@@ -501,6 +605,10 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 	count := getInt(params, "count")
 	price := getInt(params, "price")
 	flat := getBool(params, "flat")
+	total := getBool(params, "total")
+	if total && !flat {
+		return game.NewResult(false, "total is only used with a flat sale (for an option certificate)", false)
+	}
 	rules := gs.rules()
 
 	company, ok := gs.resolveCompany1862(rawCompany)
@@ -518,30 +626,53 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 		return game.NewResult(false, "Price cannot be negative", false)
 	}
 
-	// Treasury sales (unchartered emergency raises): the company sells its own
-	// shares to the pool, the bank pays the explicit price, and the price drops
-	// one cell per share with no ignore.
+	// Company share sales (7.11.1 / 7.13): the company sells its own shares
+	// (unchartered treasury stock, or redeemed shares for any company) to the
+	// pool, the bank pays the explicit price, and the price drops one cell per
+	// share — at full price, only on a non-flat sale, only after the float and
+	// only before the LNER.
 	if seller == comp.Name {
+		treasury := gs.state.GetSharesHeld(seller, company)
+		redeemed := gs.state.GetSharesHeld(game.RedeemedOwner, company)
+		owned := treasury
 		if comp.Chartered {
-			return game.NewResult(false, fmt.Sprintf("%s is chartered — it has no treasury shares and cannot raise money this way", company), false)
+			owned = redeemed
+		} else {
+			owned = treasury + redeemed
 		}
-		owned := gs.state.GetSharesHeld(seller, company)
 		if owned < count {
-			return game.NewResult(false, fmt.Sprintf("%s only holds %d %s %s in its treasury", company, owned, company, plural(owned, "share", "shares")), false)
+			if comp.Chartered && treasury > 0 {
+				return game.NewResult(false, fmt.Sprintf("%s is chartered — its %d unsold IPO shares are not treasury stock; it holds %d redeemed %s",
+					company, treasury, redeemed, plural(redeemed, "share", "shares")), false)
+			}
+			return game.NewResult(false, fmt.Sprintf("%s only holds %d %s %s on its charter", company, owned, company, plural(owned, "share", "shares")), false)
 		}
 		if price == 0 {
 			price = comp.Value
 		}
 		if price <= 0 {
-			return game.NewResult(false, "A treasury sale needs a positive price", false)
+			return game.NewResult(false, "A company share sale needs a positive price", false)
 		}
 		comp.AdjustCash(price * count)
-		gs.state.AddShares(seller, company, -count)
+		fromRedeemed := redeemed
+		if fromRedeemed > count {
+			fromRedeemed = count
+		}
+		if fromRedeemed > 0 {
+			gs.state.AddShares(game.RedeemedOwner, company, -fromRedeemed)
+		}
+		if remaining := count - fromRedeemed; remaining > 0 {
+			gs.state.AddShares(seller, company, -remaining)
+		}
 		gs.state.AddShares(game.PoolOwner, company, count)
 		res := game.NewResult(true, fmt.Sprintf("%s sells %d %s from the treasury @ $%d", company, count, company, price), true)
 		res.Actor = company
-		if line, moved := gs.moveDown1862(comp, count, "treasury sale"); moved {
-			res.Effects = append(res.Effects, line)
+		if flat {
+			res.Message += " (flat — price unchanged)"
+		} else if comp.Floated && !gs.state.LNERFormed && comp.MarketPos != game.NotOnMarket {
+			if line, moved := gs.moveDown1862(comp, count, "company sale"); moved {
+				res.Effects = append(res.Effects, line)
+			}
 		}
 		return res
 	}
@@ -578,24 +709,35 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 			}
 		}
 		after := owned - count
-		if maxOther < threshold && poolBefore < after {
+		ownOrdinary := owned - threshold
+		if ownOrdinary < 0 {
+			ownOrdinary = 0
+		}
+		if maxOther < threshold && ownOrdinary+poolBefore < after {
 			return game.NewResult(false, fmt.Sprintf(
-				"%s cannot sell %d of %s's director certificate — a partial president's share needs another holder with 30%% or %d shares in the bank pool (the pool has %d)",
-				seller, count, company, after, poolBefore), false)
+				"%s cannot sell %d of %s's director certificate — a partial president's share needs another holder with 30%% or enough ordinary certificates in the bank pool and the sale block to keep %d shares (the pool has %d, %d ordinary held)",
+				seller, count, company, after, poolBefore, ownOrdinary), false)
 		}
 	}
 
 	marketPrice := comp.Value
 	if flat {
-		if price == 0 {
+		if price == 0 && !total {
 			price = marketPrice
 		}
-	} else {
-		if price > 0 && price != marketPrice {
-			return game.NewResult(false, fmt.Sprintf("%s shares sell at the market price $%d — write `@%d flat` for an off-market sale",
-				company, marketPrice, price), false)
+		if price <= 0 {
+			return game.NewResult(false, "A flat sale needs a price", false)
 		}
-		price = marketPrice
+	} else {
+		// 6.4.1: shares of a trainless company sell at half market value,
+		// rounded down (player stock-round sales; company sales stay full
+		// price under 7.11.1).
+		salePrice := game.EffectivePrice1862(marketPrice, comp.Trainless)
+		if price > 0 && price != salePrice {
+			return game.NewResult(false, fmt.Sprintf("%s shares sell at the market price $%d — write `@%d flat` for an off-market sale",
+				company, salePrice, price), false)
+		}
+		price = salePrice
 	}
 	if price <= 0 && !flat {
 		return game.NewResult(false, fmt.Sprintf("%s has no market price", company), false)
@@ -603,7 +745,11 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 
 	wasPresident := comp.President == seller
 	player := gs.state.Players[seller]
-	player.AdjustCash(price * count)
+	proceeds := price * count
+	if flat && total {
+		proceeds = price
+	}
+	player.AdjustCash(proceeds)
 	gs.state.AddShares(seller, company, -count)
 	gs.state.AddShares(game.PoolOwner, company, count)
 	gs.state.SaleBundles[saleKey(seller, company)] = gs.roundToken()
@@ -629,12 +775,17 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 			}
 		}
 	}
-	if wasPresident && gs.state.GetSharesHeld(seller, company) < gs.presidencyShares1862(comp) {
+	if wasPresident {
+		// 6.3: the director changes whenever a sale leaves another player with
+		// more shares, even if the director keeps 3 or more.
 		effects = append(effects, gs.resolvePresidency1862(comp, seller)...)
 	}
 
 	label := fmt.Sprintf("%s sells %d %s @ $%d", seller, count, company, price)
 	if flat {
+		if total {
+			label = fmt.Sprintf("%s sells %d %s for $%d total", seller, count, company, proceeds)
+		}
 		label += " (flat — price unchanged)"
 	}
 	res := game.NewResult(true, label, true)
@@ -664,18 +815,24 @@ func (gs *GameService) moveDown1862(comp *entity.Company, steps int, reason stri
 }
 
 // resolvePresidency1862 recomputes the presidency after the sitting president
-// drops below 30%: the largest holder with at least 30% takes the seat;
-// otherwise the corporation enters receivership and its remaining director
-// shares go to the pool.
+// sells: a strictly larger holder of at least 30% takes the seat (equal
+// holdings keep the sitting director); otherwise the largest holder with at
+// least 30% takes it (ties closest to the former director's left); otherwise
+// the corporation enters receivership.
 func (gs *GameService) resolvePresidency1862(comp *entity.Company, former string) []string {
 	name := comp.Name
 	threshold := gs.presidencyShares1862(comp)
-	best, bestHeld := "", 0
-	for _, pname := range sortedPlayerNames1862(gs.state.Players) {
-		held := gs.state.GetSharesHeld(pname, name)
-		if held > bestHeld {
-			best, bestHeld = pname, held
+	best, bestHeld := gs.bestHolder1862(comp, threshold, former)
+	formerHeld := 0
+	if former != "" {
+		formerHeld = gs.state.GetSharesHeld(former, name)
+	}
+	if former != "" && formerHeld >= threshold && bestHeld <= formerHeld {
+		if comp.President != former {
+			comp.President = former
+			comp.Receivership = false
 		}
+		return nil
 	}
 	if bestHeld >= threshold {
 		old := comp.President
@@ -688,12 +845,12 @@ func (gs *GameService) resolvePresidency1862(comp *entity.Company, former string
 	}
 	comp.President = ""
 	comp.Receivership = true
+	comp.LastPresident = former
 	// In receivership the director certificate sits in the pool. The sale that
 	// dropped the president below 30% already moved the sold shares (including
 	// the certificate slice) to the pool; any plain 10% shares the former
 	// president still holds stay with her, exactly as the engine's partial
 	// president-sale handling leaves them (share_pool.rb handle_partial).
-	_ = former
 	return []string{fmt.Sprintf("%s has no holder with 30%% — receivership (president vacant, director certificate in the pool)", name)}
 }
 
@@ -704,6 +861,21 @@ func (gs *GameService) resolvePresidency1862(comp *entity.Company, former string
 type dividendPayment1862 struct {
 	owner  string
 	amount int
+}
+
+// ownShareDividend1862 is the bank-paid dividend on the company's own shares:
+// unchartered unsold treasury stock counts, and every redeemed share counts
+// for chartered and unchartered companies (7.13). Unsold chartered IPO stock
+// pays nothing.
+func (gs *GameService) ownShareDividend1862(comp *entity.Company, perShare int) int {
+	if perShare <= 0 {
+		return 0
+	}
+	own := gs.state.GetSharesHeld(game.RedeemedOwner, comp.Name)
+	if !comp.Chartered {
+		own += gs.state.GetSharesHeld(comp.Name, comp.Name)
+	}
+	return own * perShare
 }
 
 // dividendPayments1862 computes the 1862 payout without touching any state:
@@ -721,7 +893,7 @@ func (gs *GameService) dividendPayments1862(company string, totalAmount int) (pa
 		if share.Company != company || share.Count <= 0 {
 			continue
 		}
-		if share.Owner == game.PoolOwner || share.Owner == company {
+		if share.Owner == game.PoolOwner || share.Owner == company || share.Owner == game.RedeemedOwner {
 			continue
 		}
 		payment := perShare * share.Count
@@ -777,10 +949,17 @@ func (gs *GameService) payDividends1862(params map[string]interface{}) *game.Res
 	}
 	comp.LastRevenue = totalAmount
 	comp.Operated = true
-	comp.AdjustCash(-cost)
+	ownPayout := gs.ownShareDividend1862(comp, perShare)
+	comp.AdjustCash(-(cost + ownPayout))
 	gs.markRevenueDecision(company)
+	gs.stampOperated1862(comp)
 	res := game.NewResult(true, fmt.Sprintf("%s pays dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = gs.applyDividendPayments1862(payments)
+	if ownPayout > 0 {
+		if line, ok := gs.payoutOwner(company, ownPayout); ok {
+			res.Effects = append(res.Effects, line)
+		}
+	}
 	gs.applyDividendMovement(comp, totalAmount, res)
 	return res
 }
@@ -803,6 +982,7 @@ func (gs *GameService) payRevenue1862(params map[string]interface{}) *game.Resul
 		comp.Operated = true
 		comp.AdjustCash(amount)
 		gs.markRevenueDecision(company)
+		gs.stampOperated1862(comp)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (kept)", company, amount), true)
 		gs.applyDividendMovement(comp, 0, res)
 		return res
@@ -816,16 +996,15 @@ func (gs *GameService) payRevenue1862(params map[string]interface{}) *game.Resul
 		comp.AdjustCash(amount)
 		comp.AdjustCash(-amount)
 		gs.markRevenueDecision(company)
+		gs.stampOperated1862(comp)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share)", company, amount, perShare), true)
 		effects := gs.applyDividendPayments1862(payments)
-		if !comp.Chartered {
-			// Unchartered treasury shares are paid by the bank to the company
-			// (base step/dividend.rb payout_shares / corporation_dividends).
-			if treasury := gs.state.GetSharesHeld(company, company); treasury > 0 && perShare > 0 {
-				payout := treasury * perShare
-				comp.AdjustCash(payout)
-				effects = append(effects, formatPayment(company, payout))
-			}
+		if payout := gs.ownShareDividend1862(comp, perShare); payout > 0 {
+			// Unchartered treasury shares and all 1862 redeemed shares are
+			// paid by the bank to the company (base step/dividend.rb
+			// payout_shares / corporation_dividends; 7.13).
+			comp.AdjustCash(payout)
+			effects = append(effects, formatPayment(company, payout))
 		}
 		res.Effects = effects
 		gs.applyDividendMovement(comp, amount, res)
@@ -857,8 +1036,8 @@ func (gs *GameService) hudson1862(params map[string]interface{}) *game.Result {
 	}
 	revenue := getInt(params, "amount")
 	price := comp.Value
-	if revenue <= 10 {
-		return game.NewResult(false, fmt.Sprintf("The Hudson manoeuvre needs revenue above $10 (got $%d)", revenue), false)
+	if revenue < 10 {
+		return game.NewResult(false, fmt.Sprintf("The Hudson manoeuvre needs revenue of $10 or more (got $%d)", revenue), false)
 	}
 	if revenue >= price {
 		return game.NewResult(false, fmt.Sprintf("The Hudson manoeuvre needs revenue below the share price $%d (got $%d)", price, revenue), false)
@@ -872,15 +1051,12 @@ func (gs *GameService) hudson1862(params map[string]interface{}) *game.Result {
 	comp.LastRevenue = revenue
 	comp.Operated = true
 	comp.AdjustCash(-delta)
-	treasuryPayout := 0
-	if !comp.Chartered && perShare > 0 {
-		// Unchartered treasury shares are paid by the bank to the company.
-		if treasury := gs.state.GetSharesHeld(company, company); treasury > 0 {
-			treasuryPayout = treasury * perShare
-			comp.AdjustCash(treasuryPayout)
-		}
+	treasuryPayout := gs.ownShareDividend1862(comp, perShare)
+	if treasuryPayout > 0 {
+		comp.AdjustCash(treasuryPayout)
 	}
 	gs.markRevenueDecision(company)
+	gs.stampOperated1862(comp)
 	res := game.NewResult(true, fmt.Sprintf("%s Hudson manoeuvre: revenue $%d + $%d from the treasury = $%d (holders paid $%d)",
 		company, revenue, delta, total, cost+treasuryPayout), true)
 	res.Actor = company
@@ -1153,9 +1329,11 @@ func (gs *GameService) seatOrder1862(originatorPresident string) []string {
 }
 
 // mergeHolders1862 builds the ordered holder list: players holding shares in
-// either corporation (in seat order from the originator's president), then
-// the originator corporation itself (its treasury).
-func (gs *GameService) mergeHolders1862(originatorPresident string, companies ...string) []string {
+// either corporation, in seat order starting from the director who initiated
+// the merge (5.2.4), then the combined company holder. For a refinance the
+// initiating director and company holder are the corporation's own president
+// and the corporation.
+func (gs *GameService) mergeHolders1862(initiatingDirector, companyHolder string, companies ...string) []string {
 	held := func(player string) bool {
 		for _, share := range gs.state.Shares {
 			if share.Owner != player || share.Count <= 0 {
@@ -1170,15 +1348,13 @@ func (gs *GameService) mergeHolders1862(originatorPresident string, companies ..
 		return false
 	}
 	var holders []string
-	for _, name := range gs.seatOrder1862(originatorPresident) {
+	for _, name := range gs.seatOrder1862(initiatingDirector) {
 		if held(name) {
 			holders = append(holders, name)
 		}
 	}
-	// The originator is the first company argument (survivor for a merge /
-	// acquisition, the corporation itself for a refinance).
-	if len(companies) > 0 && companies[0] != "" {
-		holders = append(holders, companies[0])
+	if companyHolder != "" {
+		holders = append(holders, companyHolder)
 	}
 	return holders
 }
@@ -1192,8 +1368,16 @@ func playerSet1862(players map[string]*entity.Player) map[string]bool {
 }
 
 func optionLine1862(opt game.MergerOption1862) string {
-	return fmt.Sprintf("%s keeps a %d%% option certificate of %s: sell for $%d (`%s sells %d %s @%d flat`) or redeem for $%d (`%s cash -%d`)",
-		opt.Holder, opt.Percent, opt.Corp, opt.SellPrice, opt.Holder, opt.Percent/10, opt.Corp, opt.SellPrice,
+	shares := opt.Shares
+	if shares <= 0 {
+		shares = 1
+	}
+	suffix := "flat"
+	if shares > 1 {
+		suffix = "flat total"
+	}
+	return fmt.Sprintf("%s keeps a %d%% option certificate of %s: sell for $%d (`%s sells %d %s @%d %s`) or redeem for $%d (`%s cash -%d`)",
+		opt.Holder, opt.Percent, opt.Corp, opt.SellPrice, opt.Holder, shares, opt.Corp, opt.SellPrice, suffix,
 		opt.RedeemPrice, opt.Holder, opt.RedeemPrice)
 }
 
@@ -1277,7 +1461,7 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 	}
 
 	party := gs.party1862(comp)
-	holders := gs.mergeHolders1862(comp.President, company)
+	holders := gs.mergeHolders1862(comp.President, company, company)
 	input := game.MergerInput1862{
 		Type:       "refinance",
 		Originator: company,
@@ -1291,12 +1475,17 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 		return game.NewResult(false, msg, false)
 	}
 
-	// Apply the new holdings.
+	// Apply the new holdings. A chartered corporation's own resulting stock is
+	// treasury stock, not unsold IPO stock, so keep it under REDEEMED.
 	gs.state.ClearCompanyShares(company)
 	gs.state.ClearCompanyShorts(company)
 	for owner, count := range exchange.SurvivorHoldings {
 		if count > 0 {
-			gs.state.AddShares(owner, company, count)
+			target := owner
+			if comp.Chartered && owner == company {
+				target = game.RedeemedOwner
+			}
+			gs.state.AddShares(target, company, count)
 		}
 	}
 	for owner, cash := range exchange.Cash {
@@ -1332,6 +1521,79 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 	res.Actor = company
 	res.Effects = effects
 	return res
+}
+
+// activeMergeCompany1862 returns the active operating corporation when it is
+// one of the two merger constituents.
+func (gs *GameService) activeMergeCompany1862(sc, nc *entity.Company) *entity.Company {
+	if gs.state.Round != game.RoundOR || gs.state.ActiveCompany == "" {
+		return nil
+	}
+	active := gs.state.Companies[strings.ToUpper(gs.state.ActiveCompany)]
+	if active == sc || active == nc {
+		return active
+	}
+	return nil
+}
+
+// resolveInitiator1862 identifies the director who initiated a merger
+// (5.2.1/5.2.4). The command may name the player with `by <player>`; otherwise
+// it is derived only when certain (the active OR company's director, or the
+// companies' one common director, or the current Parliament/stock-round
+// player when that player directs one of them).
+func (gs *GameService) resolveInitiator1862(sc, nc *entity.Company, params map[string]interface{}) (string, string, string) {
+	const syntax = "merge <non> + <surv> [norun] by <player>"
+	raw := strings.ToUpper(strings.TrimSpace(getString(params, "initiator")))
+	if raw != "" {
+		if gs.state.Players[raw] == nil {
+			return "", "", fmt.Sprintf("Player %s not found", raw)
+		}
+		if sc.President != raw && nc.President != raw {
+			return "", "", fmt.Sprintf("merge: %s is not the director of %s or %s — use `%s` (without `by <player>` the active company's director or the companies' one common director is used)",
+				raw, sc.Name, nc.Name, syntax)
+		}
+		if sc.President == raw && nc.President == raw {
+			if active := gs.activeMergeCompany1862(sc, nc); active != nil {
+				return raw, active.Name, ""
+			}
+			return raw, sc.Name, ""
+		}
+		if sc.President == raw {
+			return raw, sc.Name, ""
+		}
+		return raw, nc.Name, ""
+	}
+	if active := gs.activeMergeCompany1862(sc, nc); active != nil && active.President != "" {
+		return active.President, active.Name, ""
+	}
+	if sc.President != "" && sc.President == nc.President {
+		return sc.President, sc.Name, ""
+	}
+	if gs.state.Round == game.RoundSR {
+		turn := strings.ToUpper(gs.state.NextSRPlayer)
+		if turn == "" {
+			turn = strings.ToUpper(gs.state.PriorityDeal)
+		}
+		if turn != "" && turn == sc.President && turn != nc.President {
+			return turn, sc.Name, ""
+		}
+		if turn != "" && turn == nc.President && turn != sc.President {
+			return turn, nc.Name, ""
+		}
+	}
+	return "", "", fmt.Sprintf("merge: cannot tell who initiated the merger — use `%s` (name the director of the active company; without it the active company's director or the companies' one common director is used)", syntax)
+}
+
+// operatedThisOR1862 reports whether a corporation has already taken its
+// operating turn / revenue decision in the current operating round.
+func (gs *GameService) operatedThisOR1862(comp *entity.Company) bool {
+	if comp == nil || gs.state.Round != game.RoundOR {
+		return false
+	}
+	if comp.Done {
+		return true
+	}
+	return gs.state.SaleBundles[revenueDecisionKey(comp.Name)] == gs.setToken()
 }
 
 // merge1862 performs a 1862 merger (start of the survivor's OR turn) or an
@@ -1378,6 +1640,10 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s is in receivership — it cannot merge", non), false)
 	}
 	norun := getBool(params, "norun")
+	initiator, originatorCompany, initErr := gs.resolveInitiator1862(sc, nc, params)
+	if initErr != "" {
+		return game.NewResult(false, initErr, false)
+	}
 
 	effSurv := game.EffectivePrice1862(sc.Value, sc.Trainless)
 	effNon := game.EffectivePrice1862(nc.Value, nc.Trainless)
@@ -1386,14 +1652,14 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 
 	partySurv := gs.party1862(sc)
 	partyNon := gs.party1862(nc)
-	holders := gs.mergeHolders1862(sc.President, surv, non)
+	holders := gs.mergeHolders1862(initiator, originatorCompany, surv, non)
 	mergeType := "merge"
 	if norun {
 		mergeType = "acquisition"
 	}
 	input := game.MergerInput1862{
 		Type:        mergeType,
-		Originator:  surv,
+		Originator:  originatorCompany,
 		Survivor:    partySurv,
 		Nonsurvivor: partyNon,
 		Holders:     holders,
@@ -1416,6 +1682,7 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 
 	// Apply the new share layout: the survivor gets its new holdings; the
 	// nonsurvivor's shares are all in the pool and then cleared on restart.
+	resultChartered := sc.Chartered && nc.Chartered
 	s.ClearCompanyShares(surv)
 	s.ClearCompanyShorts(surv)
 	s.ClearCompanyShares(non)
@@ -1423,7 +1690,12 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	for _, name := range sortedShareOwners(exchange.SurvivorHoldings) {
 		count := exchange.SurvivorHoldings[name]
 		if count > 0 {
-			s.AddShares(name, surv, count)
+			target := name
+			if resultChartered && name == surv {
+				// Merger treasury stock of a chartered survivor is not IPO stock.
+				target = game.RedeemedOwner
+			}
+			s.AddShares(target, surv, count)
 		}
 	}
 	for _, owner := range sortedCashOwners(exchange.Cash) {
@@ -1456,17 +1728,24 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	}
 	// The survivor stays chartered only when both corporations were
 	// chartered (g_1862 #move_assets); otherwise it is unchartered.
-	sc.Chartered = sc.Chartered && nc.Chartered
+	sc.Chartered = resultChartered
 
 	effects = append(effects, gs.adjustPresident1862(sc, holders)...)
 	for _, opt := range exchange.Options {
 		effects = append(effects, optionLine1862(opt))
 	}
+	// 7.14: an acquisition always ends the survivor's turn. 7.5/5.1.1: a
+	// merger also ends it when either constituent already operated in this OR.
+	// Neither case runs the zero withhold or moves the price again.
+	endTurn := norun
+	if !endTurn && (gs.operatedThisOR1862(nc) || gs.operatedThisOR1862(sc)) {
+		endTurn = true
+		effects = append(effects, fmt.Sprintf("%s will not run again this operating round — a constituent already operated (merge)", surv))
+	}
+	if endTurn && !sc.Done {
+		sc.Done = true
+	}
 	if norun {
-		if !sc.Done {
-			sc.Done = true
-			effects = append(effects, gs.applyDoneWithhold(surv, sc)...)
-		}
 		effects = append(effects, fmt.Sprintf("%s will not run again this operating round (acquisition)", surv))
 	}
 
@@ -1551,16 +1830,32 @@ func (gs *GameService) lner1862(params map[string]interface{}) *game.Result {
 		effects = append(effects, fmt.Sprintf("Moved %d shares from %s IPO to the market pool", held, name))
 	}
 	s.LNERFormed = true
-	effects = append(effects, "The game ends after OR 3 of this set")
+	if s.Round == game.RoundOR {
+		// 10.3: the LNER forms at the end of the OR set in which the trigger
+		// happened. The set in progress never counts as the final one: the game
+		// continues through the next SR and a full three-OR set.
+		s.LNERFinalRound = s.RoundNumber + 1
+	} else {
+		s.LNERFinalRound = s.RoundNumber
+	}
+	setLabel := "this set"
+	if s.Round == game.RoundOR {
+		setLabel = "the next set"
+	}
+	effects = append(effects, "The game ends after OR 3 of "+setLabel)
 
-	res := game.NewResult(true, fmt.Sprintf("LNER formed — certificate limit is now %d per player; the game ends after OR 3 of this set", maxShares), true)
+	res := game.NewResult(true, fmt.Sprintf("LNER formed — certificate limit is now %d per player; the game ends after OR 3 of %s", maxShares, setLabel), true)
 	res.Effects = effects
 	return res
 }
 
 // lnerFinalRoundFinished reports whether the game should end now because the
-// LNER's final operating round set has been played.
+// LNER's final operating round set has been played. The set in which the LNER
+// formed never counts as final (lner1862 records the next round number).
 func (gs *GameService) lnerFinalRoundFinished() bool {
 	s := gs.state
-	return gs.rules().Chartered.Enabled && s.LNERFormed && s.Round == game.RoundOR && s.ORNumber >= 3
+	if !gs.rules().Chartered.Enabled || !s.LNERFormed || s.Round != game.RoundOR || s.ORNumber < 3 {
+		return false
+	}
+	return s.LNERFinalRound == 0 || s.RoundNumber >= s.LNERFinalRound
 }

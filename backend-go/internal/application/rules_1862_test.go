@@ -766,8 +766,9 @@ func Test1862Hudson(t *testing.T) {
 	}
 	mustSucceed(t, tc, "WNR hudson 40")
 
-	// Refusals.
-	mustRefuse(t, tc, "WNR hudson 10", "above £10")
+	// Refusals. Revenue of exactly £10 is legal (7.8.6 "£10 or more"); below
+	// £10 is refused.
+	mustRefuse(t, tc, "WNR hudson 5", "£10 or more")
 	mustRefuse(t, tc, "WNR hudson 74", "below the share price")
 	mustSucceed(t, tc, "WNR cash -20") // treasury 0
 	mustRefuse(t, tc, "WNR hudson 40", "treasury")
@@ -1296,8 +1297,8 @@ func Test1862MergerExchangeTable(t *testing.T) {
 			want: want{
 				holdings: map[string]int{mergerBob: 3, "ESR": 3, mergerPool: 4},
 				options: []game.MergerOption1862{
-					{Holder: mergerBob, Corp: "ESR", Percent: 50, SellPrice: 275, RedeemPrice: 55},
-					{Holder: "ESR", Corp: "ESR", Percent: 10, SellPrice: 55, RedeemPrice: 55},
+					{Holder: mergerBob, Corp: "ESR", Percent: 50, Shares: 3, SellPrice: 275, RedeemPrice: 55},
+					{Holder: "ESR", Corp: "ESR", Percent: 10, Shares: 1, SellPrice: 55, RedeemPrice: 55},
 				},
 			},
 		},
@@ -1312,8 +1313,8 @@ func Test1862MergerExchangeTable(t *testing.T) {
 			want: want{
 				holdings: map[string]int{mergerAlice: 3, "A": 4, mergerPool: 3},
 				options: []game.MergerOption1862{
-					{Holder: mergerAlice, Corp: "A", Percent: 30, SellPrice: 165, RedeemPrice: 165},
-					{Holder: "A", Corp: "A", Percent: 10, SellPrice: 55, RedeemPrice: 55},
+					{Holder: mergerAlice, Corp: "A", Percent: 30, Shares: 3, SellPrice: 165, RedeemPrice: 165},
+					{Holder: "A", Corp: "A", Percent: 10, Shares: 1, SellPrice: 55, RedeemPrice: 55},
 				},
 			},
 		},
@@ -1328,7 +1329,7 @@ func Test1862MergerExchangeTable(t *testing.T) {
 			want: want{
 				holdings: map[string]int{mergerAlice: 2, "A": 2, mergerPool: 6},
 				options: []game.MergerOption1862{
-					{Holder: mergerAlice, Corp: "A", Percent: 10, SellPrice: 55, RedeemPrice: 55},
+					{Holder: mergerAlice, Corp: "A", Percent: 10, Shares: 1, SellPrice: 55, RedeemPrice: 55},
 				},
 			},
 		},
@@ -1346,7 +1347,7 @@ func Test1862MergerExchangeTable(t *testing.T) {
 				holdings: map[string]int{mergerBob: 3, "S": 5, mergerPool: 2},
 				poolNS:   10,
 				options: []game.MergerOption1862{
-					{Holder: mergerBob, Corp: "S", Percent: 50, SellPrice: 250, RedeemPrice: 50},
+					{Holder: mergerBob, Corp: "S", Percent: 50, Shares: 3, SellPrice: 250, RedeemPrice: 50},
 				},
 				cash: map[string]int{mergerAlice: 250},
 			},
@@ -1380,8 +1381,8 @@ func Test1862MergerExchangeTable(t *testing.T) {
 				holdings: map[string]int{mergerAlice: 3, mergerBob: 4, "S": 3},
 				poolNS:   10,
 				options: []game.MergerOption1862{
-					{Holder: mergerAlice, Corp: "S", Percent: 30, SellPrice: 150, RedeemPrice: 150},
-					{Holder: mergerBob, Corp: "S", Percent: 10, SellPrice: 50, RedeemPrice: 50},
+					{Holder: mergerAlice, Corp: "S", Percent: 30, Shares: 3, SellPrice: 150, RedeemPrice: 150},
+					{Holder: mergerBob, Corp: "S", Percent: 10, Shares: 1, SellPrice: 50, RedeemPrice: 50},
 				},
 				cash: map[string]int{"S": 50},
 			},
@@ -1400,9 +1401,9 @@ func Test1862MergerExchangeTable(t *testing.T) {
 				holdings: map[string]int{mergerAlice: 2, mergerBob: 3, mergerCarol: 2, "S": 3},
 				poolNS:   10,
 				options: []game.MergerOption1862{
-					{Holder: mergerAlice, Corp: "S", Percent: 10, SellPrice: 50, RedeemPrice: 50},
-					{Holder: mergerBob, Corp: "S", Percent: 30, SellPrice: 150, RedeemPrice: 150},
-					{Holder: mergerCarol, Corp: "S", Percent: 10, SellPrice: 50, RedeemPrice: 50},
+					{Holder: mergerAlice, Corp: "S", Percent: 10, Shares: 1, SellPrice: 50, RedeemPrice: 50},
+					{Holder: mergerBob, Corp: "S", Percent: 30, Shares: 3, SellPrice: 150, RedeemPrice: 150},
+					{Holder: mergerCarol, Corp: "S", Percent: 10, Shares: 1, SellPrice: 50, RedeemPrice: 50},
 				},
 				cash: map[string]int{"S": 50},
 			},
@@ -2026,7 +2027,7 @@ func Test1862DoneWithoutRevenueWithholds(t *testing.T) {
 	}
 }
 
-func Test1862AcquisitionAppliesDoneWithhold(t *testing.T) {
+func Test1862AcquisitionEndsTurnWithoutWithhold(t *testing.T) {
 	buildPair := func(t *testing.T) *testutil.Context {
 		tc := new1862(t, "Alice", "Bob")
 		mustSucceed(t, tc, "WNR par 100 Alice")
@@ -2037,27 +2038,32 @@ func Test1862AcquisitionAppliesDoneWithhold(t *testing.T) {
 		mustSucceed(t, tc, "ESR value 100")
 		return tc
 	}
-	// An acquisition ends the survivor's operating turn; without a revenue
-	// decision that turn is finished with the zero withhold.
+	// 7.14: an acquisition ends the survivor's operating turn without a
+	// zero-withhold price drop (the new price 150 must stay 150).
 	tc := buildPair(t)
 	res := mustSucceed(t, tc, "merge WNR + ESR norun")
 	esr := tc.State().Companies["ESR"]
-	if !esr.Done || !esr.Operated {
-		t.Errorf("norun acquisition must finish the survivor's turn: done %v operated %v",
-			esr.Done, esr.Operated)
+	if !esr.Done {
+		t.Error("norun acquisition must finish the survivor's turn")
 	}
-	if !has1862(res, "withholds") {
-		t.Errorf("acquisition without a revenue decision should withhold $0: %v", res.Effects)
+	if esr.Value != 150 {
+		t.Errorf("acquisition must not withhold-drop the survivor: want 150, got %d", esr.Value)
+	}
+	if has1862(res, "withholds") {
+		t.Errorf("acquisition must not withhold $0: %v", res.Effects)
 	}
 
 	// If the surviving corporation already took its revenue decision this
-	// turn, the acquisition only marks it done.
+	// turn, the acquisition only marks it done and does not move the price.
 	tc2 := buildPair(t)
 	mustSucceed(t, tc2, "ESR revenue 50 dividend") // no price move, decision recorded
 	res = mustSucceed(t, tc2, "merge WNR + ESR norun")
 	esr2 := tc2.State().Companies["ESR"]
 	if !esr2.Done {
 		t.Error("norun acquisition must mark the survivor done")
+	}
+	if esr2.Value != 150 {
+		t.Errorf("acquisition after a revenue decision moved the survivor: want 150, got %d", esr2.Value)
 	}
 	if has1862(res, "withholds") {
 		t.Errorf("acquisition after a revenue decision must not withhold again: %v", res.Effects)

@@ -66,6 +66,9 @@ type Company struct {
 	// OriginalPar is the 1862 par used for refinance payouts: unchartered
 	// pars snap down to the nearest chartered p cell at par time.
 	OriginalPar int `json:"originalPar,omitempty"`
+	// LastPresident is the most recent 1862 director who vacated the seat
+	// (receivership): directorship ties are broken from that player's left.
+	LastPresident string `json:"lastPresident,omitempty"`
 }
 
 // MarketCoords is a row/column pair on a two-dimensional stock market.
@@ -153,5 +156,6 @@ func (c *Company) Clone() *Company {
 		Receivership:  c.Receivership,
 		Tokens:        c.Tokens,
 		OriginalPar:   c.OriginalPar,
+		LastPresident: c.LastPresident,
 	}
 }

@@ -122,8 +122,10 @@ type State struct {
 	BankBroken bool `json:"bankBroken,omitempty"`
 	// 1862: the LNER has formed (recorded by `lner`); selling no longer moves
 	// prices, chartered IPO stock is in the pool, and the final SR + OR set
-	// leads to the end of the game.
-	LNERFormed bool `json:"lnerFormed,omitempty"`
+	// leads to the end of the game. LNERFinalRound is the round number of the
+	// final OR set (0 = legacy save: any OR set counts).
+	LNERFormed     bool `json:"lnerFormed,omitempty"`
+	LNERFinalRound int  `json:"lnerFinalRound,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -414,6 +416,12 @@ func (s *State) Migrate() {
 // player: unissued IPO stock is possessed by the issuing company itself, not by
 // an abstract bucket.
 const PoolOwner = "POOL"
+
+// RedeemedOwner is the reserved owner key for 1862 shares a corporation has
+// redeemed from the bank pool (7.13). They stay on the company charter and pay
+// dividends to the corporation, unlike its unsold IPO stock (owned by the
+// company itself, which pays it nothing).
+const RedeemedOwner = "REDEEMED"
 
 // AddPlayer adds a player to the game
 func (s *State) AddPlayer(player *entity.Player) {
@@ -835,7 +843,7 @@ func (s *State) GetAvailableShares(company string) int {
 		switch share.Owner {
 		case PoolOwner:
 			pool += share.Count
-		case company:
+		case company, RedeemedOwner:
 			// Company-owned stock below.
 		default:
 			outstanding += share.Count
@@ -939,6 +947,7 @@ func (s *State) Clone() *State {
 	clone.ETokenSold = s.ETokenSold
 	clone.BankBroken = s.BankBroken
 	clone.LNERFormed = s.LNERFormed
+	clone.LNERFinalRound = s.LNERFinalRound
 	clone.StartOrder = slices.Clone(s.StartOrder)
 	if s.Options != nil {
 		clone.Options = make(map[string]bool, len(s.Options))

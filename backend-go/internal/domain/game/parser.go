@@ -117,24 +117,36 @@ func (p *argParser) parse(parts []string) *Command {
 			}
 		}
 	case "merge":
-		// merge <A> + <B> [norun] or merge <A> <B> [norun]
-		// 1862 adds the optional `norun` keyword: an acquisition at the END of
-		// the survivor's turn (the survivor is marked done this OR).
+		// merge <A> + <B> [norun] [by <player>] or merge <A> <B> [...]
+		// 1862 adds `norun` (an acquisition at the END of the survivor's turn)
+		// and `by <player>` (the director who initiated the merger).
 		args := parts[1:]
 		norun := false
-		if len(args) > 0 && strings.EqualFold(args[len(args)-1], "norun") {
-			norun = true
-			args = args[:len(args)-1]
+		initiator := ""
+		rest := make([]string, 0, len(args))
+		for i := 0; i < len(args); i++ {
+			switch strings.ToLower(args[i]) {
+			case "norun":
+				norun = true
+			case "by":
+				if i+1 >= len(args) {
+					return nil
+				}
+				initiator = args[i+1]
+				i++
+			default:
+				rest = append(rest, args[i])
+			}
 		}
 		var absorbed, survivor string
-		switch len(args) {
+		switch len(rest) {
 		case 3:
-			if args[1] != "+" {
+			if rest[1] != "+" {
 				return nil
 			}
-			absorbed, survivor = args[0], args[2]
+			absorbed, survivor = rest[0], rest[2]
 		case 2:
-			absorbed, survivor = args[0], args[1]
+			absorbed, survivor = rest[0], rest[1]
 		default:
 			return nil
 		}
@@ -147,6 +159,9 @@ func (p *argParser) parse(parts []string) *Command {
 		}
 		if norun {
 			cmd.Params["norun"] = true
+		}
+		if initiator != "" {
+			cmd.Params["initiator"] = initiator
 		}
 		return cmd
 	case "lner":
@@ -809,6 +824,7 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 	var price int
 	var source string
 	flat := false
+	total := false
 
 	idx := targetIdx + 1
 	for idx < len(parts) {
@@ -822,6 +838,11 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		}
 		if lower == "flat" && !isBuy {
 			flat = true
+			idx++
+			continue
+		}
+		if lower == "total" && !isBuy {
+			total = true
 			idx++
 			continue
 		}
@@ -872,6 +893,9 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 	}
 	if flat {
 		cmd.Params["flat"] = true
+	}
+	if total {
+		cmd.Params["total"] = true
 	}
 	return cmd
 }
