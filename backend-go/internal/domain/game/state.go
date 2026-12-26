@@ -607,14 +607,26 @@ func (s *State) buildOperatingQueue() []string {
 
 // SortByOperatingOrder sorts corporation names into operating order in place.
 func (s *State) SortByOperatingOrder(queue []string) {
+	grid := s.Rules().Market.IsGrid()
 	sort.SliceStable(queue, func(i, j int) bool {
 		a, b := s.Companies[queue[i]], s.Companies[queue[j]]
 		if a.Value != b.Value {
 			return a.Value > b.Value
 		}
-		// On a grid market the same printed value can sit on different cells;
-		// the better cell (larger flattened position) operates first.
 		if a.MarketPos != b.MarketPos {
+			if grid {
+				// 1830 §6.0: equal value → token furthest right (higher
+				// column) first; same column → furthest up (lower row) first.
+				aRow, aCol := GridCoords(a.MarketPos)
+				bRow, bCol := GridCoords(b.MarketPos)
+				if aCol != bCol {
+					return aCol > bCol
+				}
+				if aRow != bRow {
+					return aRow < bRow
+				}
+			}
+			// Row markets keep the plain index order (farther right first).
 			return a.MarketPos > b.MarketPos
 		}
 		// Seniority: the corporation that occupied this price FIRST operates

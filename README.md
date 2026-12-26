@@ -143,7 +143,9 @@ share has been sold.
 | `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value (18USA M&A round) | `Alice transfer 2 PRR to Bob` |
 
 - `from <CO>` takes the company's own unsold stock. Before the company floats
-  that is the only way to buy its shares.
+  that is the only way to buy its shares from the offering; shares already in
+  the bank pool can still be bought at the market price, and the money goes to
+  the bank.
 - `from BANK` (or no `from`) takes shares from the bank pool at the market
   price.
 - Sold shares always go to the bank pool. Unsold shares stay with the company
@@ -316,6 +318,9 @@ Only players, corporations and the bank hold shares.
 - In 1830 and 1889, money paid for a company's unsold stock is kept in the
   company's escrow and released when the company floats; the buyer holds the
   shares immediately. In 1846 and 18USA the treasury is credited on each sale.
+  Shares sold back to the bank pool still count toward the float; buying pool
+  shares before the float costs the market price and pays the bank, not the
+  escrow.
 - Unsold shares stay with the company after the float: as the initial offering
   in 1830 and 1889, and as treasury stock in 1846 and 18USA. Shares sold by
   players go to the bank pool in every variant, and `from BANK` buys from it.
@@ -325,9 +330,11 @@ Only players, corporations and the bank hold shares.
   to the bank pool at the float stay there.
 - The president certificate is two shares and counts as one certificate.
 - In the market variants a player may hold at most 60% of a company (70% in a
-  two-player 1846 game). 18USA companies with 2 shares have no such limit.
+  two-player 1846 game), except in orange and brown boxes; 18USA companies
+  with 2 shares have no such limit.
 - Privates count toward the certificate limit in 1830, 1846 and 1889; in 18USA
-  they do not.
+  they do not. In 1830 and 1889, certificates of a company in a yellow,
+  orange or brown box do not count toward the limit.
 - Old 1889 company tickers (SAN, IYO, TAKA, TER, TKR, AWA, UWA) still map to
   the right colours, so older saves keep theirs.
 

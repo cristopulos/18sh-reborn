@@ -63,7 +63,10 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		if comp == nil || !ops.Valid() {
 			return false
 		}
-		return ops.Zones(comp.MarketPos).NoCertLimit
+		zones := ops.Zones(comp.MarketPos)
+		// Yellow (y), orange (o) and brown (b) boxes exempt the corporation's
+		// certificates from the overall certificate limit.
+		return zones.NoCertLimit || zones.UnlimitedHold || zones.MultipleBuy
 	}
 
 	total := 0
@@ -71,8 +74,8 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		if share.Owner != player || share.Count <= 0 {
 			continue
 		}
-		// 1830 y-zone: certificates of a company sitting on a no-cert-limit
-		// cell do not count.
+		// 1830 §4.4: certificates of a company sitting in a yellow, orange or
+		// brown box do not count.
 		if inNoCertZone(share.Company) {
 			continue
 		}

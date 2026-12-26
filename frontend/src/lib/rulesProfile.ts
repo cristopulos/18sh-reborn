@@ -247,14 +247,14 @@ function floatFact(profile: RulesProfile): RuleFact | null {
         key: 'float',
         label: 'Full cap',
         title:
-          'Full capitalization — the company floats at 60% sold and its treasury receives 10× par',
+          'Full capitalization — the company floats at its variant threshold and its treasury receives 10× par',
       };
     case 'incremental':
       return {
         key: 'float',
         label: 'Incremental cap',
         title:
-          'Incremental capitalization — the company floats at 60% sold; treasury shares are issued as they are bought',
+          'Incremental capitalization — the company floats at its variant threshold; treasury shares are issued as they are bought',
       };
     default:
       return null;

@@ -132,7 +132,19 @@ func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 	comp.MarketCell = &entity.MarketCoords{Row: row, Col: col}
 }
 
-// floatThreshold is the number of player-held shares needed to float.
+// sharesOutOfOffering returns the shares that count toward the float
+// threshold: for IPOSeparate variants (1830 §5.3, 1889 §7.4) every share
+// that has left the initial offering — players plus the bank pool, because
+// shares sold back still count — and player-held shares otherwise.
+func (gs *GameService) sharesOutOfOffering(company string) int {
+	held := gs.playerHeld(company)
+	if gs.rules().Market.IPOSeparate {
+		held += gs.state.GetPoolShares(company)
+	}
+	return held
+}
+
+// floatThreshold is the number of shares needed to float.
 func floatThreshold(shareSize, percent int) int {
 	if percent <= 0 {
 		return shareSize
@@ -484,8 +496,9 @@ func (gs *GameService) applySaleMarketMovement(comp *entity.Company, count int, 
 // ---------------------------------------------------------------------------
 
 // maybeAutoFloat floats a company when a purchase reaches the profile's float
-// condition: 1830 60%, 1889 50%, 1846 20% player-held, or — for FloatByCert
-// profiles (18USA) — when the president reaches the president-certificate size.
+// condition: 1830 60%, 1889 50% of shares out of the initial offering (players
+// plus bank pool), 1846 20% player-held, or — for FloatByCert profiles (18USA)
+// — when the president reaches the president-certificate size.
 func (gs *GameService) maybeAutoFloat(company string) []string {
 	rules := gs.rules()
 	comp := gs.state.Companies[company]
@@ -502,7 +515,7 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 		if president == "" || gs.state.GetSharesHeld(president, company) < floatCertShares(comp.ShareSize) {
 			return nil
 		}
-	} else if gs.playerHeld(company) < floatThreshold(comp.ShareSize, rules.Float.Percent) {
+	} else if gs.sharesOutOfOffering(company) < floatThreshold(comp.ShareSize, rules.Float.Percent) {
 		return nil
 	}
 
