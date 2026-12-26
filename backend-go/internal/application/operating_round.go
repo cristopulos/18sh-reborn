@@ -90,6 +90,9 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 	// left 1 = -2 cells). A revenue/dividend command already took the
 	// decision this turn and must not be moved twice.
 	effects = append(effects, gs.applyDoneWithhold(company, comp)...)
+	if gs.is1862() && gs.state.Round == game.RoundOR {
+		gs.stampOperated1862(comp)
+	}
 	// Any done event re-evaluates the candidate: the spotlight walks forward
 	// through the frozen queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
@@ -132,6 +135,7 @@ func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) [
 	comp.Operated = true
 	comp.LastRevenue = 0
 	gs.markRevenueDecision(company)
+	gs.stampOperated1862(comp)
 	ops := gs.rules().Ops()
 	if ops.Valid() && comp.MarketPos != game.NotOnMarket {
 		oldValue := comp.Value
@@ -224,6 +228,14 @@ func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) strin
 func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *game.Result) {
 	if gs.state.Round != game.RoundSR {
 		return
+	}
+	// 1862 4.1: the priority deal does not move during Parliament rounds; a
+	// chartered `par ... bid` is a Parliament action, not an SR turn.
+	if gs.is1862() && cmd.Type == game.CmdSetPar {
+		company := strings.ToUpper(getString(cmd.Params, "company"))
+		if comp := gs.state.Companies[company]; comp != nil && comp.Chartered {
+			return
+		}
 	}
 	next := gs.state.SeatAfter(gs.srTurnTaker(cmd, result))
 	if next == "" {

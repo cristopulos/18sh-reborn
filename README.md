@@ -275,7 +275,9 @@ Acquisitions and liquidations are recorded directly with `acquire`,
   round 1.
 - Every stock-round action, including a company acting through its president,
   moves the turn and the priority deal to the next player. A pass moves only
-  the turn. The next stock round starts with the priority deal holder.
+  the turn. The next stock round starts with the priority deal holder. In 1862
+  a chartered `par ... bid` (a Parliament action) does not move the priority
+  deal; ordinary share purchases still do.
 - `order` must name every player exactly once.
 - `end_game` scores cash plus share value, minus short liability, plus the face
   value of open privates (in 1846, Michigan Southern and Big 4 score at their
@@ -430,8 +432,9 @@ and `end_game` are typed as the table plays.
   presets are £1,200 (2 players), £800 (3), £600 (4), £480 (5), £400 (6),
   £345 (7), £300 (8); enter it with `player NAME CASH`, and `banksize`
   overrides the bank. Certificate limit 25/18/13/11/10/9/8. Twenty corporations,
-  each 10 shares (30% director certificate and seven 10% shares), float at 50%,
-  no ownership cap. There are no privates.
+  each 10 shares (30% director certificate and seven 10% shares), float at 50%
+  bought from the IPO or company (pool shares count), no ownership cap. There
+  are no privates.
 - **Options**: there is no `option` command in 1862; the optional rules
   (`eight_tokens`, `short_length`, `long_length`) are not modeled. Parliament
   bidding, permits, removed corporations, corporation availability by phase
@@ -443,42 +446,54 @@ and `end_game` are typed as the table plays.
 | `CO par PRICE PRES [bid N]` | Chartered start on a `p` cell £54–£100; director certificate is 3 × par to the bank plus the bid (multiple of £5) | `ECR par 90 Alice bid 105` |
 | `CO par PRICE PRES unchartered` | Unchartered start on an `r` or `p` cell £54–£200; director certificate goes to the treasury | `ESR par 56 Bob unchartered` |
 | `CO tokens N` | After an unchartered company floats, choose 2–7 tokens at £40 each | `ESR tokens 5` |
-| `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares (players only); default takes IPO/treasury first, then the pool | `Bob buys 2 ECR @90` |
+| `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares; default takes IPO/treasury first, then the pool | `Bob buys 2 ECR @90` |
+| `CO buys 1 CO from pool` | Redeem one own share from the bank pool per OR at the current market price (7.13); the price does not move | `ESR buys 1 ESR from pool` |
 | `PLAYER sells n CO [@price] [flat]` | Sell one bundle per seller and company per stock round; `flat` leaves the price unchanged | `Alice sells 1 ESR @55 flat` |
-| `CO sells n CO [@price]` | Unchartered company sells treasury shares to the pool | `ESR sells 2 ESR @65` |
+| `CO sells n CO [@price] [flat]` | Company sells its own charter shares (unchartered treasury or redeemed) to the pool at full price; `flat` leaves the price unchanged, which it also does before the float and after the LNER | `ESR sells 2 ESR @65` |
 | `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `WNR revenue 150 keep` |
 | `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
-| `CO trainless` | Toggle half-price shares for scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
+| `CO trainless` | Toggle half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
 | `CO refinance` | Half-return exchange; the bank pays 10 × original par | `ESR refinance` |
 | `merge NON + SURV [norun]` | Merge at the start of the survivor's OR turn; `norun` records an acquisition at the end and marks the survivor done | `merge ECR + ESR` |
-| `lner` | Record LNER formation at the end of the OR set where the first H train is bought | `lner` |
+| `lner` | Record LNER formation at the end of the OR set where the first H train is bought; entered during an OR set, the next SR and a full three-OR set follow | `lner` |
 | `CO bankrupt` / `close CO` | Pay holders and restart the company, or delete it for a fresh par | `WNR bankrupt` |
 
 **Automatic:** `par` validates the par cell, cash and certificate limit, and
 the charter bid (a multiple of £5, at most cash − 3 × par); it takes the
 director certificate and sets the original par for refinancing (an unchartered
 original par snaps down to the nearest `p` cell). A company floats at 50%
-player-held: a chartered company receives 10 × par and pays £180 for three
-station tokens; an unchartered company then expects `tokens n`. Buying enforces
-the certificate limit, 100% ownership, no re-buy of a company sold this stock
-round, the 100% pool cap and the rule against buying the director certificate
-from the pool; the presidency goes to the largest holder of at least 30%, or
-the company enters receivership. Selling moves one cell down per share (never
+bought from the IPO or company (shares now in the pool count): a chartered
+company receives 10 × par and pays £180 for three station tokens; an
+unchartered company then expects `tokens n`. A chartered company's market
+marker is placed when it floats (not at par). Buying enforces the certificate
+limit, 100% ownership, no re-buy of a company sold this stock round, the 100%
+pool cap and the rule against buying the director certificate from the pool;
+the presidency goes to the largest holder of at least 30% (ties closest to the
+previous director's left), a sale that leaves another player strictly larger
+changes the director even if the old one keeps 30%, and otherwise the company
+enters receivership. Selling by a player moves one cell down per share (never
 before the float or after the LNER; non-president sales ignore the first share
-on `i` cells and the first two on `j` cells; `flat` does not move it), and a
-dropped president is replaced or the company enters receivership. Dividends pay
-floor(total/10) per share to players and other companies (not the pool, unsold
-chartered IPO or the paying company's own shares); `revenue AMT dividend` pays
-the same dividend without debiting the company (an unchartered company is still
-credited for its treasury shares), while `dividends AMT` debits what leaves it.
+on `i` cells and the first two on `j` cells; `flat` does not move it), pays
+half market price rounded down when the company is trainless, and a dropped
+president is replaced or the company enters receivership. Company share sales
+are at full price, never move the price before the float or after the LNER, and
+honour `flat`. A company may redeem one own pool share per OR at market price
+from its treasury (the price does not move; the share pays dividends to the
+company). Dividends pay floor(total/10) per share to players and other
+companies (not the pool or unsold chartered IPO stock; redeemed shares and
+unchartered treasury shares pay the company); `revenue AMT dividend` pays the
+same dividend without debiting the company (the company is still credited for
+its own shares), while `dividends AMT` debits what leaves it.
 Paying moves the price 1–4 steps right by total against price, withholding one
 step left; a receivership company must withhold. `hudson` pays the treasury
 delta, pays holders revenue + delta and moves the price on that total.
 `refinance` and `merge` perform the exchange, price, par, presidency and asset
 moves; option-share lines name the exact `sells ... flat` or `cash -` command.
 The 0c cell bankrupts a company automatically, `1000e` ends the game on the next
-`next` command, and three ORs after `lner` end the game on the next transition.
-A bank below £0 before the LNER is only hinted.
+`next` command, and three ORs after `lner` end the game on the next transition
+(the OR set in which `lner` is entered never counts as final: a stock round and
+a full three-OR set follow; entered after `next SR`, that set ends the game
+after OR 2.3). A bank below £0 before the LNER is only hinted.
 
 **Entered by hand:** starting cash, the removed corporations, permits,
 corporation availability and Parliament priority; the Parliament bidding

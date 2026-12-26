@@ -766,8 +766,9 @@ func Test1862Hudson(t *testing.T) {
 	}
 	mustSucceed(t, tc, "WNR hudson 40")
 
-	// Refusals.
-	mustRefuse(t, tc, "WNR hudson 10", "above £10")
+	// Refusals. Revenue of exactly £10 is legal (7.8.6 "£10 or more"); below
+	// £10 is refused.
+	mustRefuse(t, tc, "WNR hudson 5", "£10 or more")
 	mustRefuse(t, tc, "WNR hudson 74", "below the share price")
 	mustSucceed(t, tc, "WNR cash -20") // treasury 0
 	mustRefuse(t, tc, "WNR hudson 40", "treasury")

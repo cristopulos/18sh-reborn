@@ -77,16 +77,16 @@ Tracker: on `next OR` (leaving the SR) print a hint naming holder, fine (5×par)
 
 ## Chartered and unchartered corporations
 
-Both: 10 shares (30% director + 7×10%), float at 50% player-held, president = director-certificate holder, ownership up to 100%, pool up to 100%.
+Both: 10 shares (30% director + 7×10%), float at 50% bought from the IPO or company (shares now in the pool count), president = director-certificate holder, ownership up to 100%, pool up to 100%.
 
 | | Chartered (Parliament) | Unchartered (stock round) |
 |---|---|---|
 | Par cells | `p` only: 54–100 | `r` or `p`: 56–200 (54 also, via `p`) |
 | Director cert 3×par pays | the bank | the company treasury |
 | Later IPO/treasury buys | at **par**, money to bank | at **market price**, money to treasury |
-| Own shares | none (unsold IPO sits with the bank) | treasury shares exist |
+| Own shares | none sold from IPO (unsold IPO sits with the bank); redeemed shares can be held | treasury shares exist |
 | At 50% float | bank pays 10×par; company buys 3 tokens for £180 | no payment; choose 2–7 tokens at £40 each from treasury |
-| Dividends on own shares | none (bank stock earns nothing) | treasury shares are paid (stays in the company) |
+| Dividends on own shares | unsold IPO pays nothing; redeemed shares pay the company | treasury and redeemed shares are paid (stays in the company) |
 | After LNER or any merger | unsold IPO moves to the market pool | already treasury |
 
 ``
@@ -95,9 +95,11 @@ ESR par 56 Bob unchartered      # unchartered start
 Bob buys 2 ESR                  # treasury at market price (£56 while the token is on 56r)
 Bob buys 2 ECR @90 from ECR     # chartered IPO at par (price fixed at par until LNER)
 ``
-Float is automatic at 50% player-held: chartered treasury := 10×par − 180; unchartered treasury unchanged, then `ESR tokens 5` charges £200. (The tracker books chartered IPO money as escrow released at float — money-conservation identical to the bank-paid rules flow: both leave the company with 10×par and the bank net −(10−presold)×par.)
+Float is automatic at 50% bought from the IPO or company (shares now in the pool count): chartered treasury := 10×par − 180; unchartered treasury unchanged, then `ESR tokens 5` charges £200. A chartered company's market marker is placed when it floats (not at par). (The tracker books chartered IPO money as escrow released at float — money-conservation identical to the bank-paid rules flow: both leave the company with 10×par and the bank net −(10−presold)×par.)
 
-Treasury sales (unchartered, incl. emergency raises): `ESR sells 2 ESR @65` — bank pays the company, shares → pool, price 1 down per share. Chartered corporations have no treasury shares and can never raise money this way.
+Company share sales (unchartered treasury, or redeemed shares for any company — incl. emergency raises): `ESR sells 2 ESR @65` — bank pays the company at full Stock Market Price (never half, 7.11.1), shares → pool, price 1 down per share only after the float and before the LNER; an explicit `flat` leaves the price unchanged. Chartered corporations' unsold IPO shares are not treasury stock and cannot be sold this way.
+
+**Redeeming stock (7.13).** `ESR buys 1 ESR from pool` — one own share per OR, paid from the company treasury at the current market price; the price does not move. The share sits on the company charter (tracked separately from unsold chartered IPO stock) and pays dividends to the company; it can be sold again under the company share-sale rule above. A second redemption in the same OR is refused.
 
 ## Token fees and permits
 
@@ -112,7 +114,7 @@ Token counts on the map, placement legality, London link, permits: **table** (ma
 
 **Buying.** Chartered IPO at par → bank; unchartered treasury at market → treasury; pool at market → bank (seller already paid). Enforced: certificate limit (over-limit buys rejected), pool cap 100%, no re-buying a corporation sold this SR. No per-corporation player cap (100% legal). Pre-float the starter buys up to 50%; post-float anyone.
 
-**Selling.** One bundle per corporation per stock-round turn (may mix 10%s and part of the director certificate). Bank pays at market price; shares → pool. Price: **1 down per 10% sold** (a 30% director bundle = 3 down) — only if floated, only before the LNER. `i` cells ignore the first share a non-president sells, `j` the first two; president sales never ignored. The president may sell the director certificate in 10/20/30% slices (recorded as selling 1/2/3 shares); dropping below 30% hands the presidency to the largest holder ≥30% (the 3×10% swap is numerically neutral in the tracker); if nobody holds ≥30% the corporation is in **receivership** (president vacant, director certificate in the pool). Shares bought this SR cannot be sold this SR — **table** (the tracker does not track purchase ages). Sold-out-at-SR-end moves nothing (SOLD_OUT_INCREASE false).
+**Selling.** One bundle per corporation per stock-round turn (may mix 10%s and part of the director certificate). Bank pays at market price, or **half market price rounded down when the company has no train** (6.4.1, player sales only — company sales stay full price per 7.11.1); shares → pool. Price: **1 down per 10% sold** (a 30% director bundle = 3 down) — only if floated, only before the LNER. `i` cells ignore the first share a non-president sells, `j` the first two; president sales never ignored. The president may sell the director certificate in 10/20/30% slices (recorded as selling 1/2/3 shares); a sale that leaves another player with strictly more shares hands that player the presidency even if the director keeps 30% (equal holdings do not change it), ties go to the tied player closest to the previous director's left (the 3×10% swap is numerically neutral in the tracker); otherwise dropping below 30% hands it to the largest holder ≥30%; if nobody holds ≥30% the corporation is in **receivership** (president vacant, director certificate in the pool). Selling a partial director certificate below 30% requires another holder ≥30% or enough ordinary certificates in the pool plus those held to keep 1–2 shares (a 4-share director with 1 pool share can sell 2; with an empty pool it cannot). Shares bought this SR cannot be sold this SR — **table** (the tracker does not track purchase ages). Sold-out-at-SR-end moves nothing (SOLD_OUT_INCREASE false).
 
 ``
 Bob buys 2 ESR
@@ -129,7 +131,7 @@ The `flat` keyword records non-market sales (obligation confiscations, option sh
 
 ## Operating order and OR commands
 
-All floated corporations by share price, highest first; ties: whoever reached the price first, then name — exactly the tracker's frozen OR queue (value desc, seniority, name). Receivership corporations operate too (the table's largest shareholder acts; dividends auto-withhold → `revenue <n> keep`, price 1 left).
+All floated corporations by share price, highest first; ties: the price-stack order — a company's marker goes to the bottom of the stack whenever its price moves for any reason or when it operates (even with no price move; a chartered company's marker is placed when it floats, not at par), then name — exactly the tracker's frozen OR queue (value desc, seniority, name). Receivership corporations operate too (the table's largest shareholder acts; dividends auto-withhold → `revenue <n> keep`, price 1 left).
 
 - `next OR` starts each OR and re-freezes the queue; `<CO> done` marks a corporation finished.
 - Train/warranty spending is plain cash: `WNR cash -280` (depot), `WNR give 140 to ECR` (second-hand — face price only for the current phase's letter, else half). No loans exist in 1862; `loan`/`interest` are rejected.
@@ -139,9 +141,9 @@ All floated corporations by share price, highest first; ties: whoever reached th
 Revenue is whatever the table computed from the map (three train types — see Routes). The tracker takes one number.
 
 - **Withhold:** `WNR revenue 150 keep` → treasury +150 (subsidy included), price 1 left (−2 cells).
-- **Pay:** `WNR dividends 150` → each 10% share held by players **and corporate treasuries** gets floor(150/10) = £15; the pool and unsold chartered IPO get nothing; the company debits only what it actually pays. Price by tier (below).
+- **Pay:** `WNR dividends 150` → each 10% share held by players **and corporate treasuries** gets floor(150/10) = £15; the pool and unsold chartered IPO get nothing; redeemed shares (and unchartered treasury shares) pay the company; the company debits only what it actually pays. Price by tier (below).
 - **Subsidy** (local trains): £10 per route hex not shared with another of the company's *local* routes; always stays in the treasury — record as `WNR cash +30`.
-- **Hudson (G Hudson Manoeuvre)** — legal when revenue > £10, revenue < share price, and treasury (+subsidy) covers **delta = (price − revenue) rounded up to the next £10**: `WNR hudson 40` → treasury pays delta, shareholders receive revenue + delta in total, price moves as if the dividend were revenue + delta. Manual fallback: `WNR cash -<delta>` then `WNR dividends <revenue+delta>`.
+- **Hudson (G Hudson Manoeuvre)** — legal when revenue ≥ £10, revenue < share price, and treasury (+subsidy) covers **delta = (price − revenue) rounded up to the next £10**: `WNR hudson 40` → treasury pays delta, shareholders receive revenue + delta in total, price moves as if the dividend were revenue + delta. Manual fallback: `WNR cash -<delta>` then `WNR dividends <revenue+delta>`.
 
 Price movement per dividend — compares the **total paid out** against the share price (step/dividend.rb 42–74):
 
@@ -156,7 +158,7 @@ Price movement per dividend — compares the **total paid out** against the shar
 
 **Warranties:** £50 each at purchase; A and D trains include 1 free; up to 2 more for A/D, 3 for B–H. Each absorbs one OR of rust protection and is consumed at every dividend. Recorded as cash moves (`WNR cash -50`); rust timing matters only to the table and the solver.
 
-**Trainless corporations:** shares count at **half price** for obligation fines, bankruptcy payouts and final scores. Toggle: `WNR trainless`.
+**Trainless corporations:** shares count at **half price** for share-sale proceeds (6.4.1), obligation fines, bankruptcy payouts and final scores. Toggle: `WNR trainless`.
 
 ## Refinancing
 
@@ -208,7 +210,7 @@ Triggers: share price lands on **0c** (after sales, dividends or emergency raise
 
 The first **H** train purchase sets the trigger; the LNER forms at the end of that OR set (game.rb `form_lner` 1065): certificate limit := largest player total percent ÷ 10; all chartered IPO shares move to the market pool; unstarted corporations leave the game; no more mergers or second-hand train buys; **selling no longer moves prices**. Then one last stock round and OR set (3 ORs).
 
-- `lner` records formation: applies the share migration, cert limit and flags, announces "game ends after OR 3 of this set", and auto-finishes on the transition after the third OR (`end_game` always works).
+- `lner` records formation: applies the share migration, cert limit and flags, announces "game ends after OR 3 of this set", and auto-finishes on the transition after the third OR (`end_game` always works). The OR set in which `lner` is entered never counts as the final one: a stock round and a full three-OR set follow; entered after `next SR`, that set ends the game after OR 2.3.
 
 Game end (GAME_END_CHECK):
 - Price reaches **1000e** → ends at the end of the **current OR** (existing e-cell flow: landing sets the flag; the next `next` command finishes).
@@ -225,9 +227,9 @@ Final value: cash + shares at market price, **trainless corporations' shares at 
 
 ## Command set summary
 
-**New:** `<CO> par <price> [president] [bid <n>]` (chartered), `<CO> par <price> [president] unchartered`, `<CO> tokens <n>`, `<CO> trainless`, `<CO> hudson <revenue>`, `<CO> refinance`, `merge <non> + <surv> [norun]`, `<CO> bankrupt`, `lner`, `<player> sells <n> <CO> @<price> flat`.
+**New:** `<CO> par <price> [president] [bid <n>]` (chartered), `<CO> par <price> [president] unchartered`, `<CO> tokens <n>`, `<CO> trainless`, `<CO> hudson <revenue>`, `<CO> refinance`, `merge <non> + <surv> [norun]`, `<CO> bankrupt`, `lner`, `<player> sells <n> <CO> @<price> flat`, `<CO> buys 1 <CO> from pool`.
 
-**Reused unchanged:** `variant`, `player`, `remove`, `order`, `next SR/OR`, `pass`, `<CO> done`, `buys` (+`from`/`@price`), `sells`, `dividends`, `revenue <n> keep`, `value`, `cash ±n`, `give`, `end_game`, `undo`, `close`.
+**Reused:** `variant`, `player`, `remove`, `order`, `next SR/OR`, `pass`, `<CO> done`, `buys` (+`from`/`@price`; a company may redeem its own share from the pool), `sells`, `dividends`, `revenue <n> keep`, `value`, `cash ±n`, `give`, `end_game`, `undo`, `close`. A chartered `par ... bid` in Parliament does not move the priority deal; ordinary share purchases still do.
 
 **Rejected for 1862:** `loan`, `repay`, `interest`, `short`, `next MA`, `acquire`, `convert`, `liquidate`, `halfdividends`, `split`, `closeprivates`.
 

@@ -69,6 +69,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.StartOrder = []string{"AFG", "ATA"}
 	s.BankBroken = true
 	s.LNERFormed = true
+	s.LNERFinalRound = 5
 
 	s.Players = map[string]*entity.Player{
 		"ALICE": {Name: "ALICE", Cash: 1234, Income: 90, Color: "#C45C5C", Bankrupt: true, Penalty: 750},
@@ -107,6 +108,7 @@ func newCloneFixture(t *testing.T) *game.State {
 			Receivership:  true,
 			Tokens:        3,
 			OriginalPar:   68,
+			LastPresident: "BOB",
 		},
 	}
 
@@ -225,6 +227,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.MarketLayout.Rows[0][0].Value = -1
 	clone.Companies["PRR"].Tokens = -1
 	clone.LNERFormed = false
+	clone.LNERFinalRound = 0
 
 	if original.Players["ALICE"].Cash != 1234 ||
 		original.Log[0].Effects[0] != "PRR.cash +250" ||
@@ -241,7 +244,9 @@ func TestStateCloneIsFaithful(t *testing.T) {
 		original.Companies["PRR"].Receivership != true ||
 		original.Companies["PRR"].Tokens != 3 ||
 		original.Companies["PRR"].OriginalPar != 68 ||
+		original.Companies["PRR"].LastPresident != "BOB" ||
 		original.LNERFormed != true ||
+		original.LNERFinalRound != 5 ||
 		original.CertCounts["ALICE"] != 6 ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||

@@ -110,9 +110,10 @@ func (gs *GameService) onLiquidationOrAcquisition(comp *entity.Company) bool {
 // keeps the derived broadcast row/col in sync for grid markets.
 func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 	comp.MarketPos = pos
-	if pos != game.NotOnMarket {
+	if pos != game.NotOnMarket && !(gs.is1862() && comp.Chartered && !comp.Floated) {
 		// Seniority stamp: the operating order resolves same-price ties by
-		// who occupied the printed price first.
+		// who occupied the printed price first. A chartered 1862 marker is
+		// placed when the company floats (4.2), not at par.
 		gs.state.StampMarketPosition(comp)
 	}
 	ops := gs.rules().Ops()
