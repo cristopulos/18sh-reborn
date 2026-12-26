@@ -525,4 +525,5 @@ MIT, see [LICENSE](LICENSE).
 
 Inspired by [18SH](https://github.com/msaari/18sh) by Mikko Saari. The 1889 and
 18USA map data is transcribed from the MIT-licensed
-[18xx.games](https://github.com/tobymao/18xx) engine.
+[18xx.games](https://github.com/tobymao/18xx) engine; its licence is in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
