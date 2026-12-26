@@ -43,6 +43,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.PriorityDeal = "BOB"
 	s.PlayerCount = 3
 	s.CertLimit = 17
+	s.ClosedCorps = 2
 	s.CertCounts = map[string]int{"ALICE": 6, "BOB": 5}
 	s.LoansTaken = 4
 	s.InterestRate = 15

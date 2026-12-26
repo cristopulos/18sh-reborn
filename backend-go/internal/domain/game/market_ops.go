@@ -235,6 +235,32 @@ func (m *LinearMarket) move(pos, spaces int, force bool) int {
 	return pos
 }
 
+// moveAllowingClose applies normal movement but allows stepping onto a close
+// cell (1846: $0 closes the corporation). Other movement rules are unchanged.
+func (m *LinearMarket) moveAllowingClose(pos, spaces int) int {
+	if m == nil || len(m.Cells) == 0 {
+		return pos
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	step := 1
+	if spaces < 0 {
+		step, spaces = -1, -spaces
+	}
+	for i := 0; i < spaces; i++ {
+		next := pos + step
+		if next < 0 || next >= len(m.Cells) {
+			break
+		}
+		if !m.Cells[next].NormalMovement() && !m.Cells[next].Liquidation {
+			break
+		}
+		pos = next
+	}
+	return pos
+}
+
 // SnapPar resolves a requested par price to a position.
 func (m *LinearMarket) SnapPar(price int) (int, int, bool) {
 	if m == nil || len(m.Cells) == 0 {
@@ -264,8 +290,10 @@ func (m *LinearMarket) SnapPar(price int) (int, int, bool) {
 	return 0, 0, false
 }
 
-// opsLinear adapts a single-row market to MarketOps.
-func opsLinear(market *LinearMarket) MarketOps {
+// opsLinear adapts a single-row market to MarketOps. enterClose lets normal
+// movement step onto a close cell (1846's $0 cell); 18USA keeps its
+// liquidation cell non-enterable by normal movement.
+func opsLinear(market *LinearMarket, enterClose bool) MarketOps {
 	if market.Zigzag {
 		// 1862 ledge market: zigzag movement, explicit zone table.
 		return MarketOps{
@@ -284,13 +312,19 @@ func opsLinear(market *LinearMarket) MarketOps {
 			Zones:    market.ZonesAt,
 		}
 	}
+	move := func(pos, spaces int) int {
+		if !enterClose {
+			return market.Move(pos, spaces)
+		}
+		return market.moveAllowingClose(pos, spaces)
+	}
 	return MarketOps{
 		Layout: market.ID,
 		Price:  market.Price,
-		Left:   func(pos int, n int) int { return market.Move(pos, -n) },
-		Right:  func(pos int, n int) int { return market.Move(pos, n) },
-		Up:     func(pos int, n int) int { return market.Move(pos, n) },  // single row: up ≡ right
-		Down:   func(pos int, n int) int { return market.Move(pos, -n) }, // down ≡ left
+		Left:   func(pos int, n int) int { return move(pos, -n) },
+		Right:  func(pos int, n int) int { return move(pos, n) },
+		Up:     func(pos int, n int) int { return move(pos, n) },  // single row: up ≡ right
+		Down:   func(pos int, n int) int { return move(pos, -n) }, // down ≡ left
 		ForcedMove: func(pos int, dir string, n int) int {
 			switch dir {
 			case MoveLeft, MoveDown:
@@ -387,7 +421,7 @@ func (o MarketOps) MoveForced(pos int, dir string, n int) int {
 // Ops resolves the market operations of this profile.
 func (p RulesProfile) Ops() MarketOps {
 	if market := LinearMarketFor(p.Market.Layout); market != nil {
-		return opsLinear(market)
+		return opsLinear(market, p.Market.CloseAtZero)
 	}
 	if grid := GridMarketFor(p.Market.Layout); grid != nil {
 		ops := opsGrid(grid)
@@ -607,6 +641,9 @@ func (p RulesProfile) PoolDropPosition(pos, poolShares int) (int, bool) {
 	if !ops.Valid() || poolShares <= 0 || p.Market.PoolShareDropSpaces == 0 {
 		return pos, false
 	}
+	if p.Market.PoolDropOnce {
+		poolShares = 1
+	}
 	dir := p.Market.PoolDropDirection
 	spaces := p.Market.PoolShareDropSpaces
 	if spaces < 0 {
@@ -616,10 +653,6 @@ func (p RulesProfile) PoolDropPosition(pos, poolShares int) (int, bool) {
 		}
 	} else if dir == "" {
 		dir = MoveRight
-	}
-	if p.Market.PoolDropOnce {
-		// 1849: one move regardless of how many shares sit in the pool.
-		poolShares = 1
 	}
 	newPos := ops.Move(pos, dir, spaces*poolShares)
 	return newPos, newPos != pos

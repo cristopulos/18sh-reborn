@@ -65,7 +65,10 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		if comp == nil || !ops.Valid() {
 			return false
 		}
-		return ops.Zones(comp.MarketPos).NoCertLimit
+		zones := ops.Zones(comp.MarketPos)
+		// Yellow (y), orange (o) and brown (b) boxes exempt the corporation's
+		// certificates from the overall certificate limit.
+		return zones.NoCertLimit || zones.UnlimitedHold || zones.MultipleBuy
 	}
 
 	rules := s.Rules()
@@ -89,8 +92,8 @@ func (s *State) certCount(player, extraCompany string, extra int) int {
 		if share.Owner != player || share.Count <= 0 {
 			continue
 		}
-		// 1830 y-zone: certificates of a company sitting on a no-cert-limit
-		// cell do not count.
+		// 1830 §4.4: certificates of a company sitting in a yellow, orange or
+		// brown box do not count.
 		if inNoCertZone(share.Company) {
 			continue
 		}
@@ -141,15 +144,26 @@ func (s *State) privateCertCount(player string) int {
 	}
 	total := 0
 	for _, private := range s.Privates {
-		if private.Owner == player {
+		if private.Owner == player && !private.Closed {
 			total++
 		}
 	}
 	return total
 }
 
-// CorpsInPlay returns how many corporations have floated (1846 cert table).
+// CorpsInPlay returns how many corporations are in play (1846 cert table):
+// the variant's starting count for the player count minus closed corporations
+// (unlaunched corporations count). Profiles without StartingCorps fall back to
+// the floated count.
 func (s *State) CorpsInPlay() int {
+	start := s.Rules().Certs.StartingCorpsFor(s.PlayerCountForLimit())
+	if start > 0 {
+		corps := start - s.ClosedCorps
+		if corps < 0 {
+			corps = 0
+		}
+		return corps
+	}
 	corps := 0
 	for _, comp := range s.Companies {
 		if comp.Floated {

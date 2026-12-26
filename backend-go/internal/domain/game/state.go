@@ -52,6 +52,9 @@ type State struct {
 	PlayerCount int            `json:"playerCount"`
 	CertLimit   int            `json:"certLimit"`
 	CertCounts  map[string]int `json:"certCounts,omitempty"`
+	// ClosedCorps counts corporations removed from the game (1846: the
+	// certificate limit is starting corporations minus closed ones).
+	ClosedCorps int `json:"closedCorps,omitempty"`
 	// Shared loan pool (18USA): total loans taken and the current $5-step rate.
 	// LoanState is the derived broadcast block; InterestRate is kept in sync
 	// with LoanState.Rate for older consumers.
@@ -390,6 +393,7 @@ func (s *State) Migrate() {
 	}
 
 	s.RefreshRulesProfile()
+	s.RefreshCertLimit()
 	s.RefreshCertCounts()
 	// LoanState arrived later: always re-derive it on load so a legacy save
 	// (or one from before this field existed) gets a valid block — Rate floors
@@ -652,20 +656,53 @@ func (s *State) buildOperatingQueue() []string {
 		}
 		queue = append(queue, name)
 	}
-	s.SortByOperatingOrder(queue)
+	if s.firstOperatingRoundReverse() {
+		s.sortByOperatingOrder(queue, true)
+	} else {
+		s.SortByOperatingOrder(queue)
+	}
 	return queue
+}
+
+// firstOperatingRoundReverse reports whether the current operating round is
+// OR 1.1 and the variant operates that round in reverse price order (1846 6.1).
+func (s *State) firstOperatingRoundReverse() bool {
+	return s.Rules().Market.FirstORReverse &&
+		s.Round == RoundOR && s.RoundNumber == 1 && s.ORNumber == 1
 }
 
 // SortByOperatingOrder sorts corporation names into operating order in place.
 func (s *State) SortByOperatingOrder(queue []string) {
+	s.sortByOperatingOrder(queue, false)
+}
+
+// sortByOperatingOrder sorts corporation names into operating order; with
+// reversePrice the printed price order is reversed while the within-price
+// tie-breakers keep their usual relative order.
+func (s *State) sortByOperatingOrder(queue []string, reversePrice bool) {
+	grid := s.Rules().Market.IsGrid()
 	sort.SliceStable(queue, func(i, j int) bool {
 		a, b := s.Companies[queue[i]], s.Companies[queue[j]]
 		if a.Value != b.Value {
+			if reversePrice {
+				return a.Value < b.Value
+			}
 			return a.Value > b.Value
 		}
-		// On a grid market the same printed value can sit on different cells;
-		// the better cell (larger flattened position) operates first.
 		if a.MarketPos != b.MarketPos {
+			if grid {
+				// 1830 §6.0: equal value → token furthest right (higher
+				// column) first; same column → furthest up (lower row) first.
+				aRow, aCol := GridCoords(a.MarketPos)
+				bRow, bCol := GridCoords(b.MarketPos)
+				if aCol != bCol {
+					return aCol > bCol
+				}
+				if aRow != bRow {
+					return aRow < bRow
+				}
+			}
+			// Row markets keep the plain index order (farther right first).
 			return a.MarketPos > b.MarketPos
 		}
 		// Seniority: the corporation that occupied this price FIRST operates
@@ -881,6 +918,7 @@ func (s *State) Clone() *State {
 	clone.PriorityDeal = s.PriorityDeal
 	clone.PlayerCount = s.PlayerCount
 	clone.CertLimit = s.CertLimit
+	clone.ClosedCorps = s.ClosedCorps
 	clone.VariantLocked = s.VariantLocked
 	clone.EndgameTriggered = s.EndgameTriggered
 	clone.LoansTaken = s.LoansTaken

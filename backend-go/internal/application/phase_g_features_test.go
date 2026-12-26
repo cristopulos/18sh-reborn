@@ -138,7 +138,7 @@ func TestMustSellInBlocksFlagWiring(t *testing.T) {
 	}{
 		{"1889 Shikkoku", false},
 		{"1830", false},
-		{"1846", true},
+		{"1846", false}, // repeat sales of the same corporation are allowed
 		{"18USA", false},
 	}
 	for _, c := range cases {

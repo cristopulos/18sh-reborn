@@ -51,6 +51,13 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Can only buy %s shares from the bank or %s", company, gs.shareSourceLabel(company)), false)
 	}
 
+	// 1846 6.32: a corporation redeeming its own shares from the pool pays one
+	// column right of its current price (at $550, $600) and the price does not
+	// move. Explicit @price is honoured.
+	if rules.Market.IssueRedeem && buyer == company && (source == "" || source == "BANK" || source == "POOL") {
+		return gs.redeemShares1846(comp, count, price)
+	}
+
 	// Validate available shares based on source
 	if source == company {
 		// The IPO source is profile-driven (1830/1889 company-held escrow,
@@ -61,10 +68,11 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	} else {
 		// R2-G1: before the float a market variant has issued no free shares —
-		// the IPO/treasury source above is the only legal channel. Post-float
-		// the bank pool is buyable through the default branch; pre-float a bank
-		// buy would mint records from thin air.
-		if rules.Market.Active() && !comp.Floated {
+		// the IPO/treasury source above is the source of new shares. Shares
+		// that already sit in the bank pool are real issued stock and stay
+		// buyable at the market price; buying them neither changes the number
+		// issued nor floats the company (1830 §5.1, 1889 §7.4).
+		if rules.Market.Active() && !comp.Floated && !rules.Market.IPOSeparate {
 			return game.NewResult(false, fmt.Sprintf("%s is not floated — shares are only available after float; %s buys use: %s buys <n> %s @<price> from %s",
 				company, gs.shareSourceAdjective(company), buyer, company, company), false)
 		}
@@ -80,6 +88,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		if count > available {
 			if rules.Market.Active() {
 				if rules.Market.IPOSeparate {
+					if !comp.Floated {
+						if ipo := gs.ipoSharesHeld(company); ipo > 0 {
+							return game.NewResult(false, fmt.Sprintf("%s is not floated — only %d %s %s in the bank pool; IPO buys use: %s buys <n> %s @<price> from %s",
+								company, available, company, plural(available, "share", "shares"), buyer, company, company), false)
+						}
+						return game.NewResult(false, fmt.Sprintf("%s is not floated — only %d %s %s in the bank pool",
+							company, available, company, plural(available, "share", "shares")), false)
+					}
 					if ipo := gs.ipoSharesHeld(company); ipo > 0 {
 						return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool — for IPO shares use: %s buys %d %s @%d from %s",
 							available, company, plural(available, "share", "shares"), buyer, count, company, comp.Par, company), false)
@@ -122,6 +138,19 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	if !buyerIsPlayer && !buyerIsCompany {
 		// Validation hygiene: unresolvable buyer names no longer grant free shares.
 		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
+	}
+
+	// 1846 5.34: while a corporation has no president and is not floated, the
+	// first purchase from its treasury must be at least the two-share
+	// president certificate.
+	if rules.Float.LaunchNeedsPresidentCert && source == company && buyerIsPlayer &&
+		!comp.Floated && comp.President == "" {
+		need := game.PresidentCertShares(comp.ShareSize)
+		if count < need {
+			return game.NewResult(false, fmt.Sprintf(
+				"%s has not launched yet — the first purchase must be the %d-share president certificate (buy at least %d shares from %s)",
+				company, need, need, company), false)
+		}
 	}
 
 	if gs.rules().MAEnabled {
@@ -409,6 +438,13 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, "Price cannot be negative", false)
 	}
 
+	// 1846 6.31: a corporation issuing its own shares receives one column left
+	// of its current price (explicit @price honoured); the price does not move
+	// and neither the operated gate nor the sale-bundle gate applies.
+	if gs.rules().Market.IssueRedeem && seller == company {
+		return gs.issueShares1846(comp, count, price)
+	}
+
 	// Use company's current value if no price specified
 	if price == 0 {
 		price = comp.Value
@@ -574,7 +610,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	// F17 (18USA §11.2): "A short sale is considered a sale, and thus a player
 	// who has shorted a company may not purchase a share of it for the
 	// remainder of the stock round." The marker is namespaced so the plain
-	// saleKey lookups (1830/1889 no-rebuy, 1846 one bundle) can never read it.
+	// saleKey lookups (1830/1889/1846 no-rebuy) can never read it.
 	// Written only for market variants — like sellShares — so tracker-mode
 	// short/cover bookkeeping is untouched.
 	if gs.rules().Market.Active() {

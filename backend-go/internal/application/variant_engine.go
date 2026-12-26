@@ -60,7 +60,7 @@ func saleKey(player, company string) string { return player + "|" + company }
 
 // shortSaleKey namespaces the F17 short-sale marker inside SaleBundles. Only
 // shorts write it and only the short-purchase guard reads it, so the plain
-// saleKey consumers (1830/1889 no-rebuy, 1846 one bundle) can never collide.
+// saleKey consumers (1830/1889/1846 no-rebuy) can never collide.
 func shortSaleKey(player, company string) string { return "short|" + saleKey(player, company) }
 
 // shortPurchaseBan returns the 18USA §11.2 prohibition message when the buyer
@@ -132,7 +132,19 @@ func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 	comp.MarketCell = &entity.MarketCoords{Row: row, Col: col}
 }
 
-// floatThreshold is the number of player-held shares needed to float.
+// sharesOutOfOffering returns the shares that count toward the float
+// threshold: for IPOSeparate variants (1830 §5.3, 1889 §7.4) every share
+// that has left the initial offering — players plus the bank pool, because
+// shares sold back still count — and player-held shares otherwise.
+func (gs *GameService) sharesOutOfOffering(company string) int {
+	held := gs.playerHeld(company)
+	if gs.rules().Market.IPOSeparate {
+		held += gs.state.GetPoolShares(company)
+	}
+	return held
+}
+
+// floatThreshold is the number of shares needed to float.
 func floatThreshold(shareSize, percent int) int {
 	if percent <= 0 {
 		return shareSize
@@ -311,17 +323,19 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		}
 	}
 
-	// 1846: one sale bundle per corporation per turn (approximated per SR).
+	// One sale bundle per corporation per SR where the variant enables it.
 	if rules.Market.MustSellInBlocks {
 		if gs.state.SaleBundles[saleKey(seller, company)] == gs.roundToken() {
-			return fmt.Sprintf("%s already sold %s this turn — 1846 sells one bundle per corporation", seller, company)
+			return fmt.Sprintf("%s already sold %s this stock round — %s allows one sale per corporation", seller, company, rules.Variant)
 		}
 	}
 
-	// 1846 SELL_AFTER :p_any_operate.
+	// 1846 5.23: only the current president may sell before the corporation has
+	// operated; PresidentSellAnytime keeps the president free to sell in the
+	// first stock round too.
 	if rules.Market.OthersRequireOperated {
 		if seller == comp.President {
-			if rules.Market.PresidentSellAnytime && gs.state.Round == game.RoundSR && gs.state.RoundNumber <= 1 {
+			if !rules.Market.PresidentSellAnytime && gs.state.Round == game.RoundSR && gs.state.RoundNumber <= 1 {
 				return fmt.Sprintf("%s: the president cannot sell %s in the first stock round", seller, company)
 			}
 		} else if !comp.Operated {
@@ -485,6 +499,9 @@ func (gs *GameService) applySaleMarketMovement(comp *entity.Company, count int, 
 	comp.Value = ops.Price(newPos)
 	line := fmt.Sprintf("%s price $%d → $%d (sale)", comp.Name, old, comp.Value)
 	res.Effects = append(res.Effects, line)
+	if effects := gs.closeIfZero(comp); len(effects) > 0 {
+		res.Effects = append(res.Effects, effects...)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -492,8 +509,9 @@ func (gs *GameService) applySaleMarketMovement(comp *entity.Company, count int, 
 // ---------------------------------------------------------------------------
 
 // maybeAutoFloat floats a company when a purchase reaches the profile's float
-// condition: 1830 60%, 1889 50%, 1846 20% player-held, or — for FloatByCert
-// profiles (18USA) — when the president reaches the president-certificate size.
+// condition: 1830 60%, 1889 50% of shares out of the initial offering (players
+// plus bank pool), 1846 20% player-held, or — for FloatByCert profiles (18USA)
+// — when the president reaches the president-certificate size.
 func (gs *GameService) maybeAutoFloat(company string) []string {
 	rules := gs.rules()
 	comp := gs.state.Companies[company]
@@ -510,12 +528,18 @@ func (gs *GameService) maybeAutoFloat(company string) []string {
 		if president == "" || gs.state.GetSharesHeld(president, company) < floatCertShares(comp.ShareSize) {
 			return nil
 		}
-	} else if gs.playerHeld(company) < floatThreshold(comp.ShareSize, rules.Float.Percent) {
+	} else if gs.sharesOutOfOffering(company) < floatThreshold(comp.ShareSize, rules.Float.Percent) {
 		return nil
 	}
 
 	comp.Floated = true
 	var effects []string
+	// 1846 5.35: the Illinois Central receives its par price from the bank
+	// into its treasury when launched (once — Floated only transitions once).
+	if ticker := rules.Float.LaunchBonusCompany; ticker != "" && company == ticker && comp.Par > 0 {
+		comp.AdjustCash(comp.Par)
+		effects = append(effects, fmt.Sprintf("%s receives $%d launch bonus (par)", company, comp.Par))
+	}
 	switch rules.Float.Mode {
 	case game.FloatFull:
 		// Full capitalization: the treasury receives the escrow total, topped
@@ -706,6 +730,10 @@ func (gs *GameService) endOfStockRound() []string {
 
 		if comp.MarketPos != startPos {
 			comp.Value = ops.Price(comp.MarketPos)
+		}
+		// 1846 5.26/8: a pool drop to $0 closes the corporation immediately.
+		if closed := gs.closeIfZero(comp); len(closed) > 0 {
+			effects = append(effects, closed...)
 		}
 	}
 	return effects

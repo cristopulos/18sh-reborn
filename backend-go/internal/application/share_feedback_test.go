@@ -65,12 +65,13 @@ func TestBuyFeedbackChannelWording(t *testing.T) {
 		tc.Execute("player Alice 1000")
 		tc.Execute("PRR par 60")
 
-		res := buyResult(t, "Alice buys 1 PRR @75 from PRR", tc)
-		want := "ALICE buys 1 PRR from the PRR treasury @ $75"
+		// 1846 launches only on the two-share president certificate.
+		res := buyResult(t, "Alice buys 2 PRR @75 from PRR", tc)
+		want := "ALICE buys 2 PRR from the PRR treasury @ $75"
 		if res.Message != want {
 			t.Errorf("treasury feedback:\n want %q\n  got %q", want, res.Message)
 		}
-		if !hasEffect(res, "PRR capitalized $75") {
+		if !hasEffect(res, "PRR capitalized $150") {
 			t.Errorf("treasury feedback must footnote the capitalization, got %v", res.Effects)
 		}
 	})
