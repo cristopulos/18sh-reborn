@@ -60,6 +60,10 @@ type MergerInput1862 struct {
 	// bank pool for the option value). A missing holder leaves the option
 	// unresolved in the result.
 	OptionChoices map[string]string
+	// AvailableCash is the cash each holder has before the exchange (for a
+	// company holder, the combined treasuries) used to validate a redeem
+	// choice. Nil skips the affordability check (pure exchange callers).
+	AvailableCash map[string]int
 }
 
 // MergerResult1862 is the outcome of the pure exchange.
@@ -144,6 +148,22 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 	addCerts(in.Survivor)
 	if !refinance {
 		addCerts(in.Nonsurvivor)
+	}
+
+	// A choice for an unknown holder is a caller error, never a silent no-op.
+	if len(in.OptionChoices) > 0 {
+		held := make(map[string]bool, len(in.Holders))
+		for _, holder := range in.Holders {
+			held[holder] = true
+		}
+		for holder, raw := range in.OptionChoices {
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			if !held[holder] {
+				return result, fmt.Sprintf("merger exchange: unknown holder %s", holder)
+			}
+		}
 	}
 
 	logf := func(format string, args ...interface{}) {
@@ -283,6 +303,7 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 	}
 
 	// return_half_and_swap! per holder.
+	appliedChoices := make(map[string]bool)
 	for _, entity := range in.Holders {
 		entityShares := affected(entity)
 		presOptionPercent := 0
@@ -446,20 +467,40 @@ func ExchangeMerger1862(in MergerInput1862) (MergerResult1862, string) {
 			}
 			choice := strings.ToLower(strings.TrimSpace(in.OptionChoices[entity]))
 			switch choice {
-			case "redeem", "pay", "keep":
-				result.Cash[entity] -= redeemPrice
-				logf("%s redeems a %d%% option certificate of %s for %d", entity, percent, oddShare.Corp, redeemPrice)
-			case "sell", "decline", "relinquish":
-				oddShare.Owner = PoolOwner
-				result.Cash[entity] += sellPrice
-				logf("%s relinquishes a %d%% option certificate of %s for %d", entity, percent, oddShare.Corp, sellPrice)
-			default:
+			case "":
 				result.Options = append(result.Options, MergerOption1862{
 					Holder: entity, Corp: oddShare.Corp, Percent: percent, Shares: shares,
 					SellPrice: sellPrice, RedeemPrice: redeemPrice,
 				})
 				logf("%s keeps a %d%% option certificate of %s (sell %d / redeem %d)", entity, percent, oddShare.Corp, sellPrice, redeemPrice)
+			case "redeem":
+				if in.AvailableCash != nil {
+					available := in.AvailableCash[entity] + result.Cash[entity]
+					if available < redeemPrice {
+						return result, fmt.Sprintf("%s cannot pay %d to redeem the option certificate (available %d)", entity, redeemPrice, available)
+					}
+				}
+				result.Cash[entity] -= redeemPrice
+				appliedChoices[entity] = true
+				logf("%s redeems a %d%% option certificate of %s for %d", entity, percent, oddShare.Corp, redeemPrice)
+			case "sell":
+				oddShare.Owner = PoolOwner
+				result.Cash[entity] += sellPrice
+				appliedChoices[entity] = true
+				logf("%s relinquishes a %d%% option certificate of %s for %d", entity, percent, oddShare.Corp, sellPrice)
+			default:
+				return result, fmt.Sprintf("merger exchange: option choice for %s must be redeem or sell", entity)
 			}
+		}
+	}
+
+	// A named holder with no option in this exchange is refused.
+	for holder, raw := range in.OptionChoices {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if !appliedChoices[holder] {
+			return result, fmt.Sprintf("merger exchange: %s has no option in this exchange", holder)
 		}
 	}
 

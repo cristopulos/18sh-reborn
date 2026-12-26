@@ -929,3 +929,416 @@ func Test1862AuditRedeemedSharesAcrossOperations(t *testing.T) {
 		}
 	})
 }
+
+// ---------------------------------------------------------------------------
+// Batch 2 follow-up: option choices on the merge/refinance commands.
+// ---------------------------------------------------------------------------
+
+func stateJSON1862(t *testing.T, st *game.State) string {
+	t.Helper()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	return string(raw)
+}
+
+func setup1862Example1(t *testing.T, neCash, wstiCash int) *testutil.Context {
+	t.Helper()
+	tc := new1862(t, "Richard", "Emma", "Peter", "Linda")
+	mustSucceed(t, tc, "NE par 90 RICHARD")
+	mustSucceed(t, tc, "WSTI par 90 RICHARD")
+	st := tc.State()
+	st.ClearCompanyShares("NE")
+	st.ClearCompanyShares("WSTI")
+	// 5.2.6 Example #1 initial holdings.
+	st.AddShares("RICHARD", "NE", 4)
+	st.AddShares("EMMA", "NE", 3)
+	st.AddShares("PETER", "NE", 1)
+	st.AddShares(game.RedeemedOwner, "NE", 2)
+	st.AddShares("RICHARD", "WSTI", 5)
+	st.AddShares("PETER", "WSTI", 1)
+	st.AddShares("LINDA", "WSTI", 1)
+	st.AddShares(game.RedeemedOwner, "WSTI", 1)
+	st.AddShares(game.PoolOwner, "WSTI", 1)
+	st.AddShares("WSTI", "WSTI", 1) // one unsold chartered IPO share
+	st.Players["RICHARD"].Cash = 100
+	st.Players["EMMA"].Cash = 100
+	st.Players["PETER"].Cash = 0
+	st.Players["LINDA"].Cash = 0
+	for _, name := range []string{"NE", "WSTI"} {
+		comp := st.Companies[name]
+		comp.Floated = true
+		comp.Trainless = false
+		comp.President = "RICHARD"
+		comp.Cash = neCash
+		if name == "WSTI" {
+			comp.Cash = wstiCash
+		}
+		comp.Par = 90
+		comp.OriginalPar = 90
+		comp.Value = 90
+		comp.MarketPos = idx1862(t, 90)
+	}
+	st.RefreshCertCounts()
+	// A zero cash command seeds the undo history with the setup state.
+	mustSucceed(t, tc, "RICHARD cash +0")
+	return tc
+}
+
+func setup1862Example2(t *testing.T) *testutil.Context {
+	t.Helper()
+	tc := new1862(t, "Helen", "Martin", "Rachel", "Charles")
+	mustSucceed(t, tc, "NE par 100 MARTIN")
+	mustSucceed(t, tc, "Martin buys 1 NE")
+	mustSucceed(t, tc, "Helen buys 1 NE")
+	mustSucceed(t, tc, "Charles buys 3 NE")
+	mustSucceed(t, tc, "IB par 74 MARTIN unchartered")
+	mustSucceed(t, tc, "Martin buys 2 IB")
+	mustSucceed(t, tc, "Rachel buys 3 IB")
+	mustSucceed(t, tc, "NE trainless")
+	st := tc.State()
+	// Example #2 starts both treasuries empty; the I&B share it sells to the
+	// bank later adds exactly £86.
+	st.Companies["NE"].Cash = 0
+	st.Companies["IB"].Cash = 0
+	mustSucceed(t, tc, "NE cash +0")
+	return tc
+}
+
+func assertExample1Final1862(t *testing.T, tc *testutil.Context) {
+	t.Helper()
+	st := tc.State()
+	for owner, want := range map[string]int{
+		"RICHARD": 5, "EMMA": 2, "PETER": 1, "LINDA": 0,
+	} {
+		if got := st.GetSharesHeld(owner, "NE"); got != want {
+			t.Errorf("Example #1 holding %s: want %d N&E, got %d", owner, want, got)
+		}
+	}
+	if got := st.GetSharesHeld(game.RedeemedOwner, "NE"); got != 2 {
+		t.Errorf("Example #1 N&E treasury: want 2, got %d", got)
+	}
+	if got := st.GetSharesHeld("NE", "NE"); got != 0 {
+		t.Errorf("Example #1 chartered survivor must not keep IPO stock: got %d", got)
+	}
+	if got := st.GetPoolShares("NE"); got != 0 {
+		t.Errorf("Example #1 N&E pool: want 0, got %d", got)
+	}
+	if got := st.GetTotalSharesHeld("NE"); got != 10 {
+		t.Errorf("Example #1 N&E shares total: want 10, got %d", got)
+	}
+	if got := st.GetTotalSharesHeld("WSTI"); got != 0 {
+		t.Errorf("Example #1 absorbed WStI shares must be cleared: got %d", got)
+	}
+	if w := st.Companies["WSTI"]; w == nil || w.Par != 0 || w.Floated || w.President != "" {
+		t.Errorf("Example #1 WStI must be back in the starting pool: %+v", w)
+	}
+	for owner, want := range map[string]int{
+		"RICHARD": 33, "EMMA": 33, "PETER": 0, "LINDA": 67,
+	} {
+		if got := st.Players[owner].Cash; got != want {
+			t.Errorf("Example #1 cash %s: want £%d, got £%d", owner, want, got)
+		}
+	}
+	if got := st.Companies["NE"].Cash; got != 53 {
+		t.Errorf("Example #1 N&E treasury cash (100+20−67): want £53, got £%d", got)
+	}
+	if got := st.Companies["NE"].Value; got != 134 || st.Companies["NE"].MarketPos != idx1862(t, 134) {
+		t.Errorf("Example #1 new N&E price: want £134 at its cell, got £%d at %v", got, st.Companies["NE"].MarketPos)
+	}
+}
+
+func Test1862AuditExample1ThroughCommands(t *testing.T) {
+	tc := setup1862Example1(t, 100, 20)
+	res := mustSucceed(t, tc, "merge WSTI + NE sell LINDA redeem RICHARD EMMA NE")
+	assertExample1Final1862(t, tc)
+	effects := strings.ToLower(strings.Join(res.Effects, "\n"))
+	if strings.Contains(effects, "keeps a") {
+		t.Errorf("Example #1 all options were named; no option line expected: %v", res.Effects)
+	}
+	if strings.Contains(effects, "options are settled in seat order") {
+		t.Errorf("Example #1 resolved every option; hint should not appear: %v", res.Effects)
+	}
+	// WStI restarts and can be parred again with its ten shares back.
+	mustSucceed(t, tc, "RICHARD cash +300")
+	mustSucceed(t, tc, "WSTI par 90 RICHARD")
+	if got := tc.State().GetTotalSharesHeld("WSTI"); got != 10 {
+		t.Errorf("restarted WStI shares: want 10, got %d", got)
+	}
+}
+
+func Test1862AuditExample2ThroughCommands(t *testing.T) {
+	tc := setup1862Example2(t)
+	st := tc.State()
+	// Sanity-check the setup against 5.2.7.
+	for _, h := range []struct {
+		owner string
+		want  int
+	}{{"HELEN", 1}, {"MARTIN", 4}, {"CHARLES", 3}, {"NE", 2}} {
+		if got := st.GetSharesHeld(h.owner, "NE"); got != h.want {
+			t.Fatalf("Example #2 setup N&E %s: want %d, got %d", h.owner, h.want, got)
+		}
+	}
+	for _, h := range []struct {
+		owner string
+		want  int
+	}{{"MARTIN", 5}, {"RACHEL", 3}, {"IB", 2}} {
+		if got := st.GetSharesHeld(h.owner, "IB"); got != h.want {
+			t.Fatalf("Example #2 setup I&B %s: want %d, got %d", h.owner, h.want, got)
+		}
+	}
+	before := map[string]int{}
+	for _, name := range []string{"HELEN", "MARTIN", "RACHEL", "CHARLES"} {
+		before[name] = st.Players[name].Cash
+	}
+	res := mustSucceed(t, tc, "merge IB + NE redeem MARTIN RACHEL CHARLES HELEN")
+	st = tc.State()
+	for owner, want := range map[string]int{
+		"HELEN": 1, "MARTIN": 5, "RACHEL": 2, "CHARLES": 2,
+	} {
+		if got := st.GetSharesHeld(owner, "NE"); got != want {
+			t.Errorf("Example #2 final N&E %s: want %d, got %d", owner, want, got)
+		}
+	}
+	if got := st.GetTotalSharesHeld("NE"); got != 10 {
+		t.Errorf("Example #2 N&E shares total: want 10, got %d", got)
+	}
+	if got := st.GetSharesHeld("NE", "NE"); got != 0 {
+		t.Errorf("Example #2 N&E company treasury shares: want 0, got %d", got)
+	}
+	if got := st.GetPoolShares("NE"); got != 0 {
+		t.Errorf("Example #2 N&E pool: want 0, got %d", got)
+	}
+	if got := st.GetTotalSharesHeld("IB"); got != 0 {
+		t.Errorf("Example #2 absorbed I&B shares must be cleared: got %d", got)
+	}
+	if got := st.Companies["NE"].Value; got != 86 || st.Companies["NE"].MarketPos != idx1862(t, 86) {
+		t.Errorf("Example #2 new N&E price: want £86 at its cell, got £%d at %v", got, st.Companies["NE"].MarketPos)
+	}
+	if got := st.Companies["NE"].Par; got != 82 {
+		t.Errorf("Example #2 new N&E par: want £82, got £%d", got)
+	}
+	if got := st.Companies["NE"].Cash; got != 86 {
+		t.Errorf("Example #2 I&B share sale to the bank: want +£86 in treasury, got £%d", got)
+	}
+	for _, name := range []string{"HELEN", "MARTIN", "RACHEL", "CHARLES"} {
+		if got := st.Players[name].Cash - before[name]; got != -43 {
+			t.Errorf("Example #2 option redemption %s: want -£43, got %+d", name, got)
+		}
+	}
+	effects := strings.ToLower(strings.Join(res.Effects, "\n"))
+	if strings.Contains(effects, "keeps a") {
+		t.Errorf("Example #2 all options were resolved; no option line expected: %v", res.Effects)
+	}
+}
+
+func Test1862AuditMergeChoicesCombinedWithNorunAndBy(t *testing.T) {
+	tc := setup1862Example1(t, 100, 20)
+	res := mustSucceed(t, tc, "merge WSTI + NE norun sell LINDA by RICHARD redeem RICHARD EMMA NE")
+	assertExample1Final1862(t, tc)
+	if !has1862(res, "is acquired by") {
+		t.Errorf("norun with choices must be an acquisition: %q", res.Message)
+	}
+	if !tc.State().Companies["NE"].Done {
+		t.Error("norun acquisition with choices must mark the survivor done")
+	}
+}
+
+func Test1862AuditMergeCompanyRedeemUsesCombinedTreasury(t *testing.T) {
+	// Neither treasury alone has £67 (30 and 40), but together they do.
+	tc := setup1862Example1(t, 30, 40)
+	mustSucceed(t, tc, "merge WSTI + NE sell LINDA redeem RICHARD EMMA NE")
+	st := tc.State()
+	if got := st.Companies["NE"].Cash; got != 3 {
+		t.Errorf("combined treasury after paying £67: want £3, got £%d", got)
+	}
+	if got := st.Players["RICHARD"].Cash; got != 33 {
+		t.Errorf("Richard after redeem: want £33, got £%d", got)
+	}
+}
+
+func Test1862AuditMergeChoiceRefusals(t *testing.T) {
+	check := func(t *testing.T, tc *testutil.Context, command, want string) {
+		t.Helper()
+		before := stateJSON1862(t, tc.State())
+		mustRefuse(t, tc, command, want)
+		if after := stateJSON1862(t, tc.State()); after != before {
+			t.Errorf("%q refusal changed state", command)
+		}
+	}
+	t.Run("unknown holder", func(t *testing.T) {
+		tc := setup1862Example1(t, 100, 20)
+		check(t, tc, "merge WSTI + NE sell NOBODY", "Unknown holder NOBODY")
+	})
+	t.Run("holder named twice", func(t *testing.T) {
+		tc := setup1862Example1(t, 100, 20)
+		check(t, tc, "merge WSTI + NE sell LINDA redeem LINDA", "named twice")
+	})
+	t.Run("holder has no option", func(t *testing.T) {
+		tc := setup1862Example1(t, 100, 20)
+		check(t, tc, "merge WSTI + NE sell PETER", "PETER has no option")
+	})
+	t.Run("player cannot pay redeem", func(t *testing.T) {
+		tc := setup1862Example1(t, 100, 20)
+		check(t, tc, "merge WSTI + NE redeem LINDA", "LINDA cannot pay 67")
+	})
+	t.Run("company cannot pay redeem", func(t *testing.T) {
+		// Both treasuries together are still £30, short of £67.
+		tc := setup1862Example1(t, 10, 20)
+		check(t, tc, "merge WSTI + NE sell LINDA redeem RICHARD EMMA NE", "NE cannot pay 67")
+	})
+}
+
+func Test1862AuditMergeChoicesUndo(t *testing.T) {
+	tc := setup1862Example1(t, 100, 20)
+	before := stateJSON1862(t, tc.State())
+	mustSucceed(t, tc, "merge WSTI + NE sell LINDA redeem RICHARD EMMA NE")
+	mustSucceed(t, tc, "undo")
+	if after := stateJSON1862(t, tc.State()); after != before {
+		t.Error("undo must restore the full pre-merge state including options choices")
+	}
+}
+
+func Test1862AuditRefinanceOptionChoices(t *testing.T) {
+	setup := func(t *testing.T) *testutil.Context {
+		tc := new1862(t, "Alice", "Bob")
+		mustSucceed(t, tc, "ESR par 71 Bob unchartered")
+		mustSucceed(t, tc, "Bob buys 2 ESR") // Bob 5, ESR 5, floats
+		mustSucceed(t, tc, "ESR value 110")
+		return tc
+	}
+	t.Run("redeem", func(t *testing.T) {
+		tc := setup(t)
+		before := stateJSON1862(t, tc.State())
+		bobBefore := tc.State().Players["BOB"].Cash
+		res := mustSucceed(t, tc, "ESR refinance redeem BOB")
+		st := tc.State()
+		if got := st.Players["BOB"].Cash - bobBefore; got != -55 {
+			t.Errorf("50%% option redemption at £110: want -£55, got %+d", got)
+		}
+		if got := st.GetSharesHeld("BOB", "ESR"); got != 3 {
+			t.Errorf("Bob after redeeming his option: want 3 ESR, got %d", got)
+		}
+		if strings.Contains(strings.ToLower(strings.Join(res.Effects, "\n")), "bob keeps a") {
+			t.Errorf("redeemed option must not print an unresolved option line: %v", res.Effects)
+		}
+		mustSucceed(t, tc, "undo")
+		if after := stateJSON1862(t, tc.State()); after != before {
+			t.Error("undo must restore the pre-refinance state")
+		}
+	})
+	t.Run("unknown holder", func(t *testing.T) {
+		tc := setup(t)
+		before := stateJSON1862(t, tc.State())
+		mustRefuse(t, tc, "ESR refinance sell NOBODY", "Unknown holder NOBODY")
+		if stateJSON1862(t, tc.State()) != before {
+			t.Error("unknown holder changed state")
+		}
+	})
+	t.Run("holder named twice", func(t *testing.T) {
+		tc := setup(t)
+		before := stateJSON1862(t, tc.State())
+		mustRefuse(t, tc, "ESR refinance redeem BOB redeem BOB", "named twice")
+		if stateJSON1862(t, tc.State()) != before {
+			t.Error("duplicate holder changed state")
+		}
+	})
+	t.Run("holder has no option", func(t *testing.T) {
+		tc := new1862(t, "Alice", "Bob")
+		mustSucceed(t, tc, "ESR par 71 Bob unchartered")
+		mustSucceed(t, tc, "Bob buys 2 ESR")
+		mustSucceed(t, tc, "Alice buys 2 ESR") // 2 -> returns 1, keeps 1, no option
+		mustSucceed(t, tc, "ESR value 110")
+		before := stateJSON1862(t, tc.State())
+		mustRefuse(t, tc, "ESR refinance sell ALICE", "ALICE has no option")
+		if stateJSON1862(t, tc.State()) != before {
+			t.Error("holder with no option changed state")
+		}
+	})
+	t.Run("cannot pay redeem", func(t *testing.T) {
+		tc := setup(t)
+		tc.State().Players["BOB"].Cash = 0
+		mustSucceed(t, tc, "BOB cash +0")
+		before := stateJSON1862(t, tc.State())
+		mustRefuse(t, tc, "ESR refinance redeem BOB", "BOB cannot pay 55")
+		if stateJSON1862(t, tc.State()) != before {
+			t.Error("unaffordable redemption changed state")
+		}
+	})
+}
+
+func Test1862AuditOptionChoiceKeywordHolder(t *testing.T) {
+	cases := []struct {
+		keyword string
+		holder  string
+		delta   int
+	}{
+		{"sell", "Sell", 275},
+		{"redeem", "Redeem", -55},
+	}
+	for _, c := range cases {
+		t.Run(c.keyword, func(t *testing.T) {
+			tc := new1862(t, "Alice", c.holder)
+			mustSucceed(t, tc, fmt.Sprintf("ESR par 71 %s unchartered", c.holder))
+			mustSucceed(t, tc, fmt.Sprintf("%s buys 2 ESR", c.holder))
+			mustSucceed(t, tc, "ESR value 110")
+			before := tc.State().Players[strings.ToUpper(c.holder)].Cash
+			res := mustSucceed(t, tc, fmt.Sprintf("ESR refinance %s %s", c.keyword, c.holder))
+			if got := tc.State().Players[strings.ToUpper(c.holder)].Cash - before; got != c.delta {
+				t.Errorf("holder named %s with %s: want cash %+d, got %+d", c.holder, c.keyword, c.delta, got)
+			}
+			if strings.Contains(strings.ToLower(strings.Join(res.Effects, "\n")), strings.ToLower(c.holder)+" keeps a") {
+				t.Errorf("named holder %s must have its choice applied: %v", c.holder, res.Effects)
+			}
+		})
+	}
+}
+
+func Test1862AuditMergeUndecidedOptionsAndHint(t *testing.T) {
+	t.Run("no choices", func(t *testing.T) {
+		tc := setup1862Example1(t, 100, 20)
+		res := mustSucceed(t, tc, "merge WSTI + NE")
+		effects := strings.ToLower(strings.Join(res.Effects, "\n"))
+		if !strings.Contains(effects, "options are settled in seat order") ||
+			!strings.Contains(effects, "`undo`") {
+			t.Errorf("unresolved options need the seat-order/undo hint: %v", res.Effects)
+		}
+		if !strings.Contains(effects, "keeps a") || !strings.Contains(effects, "sells") {
+			t.Errorf("unnamed holders must still get option lines with follow-up commands: %v", res.Effects)
+		}
+	})
+	t.Run("one holder named leaves the others unchanged", func(t *testing.T) {
+		tc := setup1862Example1(t, 100, 20)
+		res := mustSucceed(t, tc, "merge WSTI + NE sell LINDA")
+		effects := strings.ToLower(strings.Join(res.Effects, "\n"))
+		if !strings.Contains(effects, "options are settled in seat order") {
+			t.Errorf("partly resolved options still need the hint: %v", res.Effects)
+		}
+		if strings.Contains(effects, "linda keeps a") {
+			t.Errorf("Linda was named sell and must not keep an option line: %v", res.Effects)
+		}
+		if !strings.Contains(effects, "richard keeps a") {
+			t.Errorf("unnamed Richard must keep his option line: %v", res.Effects)
+		}
+		if got := tc.State().Players["LINDA"].Cash; got != 67 {
+			t.Errorf("Linda named sell: want £67, got £%d", got)
+		}
+	})
+}
+
+func Test1862AuditOptionChoicesAcceptOnlyRedeemOrSell(t *testing.T) {
+	in := game.MergerInput1862{
+		Type: "refinance", Originator: "A", NewPrice: 110,
+		Players: map[string]bool{"ALICE": true},
+		Holders: []string{"ALICE", "A"},
+		Survivor: game.MergerParty1862{
+			Name: "A", Price: 110, President: "ALICE",
+			Holders: map[string]int{"ALICE": 3, "A": 7},
+		},
+		OptionChoices: map[string]string{"ALICE": "pay"},
+	}
+	if _, msg := game.ExchangeMerger1862(in); !strings.Contains(msg, "must be redeem or sell") {
+		t.Errorf("synonym 'pay' must no longer be accepted; got message %q", msg)
+	}
+}

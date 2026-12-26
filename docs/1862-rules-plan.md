@@ -182,7 +182,7 @@ Exchange, per holder of either corporation's shares (treasuries, including redee
 1. Return half (floor to 10%s) to the pool, taking **nonsurvivor certificates first, largest first (director certificate first), then survivor certificates smallest first**.
 2. Remaining nonsurvivor shares swap 1:1 into survivor shares (from the pool, then from holders with a surplus).
 3. Unswappable shares are sold to the bank at the survivor price (option shares at half, **rounded up**).
-4. Odd shares and the <60% director option are resolved **player by player in that order**, each holder finishing before the next, so an earlier decline puts a share in the pool for a later swap. The director certificate option represents 3 shares and sells for price×percent/20 total; odd 10% shares sell/redeem at half the price rounded **down**.
+4. Odd shares and the <60% director option are resolved **player by player in that order**, each holder finishing before the next, so an earlier decline puts a share in the pool for a later swap. The director certificate option represents 3 shares and sells for price×percent/20 total; odd 10% shares sell/redeem at half the price rounded **down**. The command may name these choices (`sell <holder...>` / `redeem <holder...>`, any position after the companies; a company's own option is named by the surviving company). A named holder must have an option and an affordable redeem (player cash, or both treasuries combined); otherwise the command is refused before any change. Unnamed holders keep the old follow-up option lines and the effects add a seat-order/`undo` hint.
 5. Director ties go to the highest holding, first in favour of the initiating director, then clockwise from that player (5.2.5).
 6. Sanity: 100% of the nonsurvivor ends in the market; the survivor totals 100%.
 
@@ -192,9 +192,11 @@ Assets: nonsurvivor cash → survivor treasury; the survivor becomes unchartered
 merge ECR + ESR             # active company's director initiates; ESR survives
 merge ECR + ESR by ALICE    # name the initiating director explicitly
 merge ECR + ESR norun       # OR-end acquisition: survivor marked done, no withhold drop
+merge WSTI + NE sell LINDA redeem RICHARD EMMA NE   # choose option outcomes in seat order
+ESR refinance redeem ALICE                          # same choices on refinance
 ``
 
-Without `by <player>`, the initiator is derived only when certain: the active OR company's director, the companies' one common director, or the current SR/Parliament player when that player directs one of the companies. Otherwise the command is refused and shows the syntax.
+Without `by <player>`, the initiator is derived only when certain: the active OR company's director, the companies' one common director, or the current SR/Parliament player when that player directs one of the companies. Otherwise the command is refused and shows the syntax. Option keywords take one or more holder names and may be placed anywhere after the companies, alongside `norun` and `by`; a holder named like a keyword still works as the first name after it. Choosing a holder with no option, naming one twice, naming an unknown holder, or redeeming without enough cash is refused before mutation.
 
 ## Option shares
 
@@ -202,6 +204,7 @@ Refinancing and mergers leave odd 10% shares as options: sell to the bank at **h
 
 - Sell: `Alice sells 1 ESR @55 flat` (price 110 → half; no price movement); the suggested lines add `total` when the option certificate represents 3 shares so the copied command pays the printed total.
 - Redeem: `Alice cash -55`.
+- Or name choices up front: `merge ... sell LINDA redeem RICHARD EMMA NE`, `ESR refinance redeem ALICE`. Options are settled in seat order; if a later holder needs a declined share from the pool, undo and name the choice in the command.
 
 Director-certificate options (director originally held 30/40/50%): the option is a 3-share certificate worth 1.5× / 2× / 2.5× the new price in total; at price 74 that is £111 / £148 / £185 (redeem £111 / £74 / £37).
 
@@ -233,7 +236,7 @@ Final value: cash + shares at market price, **trainless corporations' shares at 
 
 ## Command set summary
 
-**New:** `<CO> par <price> [president] [bid <n>]` (chartered), `<CO> par <price> [president] unchartered`, `<CO> tokens <n>`, `<CO> trainless`, `<CO> hudson <revenue>`, `<CO> refinance`, `merge <non> + <surv> [norun] [by <player>]`, `<CO> bankrupt`, `lner`, `<player> sells <n> <CO> @<price> flat [total]`, `<CO> buys 1 <CO> from pool`.
+**New:** `<CO> par <price> [president] [bid <n>]` (chartered), `<CO> par <price> [president] unchartered`, `<CO> tokens <n>`, `<CO> trainless`, `<CO> hudson <revenue>`, `<CO> refinance [sell <holder...>] [redeem <holder...>]`, `merge <non> + <surv> [norun] [by <player>] [sell <holder...>] [redeem <holder...>]`, `<CO> bankrupt`, `lner`, `<player> sells <n> <CO> @<price> flat [total]`, `<CO> buys 1 <CO> from pool`.
 
 **Reused:** `variant`, `player`, `remove`, `order`, `next SR/OR`, `pass`, `<CO> done`, `buys` (+`from`/`@price`; a company may redeem its own share from the pool), `sells`, `dividends`, `revenue <n> keep`, `value`, `cash ±n`, `give`, `end_game`, `undo`, `close`. A chartered `par ... bid` in Parliament does not move the priority deal; ordinary share purchases still do.
 
