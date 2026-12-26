@@ -97,7 +97,7 @@ export interface RulesProfile {
   features: string[];
   /**
    * Per-variant currency symbol (e.g. '$', '¥'). When present the market prints
-   * prices as a suffix (100¥, 340£); when absent the cells stay plain numbers.
+   * prices (¥100, £340); when absent the cells stay plain numbers.
    */
   currency?: string;
   /** Preset hints from the engine summary (unused by the display for now). */

@@ -104,13 +104,9 @@ export function marketCurrency(profile: RulesProfile | null | undefined): string
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-/**
- * Market price formatting: suffix after the value (18xx.games convention),
- * e.g. 100¥ / 340£. With no symbol the value stays a plain number.
- */
+/** Market price with the variant's currency in front, like every other amount ($82, ¥100). */
 export function formatMarketPrice(value: number, symbol: string): string {
-  const suffix = symbol.trim();
-  return suffix ? `${value.toLocaleString()}${suffix}` : value.toLocaleString();
+  return `${symbol.trim()}${value.toLocaleString()}`;
 }
 
 /**

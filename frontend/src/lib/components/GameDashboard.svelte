@@ -107,7 +107,12 @@
   });
 
   let playerCount = $derived(Object.keys($gameState?.players ?? {}).length);
-  let companyCount = $derived(Object.keys($gameState?.companies ?? {}).length);
+  // Count what the grid actually renders: liquidated shells are filtered out
+  // by CompanyGrid, so the header must not claim them.
+  let companyCount = $derived(
+    Object.values($gameState?.companies ?? {}).filter((company) => company.status !== 'LIQUIDATED')
+      .length
+  );
   let logCount = $derived($gameState?.log?.length ?? 0);
 
   // Stock-round pointer: shown in EVERY round. During the SR it marks who acts
@@ -117,8 +122,22 @@
   // `next sr`.
   let nextSRPlayer = $derived($gameState?.nextSRPlayer ?? '');
 
+  // --- phone sticky bar ------------------------------------------------------
+  // The bar is phones-only (CSS below): round chip, who is acting and jump
+  // links. Desktop keeps the pinned header and renders nothing here.
+  let actingCompany = $derived($gameState?.activeCompany ?? '');
+  let actingCompanyColor = $derived(
+    actingCompany ? ($gameState?.companies?.[actingCompany]?.color ?? '#888888') : '#888888'
+  );
+  let actingPresident = $derived(
+    actingCompany ? ($gameState?.companies?.[actingCompany]?.president ?? '') : ''
+  );
+
   // --- loan track (broadcast loanState; nothing is re-derived without it) ---
-  let loanState = $derived($gameState?.loanState ?? null);
+  // Every game carries a loan block, but only variants with loans show it.
+  let loanState = $derived(
+    rulesProfile && !rulesProfile.features?.includes('loans') ? null : ($gameState?.loanState ?? null)
+  );
 
   // Loans in the pool. The state counter is authoritative when present; the
   // rate track is only used if an older payload omits it.
@@ -310,6 +329,36 @@
     </div>
   </header>
 
+  {#if $gameState}
+    <!-- Phones only (see the media query in the styles): round, actor and
+         section jumps. The 44px rows are the tap targets. -->
+    <nav class="phone-bar" aria-label="Round and section navigation">
+      <div class="phone-bar-row">
+        <span class="phone-round" class:is-final={gameOver}>{gameOver ? 'Final' : round}</span>
+        {#if !gameOver}
+          {#if actingCompany}
+            <span class="phone-actor">
+              <span class="actor-dot" style="background-color: {actingCompanyColor};"></span>
+              <span class="actor-name">{actingCompany}</span>
+              {#if actingPresident}<span class="actor-pres">{actingPresident}</span>{/if}
+            </span>
+          {:else if nextSRPlayer}
+            <span class="phone-actor">
+              <span class="actor-label">Next SR</span>
+              <span class="actor-name">{nextSRPlayer}</span>
+            </span>
+          {/if}
+        {/if}
+      </div>
+      <div class="phone-jumps">
+        <a href="#zone-players">Players</a>
+        <a href="#zone-companies">Companies</a>
+        {#if marketRowCount > 0}<a href="#zone-market">Market</a>{/if}
+        <a href="#zone-history">History</a>
+      </div>
+    </nav>
+  {/if}
+
   {#if !$gameState}
     <div class="loading-overlay">
       <div class="loading-content">
@@ -320,7 +369,7 @@
   {:else}
     <div class="dashboard-body">
       <!-- ── Zone 1: players + portfolio ─────────────────────────────── -->
-      <section class="zone-card players-card" aria-label="Players">
+      <section class="zone-card players-card" id="zone-players" aria-label="Players">
         <div class="zone-head">
           <h2>{gameOver ? 'Final scores' : 'Players'}</h2>
           <span class="zone-chip">{playerCount}</span>
@@ -445,14 +494,14 @@
       <!-- ── Zone 2: companies over the market ───────────────────────── -->
       <div class="center-column">
         {#if marketRowCount > 0}
-          <section class="zone-card market-card" aria-label="Stock market">
+          <section class="zone-card market-card" id="zone-market" aria-label="Stock market">
             <div class="zone-body market-body">
               <MarketPanel />
             </div>
           </section>
         {/if}
 
-        <section class="zone-card companies-card" aria-label="Companies">
+        <section class="zone-card companies-card" id="zone-companies" aria-label="Companies">
           <div class="zone-head">
             <h2>Companies</h2>
             {#if loansDueTotal > 0}
@@ -477,7 +526,7 @@
       </div>
 
       <!-- ── Zone 3: permanent event history ─────────────────────────── -->
-      <aside class="zone-card history-card" aria-label="History">
+      <aside class="zone-card history-card" id="zone-history" aria-label="History">
         <div class="zone-head">
           <h2>History</h2>
           <span class="zone-chip">{logCount} event{logCount === 1 ? '' : 's'}</span>
@@ -697,6 +746,11 @@
     border-radius: 50%;
     background: currentColor;
     box-shadow: 0 0 8px currentColor;
+  }
+
+  /* --- phone sticky bar (hidden on desktop, the header carries everything) */
+  .phone-bar {
+    display: none;
   }
 
   /* --- three-zone mosaic -------------------------------------------------- */
@@ -1443,19 +1497,163 @@
       flex: 0 0 auto;
     }
 
-    .market-card,
-    .companies-card {
+    /* Reading order on a phone: players, companies, market, history. The DOM
+       order (players / market+companies / history) matches everything except
+       the market/companies pair, which CSS order swaps. */
+    .center-column .companies-card {
+      order: -1;
+    }
+
+    /* The price board keeps its pinned tile; the companies tile grows with its
+       content instead (the density ladder solves by width on phones), so 11
+       cards render at a readable size rather than squeezed into 46vh. */
+    .market-card {
       flex: 0 0 auto;
       height: 46vh;
       min-height: 340px;
     }
 
+    .companies-card {
+      flex: 0 0 auto;
+      height: auto;
+      min-height: 340px;
+    }
+
+    /* Visible overflow for the ACTIVE ring; jump targets must land below the
+       sticky bar, never under it. */
     .zone-card {
       overflow: visible;
+      scroll-margin-top: 96px;
     }
 
     .history-card {
       height: 60vh;
+    }
+
+    /* Sticky bar: round + actor above, jump links below; both rows are
+       44px-high tap targets. */
+    .phone-bar {
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: #2c3e50;
+      color: #ecf0f1;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+      flex-shrink: 0;
+    }
+
+    .phone-bar-row {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      min-height: 44px;
+      padding: 0.25rem 0.7rem;
+      min-width: 0;
+    }
+
+    .phone-round {
+      flex-shrink: 0;
+      background: #3498db;
+      color: #fff;
+      padding: 0.2rem 0.6rem;
+      border-radius: 4px;
+      font-weight: 800;
+      font-size: 0.95rem;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+    }
+
+    .phone-round.is-final {
+      background: #e6c96a;
+      color: #4a3a10;
+    }
+
+    .phone-actor {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-width: 0;
+      font-size: 0.95rem;
+    }
+
+    .actor-label {
+      flex-shrink: 0;
+      font-size: 0.6rem;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: #b9c7d1;
+    }
+
+    .actor-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+    }
+
+    .actor-name {
+      font-family: 'SF Mono', Monaco, monospace;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .actor-pres {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #b9c7d1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .phone-jumps {
+      display: flex;
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .phone-jumps a {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      color: #ecf0f1;
+      text-decoration: none;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+    }
+
+    .phone-jumps a + a {
+      border-left: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .phone-jumps a:active {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    /* The loan section is no longer squeezed into the players column's slack:
+       it grows with its content, and the height-keyed container steps stop
+       reacting — size containment would be the wrong axis here. */
+    .loan-panel {
+      flex: 0 0 auto;
+      container-type: inline-size;
+      overflow: visible;
+    }
+
+    /* The ≤355px width step below hides the per-bracket rates for squeezed
+       desktop columns; a phone's full-width panel shows them again. */
+    .loan-panel .bracket-rate {
+      display: block;
     }
 
     .rules-foot {
@@ -1467,9 +1665,15 @@
     .header-left h1 {
       font-size: 1.15rem;
     }
+  }
 
-    .header-stats {
-      display: none;
+  /* The bar adds no motion of its own; keep it that way when the user asks
+     for reduced motion. */
+  @media (prefers-reduced-motion: reduce) {
+    .phone-bar,
+    .phone-jumps a {
+      transition: none;
+      animation: none;
     }
   }
 </style>

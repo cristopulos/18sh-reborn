@@ -124,6 +124,9 @@ export const gameOverMockState: GameState = {
   roundNumber: 5,
   orNumber: 3,
   gameOver: true,
+  // The payload keeps the last acting company after the final OR — the UI
+  // must not light it up once the game has ended.
+  activeCompany: 'PRR',
   players: {
     ...phaseEMockState.players,
     Carol: { name: 'Carol', cash: 0, income: 0, color: '#16a085', bankrupt: true },
@@ -418,7 +421,7 @@ export const engineDraftMockState: GameState = {
 };
 
 /**
- * Phase F follow-up: per-variant currency as a suffix on market prices.
+ * Phase F follow-up: per-variant currency in front on market prices.
  */
 export const currencyMarketMockState: GameState = {
   ...linearMarketMockState,
@@ -429,6 +432,18 @@ export const currencyMarketMockState: GameState = {
     presidentRule: '60-security',
     features: ['loans'],
     currency: '¥',
+  },
+};
+
+/**
+ * Dollar games print the market like every other dollar amount: prefix on the
+ * cell, no "Prices in $" chip (the currency is already unambiguous).
+ */
+export const dollarMarketMockState: GameState = {
+  ...linearMarketMockState,
+  rulesProfile: {
+    ...linearMarketMockState.rulesProfile,
+    currency: '$',
   },
 };
 

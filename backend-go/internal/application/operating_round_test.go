@@ -574,8 +574,7 @@ func TestDoneUnpayableInterestForcesLiquidation(t *testing.T) {
 
 // TestConsecutiveUndosReportEachRevertedCommand pins the undo REPORT (TUI
 // bug report 2026-11-29): several undos in a row must each name the command
-// THEY revert — not repeatedly the newest command (which is all the
-// preserved log's last non-undo entry could ever show).
+// THEY revert — not repeatedly the newest command.
 func TestConsecutiveUndosReportEachRevertedCommand(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("player Alice 600")

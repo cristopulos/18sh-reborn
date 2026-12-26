@@ -67,9 +67,9 @@
   let isSingleRow = $derived(rows.length === 1);
   let currency = $derived($gameState?.currency ?? '$');
 
-  // Per-variant currency from the rules profile: suffix after the value
-  // (100¥). Absent → the cells keep printing plain numbers.
-  let priceSuffix = $derived(marketCurrency($gameState?.rulesProfile));
+  // Per-variant currency from the rules profile: in front of the value
+  // (¥100). Absent → the cells keep printing plain numbers.
+  let priceSymbol = $derived(marketCurrency($gameState?.rulesProfile));
 
   // --- track solving -------------------------------------------------------
   let trackWidth = $state(0);
@@ -232,15 +232,15 @@
 
   function cellValue(cell: MarketCell | null | undefined): string {
     if (typeof cell?.value !== 'number' || !Number.isFinite(cell.value)) return '—';
-    // Micro cells cannot fit the currency suffix; the panel header already
+    // Micro cells cannot fit the currency symbol; the panel header already
     // states which currency the board is printed in.
-    if (density === 'micro' && priceSuffix) return cell.value.toLocaleString();
-    return formatMarketPrice(cell.value, priceSuffix);
+    if (density === 'micro' && priceSymbol) return cell.value.toLocaleString();
+    return formatMarketPrice(cell.value, priceSymbol);
   }
 
-  /** Price formatting for tooltips: suffix when the profile has a currency, else the state prefix. */
+  /** Price formatting for tooltips: the profile's currency, else the state's. */
   function price(value: number): string {
-    return priceSuffix ? formatMarketPrice(value, priceSuffix) : `${currency}${value.toLocaleString()}`;
+    return priceSymbol ? formatMarketPrice(value, priceSymbol) : `${currency}${value.toLocaleString()}`;
   }
 
   /** Cell a company occupies, or null when it is not on the market. */
@@ -399,9 +399,9 @@
   <div class="market-header">
     <span class="market-kind">{marketKind}</span>
     <div class="market-meta">
-      {#if priceSuffix}
-        <span class="market-currency" title="Prices are printed with the variant currency as a suffix">
-          Prices in {priceSuffix}
+      {#if priceSymbol && priceSymbol !== '$'}
+        <span class="market-currency" title="Prices are printed with the variant currency">
+          Prices in {priceSymbol}
         </span>
       {/if}
     </div>

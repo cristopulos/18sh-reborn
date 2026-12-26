@@ -173,25 +173,17 @@ func TestLogSurvivesSaveLoad(t *testing.T) {
 	}
 }
 
-// TestLogUndoAppendsButDoesNotRewind verifies undo keeps the full history and
-// appends its own entry instead of rewinding the log.
-func TestLogUndoAppendsButDoesNotRewind(t *testing.T) {
+// TestUndoRemovesTheLogEntry verifies an undone command leaves the history.
+func TestUndoRemovesTheLogEntry(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("player Alice 1000")
 	tc.Execute("PRR float 0 10")
 	tc.Execute("Alice buys 1 PRR @100 from PRR")
 	tc.Execute("undo")
 
-	log := tc.State().Log
-	if len(log) != 4 {
-		t.Fatalf("expected 4 log entries after undo (no rewind), got %d", len(log))
-	}
-	if last := log[3]; last.Command != "undo" {
-		t.Errorf("expected undo log entry, got %q", last.Command)
-	}
-	// The undone command must still be in the log.
-	if log[2].Command != "buy_shares" {
-		t.Errorf("undone command should remain in log, got %q", log[2].Command)
+	log := tc.Service().GetState().Log
+	if len(log) != 2 || log[1].Command == "buy_shares" || log[1].Command == "undo" {
+		t.Fatalf("log after undo: %+v", log)
 	}
 
 	// State was actually reverted.

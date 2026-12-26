@@ -7,6 +7,7 @@ import {
   engineSummaryMockState,
   payloadColorMockState,
   currencyMarketMockState,
+  dollarMarketMockState,
   zoneTokensMockState,
   legacyMockState,
   mockWebSocketState,
@@ -250,24 +251,55 @@ test.describe('Rules badge row', () => {
 });
 
 test.describe('Market currency & new zones', () => {
-  test('prints the variant currency as a suffix on market prices and par chips', async ({ page }) => {
+  test('prints the variant currency in front on market prices and par chips', async ({ page }) => {
     await mockWebSocketState(page, currencyMarketMockState);
     await goto(page);
 
     const panel = page.locator('.market-panel');
     await expect(panel.locator('.market-currency')).toHaveText('Prices in ¥');
-    await expect(panel.locator('.market-cell[data-col="4"] .cell-value')).toHaveText('50¥');
-    await expect(panel.locator('.market-cell[data-col="15"] .cell-value')).toHaveText('90¥');
+    await expect(panel.locator('.market-cell[data-col="4"] .cell-value')).toHaveText('¥50');
+    await expect(panel.locator('.market-cell[data-col="15"] .cell-value')).toHaveText('¥90');
 
-    // Tooltips use the same suffix convention.
+    // Tooltips use the same format.
     await expect(
       panel.locator('.market-cell[data-col="4"] .company-chip')
-    ).toHaveAttribute('title', /PRR — 50¥ · par 50¥/);
+    ).toHaveAttribute('title', /PRR — ¥50 · par ¥50/);
 
-    // Company cards stay consistent: par is printed with the suffix.
+    // Company cards stay consistent: par is printed the same way.
     await expect(
       page.locator('.company-card', { hasText: 'PRR' }).locator('.par-chip .par-value')
-    ).toHaveText('50¥');
+    ).toHaveText('¥50');
+  });
+
+  test('shows loans only in variants that have them', async ({ page }) => {
+    const loanState = { poolSize: 70, rate: 5, nextRate: 10, loansToNextRate: 5, brackets: [5, 10] };
+    const profile = { ...currencyMarketMockState.rulesProfile!, features: ['market', 'par'] };
+    await mockWebSocketState(page, [
+      { ...currencyMarketMockState, loanState, rulesProfile: profile },
+      { ...currencyMarketMockState, loanState, round: 'OR', rulesProfile: { ...profile, features: ['loans'] } },
+    ], 1500);
+    await goto(page);
+    await expect(page.locator('.market-panel')).toBeVisible();
+    await expect(page.locator('.loan-panel')).toHaveCount(0);
+    await expect(page.locator('.hstat-loans')).toHaveCount(0);
+    await expect(page.locator('.loan-panel')).toBeVisible();
+  });
+
+  test('prints dollar games with a $ prefix and no "Prices in $" chip', async ({ page }) => {
+    await mockWebSocketState(page, dollarMarketMockState);
+    await goto(page);
+
+    const panel = page.locator('.market-panel');
+    // The dollar sign needs no introduction — every other amount in the UI
+    // already reads $50 — so the currency chip stays a non-dollar feature.
+    await expect(panel.locator('.market-currency')).toHaveCount(0);
+
+    // Market cells carry the prefix like the rest of the dashboard.
+    await expect(panel.locator('.market-cell[data-col="4"] .cell-value')).toHaveText('$50');
+    await expect(panel.locator('.market-cell[data-col="0"] .cell-value')).toHaveText('$0');
+    await expect(
+      page.locator('.company-card', { hasText: 'PRR' }).locator('.par-chip .par-value')
+    ).toHaveText('$50');
   });
 
   test('endgame cells get a strong gold emphasis, distinct from close/liquidation', async ({

@@ -106,9 +106,7 @@ func (gs *GameService) Undo() *game.Result {
 	}
 
 	// The popped snapshot's label names the command this undo reverts: the
-	// stack records the command at push time. The log cannot answer this —
-	// it is preserved forward across undos, so its newest non-undo entry
-	// stays the same no matter how many undos follow.
+	// stack records the command at push time.
 	undone := reverted
 	if undone == "" {
 		undone = "previous command"
@@ -117,12 +115,9 @@ func (gs *GameService) Undo() *game.Result {
 	// Clone before handing the snapshot out: it stays on the stack as the
 	// target of the next undo, so the working state must not alias it
 	// (the next command would otherwise mutate the historical snapshot).
-	// The log is a history of what was commanded, not a state snapshot —
-	// it is carried forward, not rewound.
-	restored := prevSnapshot.Clone()
-	restored.Log = gs.state.Log
-
-	gs.state = restored
+	// The log goes back with it: the history shows what happened in the game,
+	// so an undone command leaves no trace.
+	gs.state = prevSnapshot.Clone()
 	// Direct Undo() calls (TUI) bypass the Execute choke point; re-derive the
 	// loan block from the restored snapshot.
 	gs.state.RefreshLoanState()
@@ -136,6 +131,19 @@ func (gs *GameService) Undo() *game.Result {
 	return game.NewResult(true, "Undone: "+undone, true)
 }
 
+// useCurrency puts the game's own currency symbol in a result. The handlers
+// write every amount with a dollar sign.
+func (gs *GameService) useCurrency(result *game.Result) {
+	symbol := string(gs.state.Currency)
+	if symbol == "" || symbol == "$" {
+		return
+	}
+	result.Message = strings.ReplaceAll(result.Message, "$", symbol)
+	for i, effect := range result.Effects {
+		result.Effects[i] = strings.ReplaceAll(effect, "$", symbol)
+	}
+}
+
 // Execute processes a command
 func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	// E6: once the game is over only undo (and read-only scoring output) works.
@@ -144,6 +152,7 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	}
 
 	result := gs.executeCommand(cmd)
+	gs.useCurrency(result)
 	if result.Success && result.StateChanged {
 		result.Effects = append(result.Effects, gs.collectStationTokens()...)
 		// Stock-round bookkeeping: an action moves the turn and the priority
@@ -154,7 +163,9 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 		// moves LoansTaken or the player count passes through here, so the
 		// broadcast snapshot can never go stale.
 		gs.state.RefreshLoanState()
-		gs.appendLog(cmd, result)
+		if cmd.Type != game.CmdUndo {
+			gs.appendLog(cmd, result)
+		}
 		// Undo already maintains the stack itself (the current state stays
 		// on top); re-pushing here would insert a duplicate of the restored
 		// state and make the next undo a no-op.

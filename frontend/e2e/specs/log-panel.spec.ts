@@ -69,9 +69,37 @@ test.describe('LogPanel', () => {
     await page.goto('/?game=LogTestGame&port=9998');
 
     await expect(page.locator('.log-panel')).toBeVisible();
-    await expect(page.locator('.log-entries .log-entry')).toHaveCount(220);
+    await expect(page.locator('.log-entries')).toContainText('(#1)');
     // Newest still first (top-anchored rail)
     await expect(page.locator('.log-entries .log-entry').first()).toContainText('#220');
+  });
+
+  test('groups a company turn into one row and drops the noise', async ({ page }) => {
+    const base = { time: '10:00', round: 'OR', roundNumber: 1, orNumber: 1, actor: 'NYC' };
+    const log = [
+      { ...base, seq: 1, command: 'pay_revenue', summary: 'NYC generates $1560 revenue (half dividend)',
+        effects: ['NYC keeps $780', 'Alice +$468', 'NYC price $59 → $74'] },
+      { ...base, seq: 2, command: 'interest', summary: 'NYC pays $240 interest', effects: [] },
+      { ...base, seq: 3, command: 'repay', summary: 'NYC repays 1 loan (-$100)',
+        effects: ['NYC price $74 → $82', 'loan pool: 50 left'] },
+      { ...base, seq: 4, command: 'company_done', summary: 'NYC done for OR 1.1', effects: [] },
+      { ...base, seq: 5, command: 'adjust_cash', summary: 'NYC cash ¥10 → ¥-5', effects: [] },
+      { ...base, seq: 6, actor: '', command: 'end_game', summary: 'Game over (end_game) — winner Alice with $9178', effects: [] },
+    ];
+    await mockWebSocketState(page, { ...fullMockState, currency: '¥', log });
+    await page.goto('/?game=testgame&host=localhost&port=9998');
+
+    const rows = page.locator('.log-entry');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toHaveText('Game over: Alice wins with ¥9,178');
+    await expect(rows.nth(1)).toContainText('cash ¥10 → -¥5');
+    const turn = rows.nth(2);
+    await expect(turn.locator('.entry-price')).toHaveText('¥59 → ¥82');
+    await expect(turn.locator('.entry-summary')).toHaveText([
+      '¥1,560 revenue, half dividend', 'pays ¥240 interest, repays 1 loan',
+    ]);
+    await expect(turn.locator('.entry-effects')).toHaveText('keeps ¥780 · Alice +¥468');
+    await expect(turn).toHaveAttribute('title', /loan pool: 50 left/);
   });
 
   test('appends live updates when a new state arrives', async ({ page }) => {

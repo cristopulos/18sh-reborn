@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { gameState, highlightTarget } from '../stores';
   import type { Company } from '../types';
   import { resolveCompanyColors, type CompanyColorEntry } from '../companyColors';
@@ -112,9 +113,9 @@
 
   let currency = $derived($gameState?.currency ?? '$');
 
-  // Per-variant currency suffix from the rules profile (100¥). Absent → par
+  // Per-variant currency symbol from the rules profile (¥100). Absent → par
   // keeps the state-currency prefix it has always used.
-  let priceSuffix = $derived(marketCurrency($gameState?.rulesProfile));
+  let priceSymbol = $derived(marketCurrency($gameState?.rulesProfile));
 
   // Incremental-cap games (18USA, 1846) only use par at IPO: shares are bought
   // from the company at par until it floats, and from then on the market price
@@ -145,8 +146,8 @@
   }
 
   function parPrice(par: number): string {
-    return priceSuffix
-      ? formatMarketPrice(par, priceSuffix)
+    return priceSymbol
+      ? formatMarketPrice(par, priceSymbol)
       : `${currency}${par.toLocaleString()}`;
   }
 
@@ -156,8 +157,9 @@
 
   // Turn tracking: the engine only marks the operating round's corps, so the
   // spotlight/dim are gated on OR to prevent stale DONE flags dimming cards
-  // during a stock round.
-  let operatingRound = $derived($gameState?.round === 'OR');
+  // during a stock round. A finished game has no acting company either — the
+  // payload keeps the last OR's ACTIVE flag, which must not stay lit forever.
+  let operatingRound = $derived($gameState?.round === 'OR' && $gameState?.gameOver !== true);
   let activeCompany = $derived($gameState?.activeCompany ?? '');
 
   /**
@@ -201,10 +203,30 @@
   ];
 
   const GAP = 6;
+  // Conservative height held back for the one-line dense legend (it measures
+  // 10px); the slack only recentres the grid, and keeping 16 leaves every
+  // desktop card height exactly where it was before the phone work.
   const LEGEND_HEIGHT = 16;
 
   let gridWidth = $state(0);
   let tileHeight = $state(0);
+
+  // Phones and other ≤900px widths: the companies tile grows with its content
+  // (no height budget), so a height-driven ladder would feed back into itself
+  // — cards sized by height would change the tile height which changes the
+  // cards. Below 900px the layout is solved by width alone and rows take
+  // their natural height.
+  let phoneMode = $state(false);
+
+  onMount(() => {
+    const query = window.matchMedia('(max-width: 900px)');
+    const update = () => {
+      phoneMode = query.matches;
+    };
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  });
 
   let layout = $derived.by((): { density: Tier['key']; columns: number; cardHeight: number } => {
     const count = companies.length;
@@ -213,6 +235,19 @@
 
     if (count === 0 || width <= 0) {
       return { density: 'full', columns: 1, cardHeight: 172 };
+    }
+
+    if (phoneMode) {
+      // Columns by width (1 on a phone, 2 on a tablet-width viewport), then
+      // the richest tier that stays legible at the solved column width. The
+      // cardHeight figure is unused there — the CSS takes auto rows.
+      const columns = Math.max(
+        1,
+        Math.min(2, Math.floor((width + GAP) / (TIERS[0].minWidth + GAP)))
+      );
+      const columnWidth = (width - (columns - 1) * GAP) / columns;
+      const tier = TIERS.find((t) => columnWidth >= t.minWidth) ?? TIERS[TIERS.length - 1];
+      return { density: tier.key, columns, cardHeight: tier.minHeight };
     }
 
     for (const tier of TIERS) {
@@ -471,6 +506,16 @@
      border box, into the grid gap and the tile padding. */
   .companies-root.measured .companies {
     overflow: visible;
+  }
+
+  /* Phones (≤900px): the tile grows with its content, so rows take their
+     natural height — the ladder's fixed row heights are a desktop device.
+     Cards keep their natural content height instead of stretching. */
+  @media (max-width: 900px) {
+    .companies {
+      grid-auto-rows: auto;
+      align-content: start;
+    }
   }
 
   .company-card {
@@ -1112,15 +1157,23 @@
     gap: 0.35rem;
   }
 
+  /* A dense card must hold name + cash, the president chip, the three values
+     and the debt row in its tier minimum (60px) — the paddings are shaved to
+     a measured fit so a loan-line card never clips top and bottom on a short
+     laptop (1366×768 puts 4 rows in a ~290px tile). */
   .companies[data-density='dense'] .company-card {
-    padding: 0.28rem 0.45rem 0.24rem;
+    padding: 0.22rem 0.45rem 0.16rem;
     border-left-width: 3px;
   }
 
   .companies[data-density='dense'] .company-header {
-    margin-bottom: 0.1rem;
-    padding-bottom: 0.08rem;
+    margin-bottom: 0.06rem;
+    padding-bottom: 0.06rem;
     border-bottom-width: 1px;
+    /* Tighter lines keep name + cash rows inside the 60px tier minimum on a
+       4-row laptop tile — normal leading overflows the box by a couple of
+       pixels and clips the card's top and bottom. */
+    line-height: 1.15;
   }
 
   .companies[data-density='dense'] .company-name {
@@ -1136,7 +1189,7 @@
      the rules footer or the market. */
   .companies[data-density='dense'] .company-meta {
     gap: 0.15rem;
-    margin-bottom: 0.1rem;
+    margin-bottom: 0.08rem;
   }
 
   .companies[data-density='dense'] .meta-chip:not(.president-chip) {
@@ -1156,6 +1209,7 @@
 
   .companies[data-density='dense'] .company-stats {
     gap: 0.25rem;
+    line-height: 1.15;
   }
 
   /* Dense cards drop the per-card labels: the one-line legend above the grid
@@ -1172,8 +1226,9 @@
   }
 
   .companies[data-density='dense'] .company-loans {
-    margin-top: 0.1rem;
-    padding-top: 0.08rem;
+    margin-top: 0.06rem;
+    padding-top: 0.06rem;
+    line-height: 1.1;
   }
 
   .companies[data-density='dense'] .loans-label,

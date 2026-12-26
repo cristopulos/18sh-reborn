@@ -27,6 +27,7 @@
       variant,
       round: state?.round ?? '',
       orNumber: state?.orNumber,
+      currency: state?.currency ?? '$',
       playerColors: Object.fromEntries(
         Object.entries(state?.players ?? {}).map(([name, p]) => [name, p.color]),
       ),
@@ -67,7 +68,7 @@
   let thumbVisible = $derived(thumbHeight > 0 && (hovering || active));
 
   function onEntryClick(row: LogRow): void {
-    const actor = row.entry.actor;
+    const actor = row.actor;
     if (!actor || row.separator) return;
     if (row.kind === 'player') {
       flashHighlight('player', actor);
@@ -76,9 +77,18 @@
     }
   }
 
-  function tooltip(row: LogRow): string {
-    const parts = [row.time, row.entry.command, row.effects].filter(Boolean);
-    return parts.join(' · ');
+  // The topmost row on screen. The newest row can grow while older history is
+  // being read, so the anchor must be a row the viewer actually sees.
+  function firstVisible(el: HTMLElement): HTMLElement | null {
+    const top = el.getBoundingClientRect().top;
+    let low = 0;
+    let high = el.children.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (el.children[middle].getBoundingClientRect().bottom > top + 1) high = middle;
+      else low = middle + 1;
+    }
+    return (el.children[low] as HTMLElement | undefined) ?? null;
   }
 
   // Read the rail's geometry: whether the viewport still shows the newest
@@ -88,9 +98,8 @@
     const maxScroll = el.scrollHeight - el.clientHeight;
     following = el.scrollTop <= TOP_SLACK;
 
-    const first = el.firstElementChild as HTMLElement | null;
-    anchorEl = first;
-    anchorTop = first ? first.getBoundingClientRect().top : 0;
+    anchorEl = firstVisible(el);
+    anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : 0;
 
     if (maxScroll <= 1) {
       thumbHeight = 0;
@@ -251,7 +260,7 @@
       }
       measure(el);
     });
-    observer.observe(el, { childList: true });
+    observer.observe(el, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   });
 
@@ -282,7 +291,7 @@
       aria-label="Event history"
       tabindex="0"
     >
-      {#each rows as row (row.entry.seq)}
+      {#each rows as row (row.key)}
         {#if row.separator}
           <div class="log-separator" role="separator">
             <span>{row.label}</span>
@@ -293,14 +302,24 @@
             class="log-entry kind-{row.kind}"
             class:is-tail={row.tail}
             onclick={() => onEntryClick(row)}
-            title={tooltip(row) || `Highlight ${row.entry.actor}`}
+            title={row.full}
           >
-            <span class="entry-dot" style="background-color: {row.dotColor};"></span>
-            <span class="entry-actor">{row.entry.actor}</span>
-            <span class="entry-summary">{row.entry.summary}</span>
-            {#if row.effects}
-              <span class="entry-effects">{row.effects}</span>
-            {/if}
+            <span class="entry-head">
+              <span class="entry-dot" style="background-color: {row.dotColor};"></span>
+              {#if row.actor}<span class="entry-actor">{row.actor}</span>{/if}
+              {#if row.lines.length === 1}<span class="entry-summary">{row.lines[0].text}</span>{/if}
+              {#if row.price}
+                <span class="entry-price" class:is-up={row.price.up}>{row.price.from} → {row.price.to}</span>
+              {/if}
+            </span>
+            {#each row.lines as line, i (i)}
+              {#if row.lines.length > 1 || line.effects}
+                <span class="entry-line">
+                  {#if row.lines.length > 1}<span class="entry-summary">{line.text}</span>{/if}
+                  {#if line.effects}<span class="entry-effects">{line.effects}</span>{/if}
+                </span>
+              {/if}
+            {/each}
           </button>
         {/if}
       {/each}
@@ -422,12 +441,9 @@
     flex-shrink: 0;
   }
 
-  /* Log rows: dot + actor + summary on the first line(s), cash/price effects
-     underneath in a muted second block. Rows are at least 42px tall and grow
-     when the text wraps. */
+  /* Log rows: who and the price change on the first line, what they did below. */
   .log-entry {
     flex: 0 0 auto;
-    min-height: 42px;
     height: auto;
     /* Long-game guard: only the rows near the viewport are laid out and
        painted, so a 3000-entry history stays cheap to scroll. 64px is the
@@ -435,16 +451,10 @@
        laid out the remembered height replaces the estimate. */
     content-visibility: auto;
     contain-intrinsic-size: auto 64px;
-    display: grid;
-    grid-template-columns: 9px minmax(48px, 90px) minmax(0, 1fr);
-    grid-template-areas:
-      'dot actor summary'
-      '. effects effects';
-    align-content: center;
-    align-items: center;
-    column-gap: 0.45rem;
-    row-gap: 1px;
-    padding: 0.2rem 0.4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0.4rem;
     background: transparent;
     border: none;
     border-radius: 5px;
@@ -471,8 +481,29 @@
     outline-offset: -2px;
   }
 
+  .entry-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .entry-line {
+    padding-left: calc(9px + 0.5rem);
+  }
+
+  .entry-price {
+    flex-shrink: 0;
+    margin-left: auto;
+    color: #b03a2e;
+    font-weight: 700;
+  }
+
+  .entry-price.is-up {
+    color: #1e7e45;
+  }
+
   .entry-dot {
-    grid-area: dot;
+    flex-shrink: 0;
     width: 9px;
     height: 9px;
     border-radius: 50%;
@@ -480,11 +511,16 @@
   }
 
   .entry-actor {
-    grid-area: actor;
+    flex-shrink: 0;
+    max-width: 45%;
     font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .kind-system .entry-dot {
+    visibility: hidden;
   }
 
   .kind-player .entry-actor {
@@ -496,17 +532,15 @@
   }
 
   .entry-summary {
-    grid-area: summary;
     min-width: 0;
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
   .entry-effects {
-    grid-area: effects;
     min-width: 0;
-    color: #9aa7ad;
-    font-size: 0.75rem;
+    color: #65747c;
+    font-size: 0.8rem;
     white-space: normal;
     overflow-wrap: anywhere;
   }

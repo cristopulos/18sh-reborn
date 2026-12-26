@@ -266,6 +266,32 @@ test.describe('Game over', () => {
     await expect(page.locator('.round-badge')).toBeVisible();
     await expect(page.locator('.final-list')).toHaveCount(0);
   });
+
+  test('no company is marked ACTIVE once the game is over', async ({ page }) => {
+    await mockWebSocketState(page, gameOverMockState);
+    await page.goto('/?game=LogTestGame&port=9998');
+
+    // The payload still carries activeCompany from the final OR; the cards
+    // must not light it (or any stale DONE flag) after the game has ended.
+    await expect(page.locator('.company-card.is-active')).toHaveCount(0);
+    await expect(page.locator('.active-tag')).toHaveCount(0);
+    await expect(page.locator('.done-tag')).toHaveCount(0);
+  });
+});
+
+test.describe('Companies header count', () => {
+  test('the header counts the cards the grid renders (liquidated excluded)', async ({
+    page,
+  }) => {
+    await mockWebSocketState(page, phaseEMockState);
+    await page.goto('/?game=LogTestGame&port=9998');
+
+    // phaseE: PRR, NYC and SP render; B&O is liquidated and filtered out by
+    // the grid, so the header must not claim it.
+    const chipText = await page.locator('.companies-card .zone-chip').textContent();
+    expect(parseInt(chipText ?? '', 10)).toBe(3);
+    await expect(page.locator('.company-card')).toHaveCount(3);
+  });
 });
 
 test.describe('Bankrupt players', () => {
