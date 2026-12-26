@@ -211,11 +211,11 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 
 	// F4 (audit 2026-11-29): migrate the absorbed corporation's open shorts
 	// to the survivor (engine g_1817#migrate_shares converts negative target
-	// shares into survivor shorts). Each short's minted pool counterpart is
-	// removed from the absorbed pool and re-minted on the survivor, so both
-	// ledgers stay paired; remaining absorbed pool records are genuine sold
-	// shares and transfer 1-for-1 below. Legacy shorts without a minted
-	// counterpart simply re-mint on the survivor (same fallback as covering).
+	// shares into survivor shorts). Only a borrowed share still present as a
+	// minted pool counterpart in the absorbed pool is removed and re-minted on
+	// the survivor, keeping both ledgers paired; borrowed shares already bought
+	// by players transfer 1-for-1 below. Legacy shorts without a minted
+	// counterpart simply become survivor shorts (no pool share is created).
 	absorbedShorts := 0
 	for _, sh := range gs.state.Shorts {
 		if sh.Company == absorbed && sh.Count > 0 {
@@ -226,15 +226,18 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		mintedAbsorbed := min(gs.state.GetPoolShares(absorbed), absorbedShorts)
 		if mintedAbsorbed > 0 {
 			gs.state.AddShares(game.PoolOwner, absorbed, -mintedAbsorbed)
+			// Only a borrowed share still in the absorbed pool is re-minted:
+			// a borrowed share already bought by a player transfers 1-for-1
+			// below and must not be created a second time (14.1.2).
+			gs.state.AddShares(game.PoolOwner, survivor, mintedAbsorbed)
 		}
 		for _, sh := range gs.state.Shorts {
 			if sh.Company != absorbed || sh.Count <= 0 {
 				continue
 			}
 			gs.state.AddShort(sh.Owner, survivor, sh.Count)
-			gs.state.AddShares(game.PoolOwner, survivor, sh.Count)
-			effects = append(effects, fmt.Sprintf("%s: %d %s short → %s short (borrowed share re-minted)",
-				sh.Owner, sh.Count, absorbed, survivor))
+			effects = append(effects, fmt.Sprintf("%s: %d %s short → %s short (borrowed share re-minted %d in pool)",
+				sh.Owner, sh.Count, absorbed, survivor, mintedAbsorbed))
 		}
 	}
 
@@ -336,8 +339,8 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	// Presidency: the largest holder of the surviving corporation takes the
 	// seat (engine g_1817#migrate_shares / conversion.rb#process_merge), not
 	// the acting player (priority deal). Ties keep the incumbent survivor
-	// president, and a candidate must hold at least the president certificate
-	// (2 shares of a 5/10-share corporation, engine `presidents_percent`).
+	// president. 14.1.2 asks for the most shares only, so one share is enough
+	// when closed shorts leave nobody with two.
 	incumbent := b.President
 	if crossOwner {
 		// The survivor's president bought the president certificate in the
@@ -345,6 +348,8 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 		// both at 2 shares, so the largest-holder pick must not take the seat.
 		b.President = incumbent
 	} else {
+		// 14.1.2: "The player with the most shares is the president of the
+		// new company." Ties keep the incumbent survivor president.
 		bestName, bestHolding := incumbent, gs.state.GetSharesHeld(incumbent, survivor)
 		for _, name := range gs.state.ClockwiseFrom(incumbent) {
 			if name == incumbent {
@@ -354,12 +359,13 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 				bestName, bestHolding = name, held
 			}
 		}
-		if bestName == "" || bestHolding < game.PresidentCertShares(newSize) {
-			// Nobody holds the president certificate: keep a vacant/incumbent seat.
-			bestName = incumbent
+		if bestHolding <= 0 {
+			bestName = "" // no player holds a share
 		}
 		b.President = bestName
-		if incumbent != b.President && b.President != "" {
+		if bestName == "" && incumbent != "" {
+			effects = append(effects, fmt.Sprintf("%s has no president", survivor))
+		} else if incumbent != bestName {
 			effects = append(effects, fmt.Sprintf("%s president: %s → %s", survivor, incumbent, b.President))
 		}
 	}
@@ -373,6 +379,8 @@ func (gs *GameService) mergeCompanies(params map[string]interface{}) *game.Resul
 	a.Secure = false
 	a.InterestDue = 0
 	a.Loans = 0
+	a.Income = 0
+	a.LastRevenue = 0
 	// F11 (audit 2026-11-29): the absorbed shell leaves the market — a stale
 	// position kept it on the price row and let the SR-end logic touch it.
 	a.MarketPos = game.NotOnMarket

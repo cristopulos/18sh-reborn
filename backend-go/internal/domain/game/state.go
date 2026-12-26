@@ -287,20 +287,29 @@ func (s *State) Migrate() {
 	}
 
 	// Market-seniority migration: saves from before MarketClock have no
-	// occupation stamps. Bootstrap the on-market corporations in the CURRENT
-	// operating order (value desc, position desc, name asc) so the visible
-	// order is unchanged; future movements re-stamp and seniority applies.
-	needsStamp := false
+	// occupation stamps at all. Bootstrap the on-market corporations in the
+	// CURRENT operating order (value desc, position desc, name asc) so the
+	// visible order is unchanged; future movements re-stamp and seniority
+	// applies. A save that already carries stamps keeps them: a missing stamp
+	// on one corporation (an unfloated 1862 chartered company) is legitimate.
+	stampable := func(comp *entity.Company) bool {
+		return comp.MarketPos != NotOnMarket && (comp.Floated || !comp.Chartered)
+	}
+	hasStamp, hasUnstamped := false, false
 	for _, comp := range s.Companies {
-		if comp.MarketPos != NotOnMarket && comp.MarketSince == 0 {
-			needsStamp = true
-			break
+		if !stampable(comp) {
+			continue
+		}
+		if comp.MarketSince != 0 {
+			hasStamp = true
+		} else {
+			hasUnstamped = true
 		}
 	}
-	if needsStamp {
+	if hasUnstamped && !hasStamp {
 		names := make([]string, 0, len(s.Companies))
 		for name, comp := range s.Companies {
-			if comp.MarketPos != NotOnMarket {
+			if stampable(comp) {
 				names = append(names, name)
 			}
 		}
@@ -441,17 +450,32 @@ func (s *State) AddPlayer(player *entity.Player) {
 // seat in the turn order.
 func (s *State) SeatAfter(name string) string {
 	for i, seat := range s.TurnOrder {
-		if strings.EqualFold(seat, name) {
-			return s.TurnOrder[(i+1)%len(s.TurnOrder)]
+		if !strings.EqualFold(seat, name) {
+			continue
 		}
+		for step := 1; step <= len(s.TurnOrder); step++ {
+			next := s.TurnOrder[(i+step)%len(s.TurnOrder)]
+			if player, ok := s.Players[next]; ok && player.Bankrupt {
+				continue
+			}
+			return next
+		}
+		return ""
 	}
 	return ""
 }
 
 // RemovePlayer removes a player. Their shares and shorts move to the
-// reserved POOL owner instead of vanishing.
+// reserved POOL owner instead of vanishing; their privates return to the open
+// market.
 func (s *State) RemovePlayer(name string) {
 	delete(s.Players, name)
+	for _, private := range s.Privates {
+		if private.Owner == name {
+			private.Owner = ""
+			private.SoldFor = 0
+		}
+	}
 
 	// Keep the turn order, stock-round pointer and priority deal consistent
 	// with the remaining roster: both pass to the leaving player's left.
@@ -505,18 +529,40 @@ func (s *State) AddCompany(company *entity.Company) {
 	s.Companies[company.Name] = company
 }
 
-// RemoveCompany removes a company and its shares
+// RemoveCompany removes a company and its shares. Shares the company held in
+// other corporations go to the bank pool, its privates return to the open
+// market, and any loans it still had return to the shared loan pool.
 func (s *State) RemoveCompany(name string) {
 	s.RemoveFromOperatingQueue(name)
+	if comp, ok := s.Companies[name]; ok && comp != nil && comp.Loans > 0 {
+		if s.Rules().LoansEnabled {
+			s.LoansTaken -= comp.Loans
+			if s.LoansTaken < 0 {
+				s.LoansTaken = 0
+			}
+			s.RefreshLoanState()
+		}
+		comp.Loans = 0
+	}
 	delete(s.Companies, name)
-	// Remove shares of this company
+	// Remove shares of this company, and release shares it held in others to
+	// the bank pool.
+	released := make(map[string]int)
 	newShares := make([]*entity.Share, 0)
 	for _, share := range s.Shares {
-		if share.Company != name {
-			newShares = append(newShares, share)
+		if share.Company == name {
+			continue
 		}
+		if share.Owner == name && share.Count > 0 {
+			released[share.Company] += share.Count
+			continue
+		}
+		newShares = append(newShares, share)
 	}
 	s.Shares = newShares
+	for company, count := range released {
+		s.AddShares(PoolOwner, company, count)
+	}
 	// Remove any open shorts of this company
 	newShorts := make([]entity.Share, 0, len(s.Shorts))
 	for _, sh := range s.Shorts {
@@ -525,6 +571,13 @@ func (s *State) RemoveCompany(name string) {
 		}
 	}
 	s.Shorts = newShorts
+	// Privates owned by the closed company return to the open market.
+	for _, private := range s.Privates {
+		if private.Owner == name {
+			private.Owner = ""
+			private.SoldFor = 0
+		}
+	}
 }
 
 // GetSharesHeld returns the number of shares an owner holds in a company.

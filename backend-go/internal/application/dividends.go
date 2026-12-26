@@ -60,13 +60,18 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 		}
 		half := gs.distributeHalfDividends(company, shareAmount, true)
 		// Treasury-funded dividend: the company pays the distributed part.
-		// Non-separate profiles debit only what leaves it; separate-IPO
-		// profiles debit the whole distributed part (the IPO portion goes to
-		// the bank; the pool cut was credited by distributeDividends).
+		// Non-separate profiles debit every share that was paid, including
+		// the company's own (already credited back by distributeDividends);
+		// separate-IPO profiles debit the whole distributed part (the IPO
+		// portion goes to the bank; the pool cut was credited).
 		if separate {
 			comp.AdjustCash(-shareAmount)
 		} else {
-			comp.AdjustCash(-half.playerCost)
+			paid := half.playerCost + half.treasuryCut
+			if paid > shareAmount {
+				paid = shareAmount // borrowed shares are paid by their shorter
+			}
+			comp.AdjustCash(-paid)
 		}
 		perShare = shareAmount / comp.ShareSize
 		details = append(details, fmt.Sprintf("%s keeps $%d", company, companyShare))
@@ -85,7 +90,11 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	if separate {
 		comp.AdjustCash(-totalAmount)
 	} else {
-		comp.AdjustCash(-full.playerCost)
+		paid := full.playerCost + full.treasuryCut
+		if paid > totalAmount {
+			paid = totalAmount // borrowed shares are paid by their shorter
+		}
+		comp.AdjustCash(-paid)
 	}
 	details = full.details
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
@@ -302,9 +311,10 @@ func (gs *GameService) distributeDividendsExact(company string, totalAmount int,
 		} else {
 			// F2 (audit 2026-11-29): treasury shares are paid to the company
 			// itself (incremental capitalization: the corporation is a payee,
-			// engine step/dividend.rb#dividends_for_entity) — not a double-dip,
-			// because the caller debits only what actually leaves the company.
-			// 18USA and 1846 pay treasury shares on a half dividend too
+			// engine step/dividend.rb#dividends_for_entity) — not a double-dip:
+			// the caller debits every share paid, including these, and caps the
+			// debit at the declared dividend so borrowed shares are not paid
+			// twice. 18USA and 1846 pay treasury shares on a half dividend too
 			// (1846 6.71: retained + per-share cut for treasury shares).
 			if share.Owner == company && !payTreasury {
 				continue

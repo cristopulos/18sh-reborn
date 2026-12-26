@@ -42,23 +42,37 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	if rules := gs.rules(); rules.Phases.Enabled && rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
 		return game.NewResult(false, fmt.Sprintf("All private companies closed in phase %s", rules.PrivateClosePhase), false)
 	}
-	if len(gs.state.Privates) == 0 {
-		privates := variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
+	privates := gs.state.Privates
+	pendingRoster := false
+	if len(privates) == 0 {
+		privates = variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
 		if len(privates) == 0 {
 			return game.NewResult(false, fmt.Sprintf("Variant %q has no private companies", gs.state.GameVariant), false)
 		}
-		gs.state.Privates = privates
+		pendingRoster = true
 	}
 
 	companyName := strings.ToUpper(getString(params, "company"))
 	var company *game.PrivateCompany
 	if companyName == "" {
-		company = gs.state.CheapestUnsoldPrivate()
+		for _, c := range privates {
+			if c.Owner != "" {
+				continue
+			}
+			if company == nil || c.FaceValue < company.FaceValue {
+				company = c
+			}
+		}
 		if company == nil {
 			return game.NewResult(false, "All private companies are already owned", false)
 		}
 	} else {
-		company = gs.state.GetPrivate(companyName)
+		for _, c := range privates {
+			if c.Name == companyName || (c.ID != "" && c.ID == companyName) {
+				company = c
+				break
+			}
+		}
 		if company == nil {
 			return game.NewResult(false, fmt.Sprintf("Private company %s not found", companyName), false)
 		}
@@ -99,6 +113,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 		}
 		return game.NewResult(false, "No player available to buy the private (add a player first)", false)
 	}
+	if player.Bankrupt {
+		return game.NewResult(false, fmt.Sprintf("%s is out of the game", buyer), false)
+	}
 
 	price := company.FaceValue
 	// 1849: a player purchase may record the auction result (`ALICE buy SCE 25`):
@@ -114,6 +131,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	}
 	if player.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, company.Name, player.Cash), false)
+	}
+	if pendingRoster {
+		gs.state.Privates = privates
 	}
 	player.Cash -= price
 	company.Owner = buyer

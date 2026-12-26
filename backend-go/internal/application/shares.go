@@ -139,6 +139,9 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		// Validation hygiene: unresolvable buyer names no longer grant free shares.
 		return game.NewResult(false, fmt.Sprintf("Buyer %s not found (must be an existing player or company)", buyer), false)
 	}
+	if buyerIsPlayer && buyerPlayer.Bankrupt {
+		return game.NewResult(false, fmt.Sprintf("%s is out of the game", buyer), false)
+	}
 
 	// 1846 5.34: while a corporation has no president and is not floated, the
 	// first purchase from its treasury must be at least the two-share
@@ -199,6 +202,14 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	}
 	if totalCost > 0 && buyerCash < totalCost {
 		return game.NewResult(false, fmt.Sprintf("%s doesn't have enough cash", buyer), false)
+	}
+
+	// A company buying its own unsold IPO shares from itself already holds
+	// them: there is nothing to pay and no share moves.
+	if buyer == company && source == company && rules.Market.IPOSource == game.IPOSourceEscrow {
+		res := game.NewResult(true, fmt.Sprintf("%s already holds its unsold %s shares", company, company), false)
+		res.Actor = company
+		return res
 	}
 
 	// E1/F1: trading starts the game → freeze the roster, cert limit, variant.
@@ -423,6 +434,12 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
+	if seller == game.PoolOwner {
+		return game.NewResult(false, "The bank pool cannot sell shares", false)
+	}
+	if getBool(params, "total") {
+		return game.NewResult(false, "total is only available in 1862", false)
+	}
 
 	// T12: a zero/negative count must be rejected before any state change.
 	// Zero would pollute the per-SR SaleBundles tracking; a negative count
@@ -562,6 +579,10 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	comp, exists := gs.state.Companies[company]
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+
+	if comp.Status == game.CompanyStatusLiquidated {
+		return game.NewResult(false, fmt.Sprintf("%s is out of the game — it cannot be shorted", company), false)
 	}
 
 	// F17 (18USA §11.2): a corporation in liquidation or acquisition can no
@@ -734,6 +755,37 @@ func (gs *GameService) transferShares(params map[string]interface{}) *game.Resul
 	}
 	if comp.ShareSize == 2 {
 		return game.NewResult(false, fmt.Sprintf("%s is a 2-share corporation — its shares cannot be transferred", company), false)
+	}
+	// 18USA 11.5: a president may split the president's certificate only so
+	// long as another player holds at least two shares, who then takes the
+	// presidency. Check the projected holdings (after the transfer closes any
+	// shorts, as netPositions does) before mutating anything.
+	if from == comp.President {
+		need := game.PresidentCertShares(comp.ShareSize)
+		if held := gs.state.GetSharesHeld(from, company); held-count < need {
+			successor := false
+			for name, p := range gs.state.Players {
+				if name == from || p.Bankrupt {
+					continue
+				}
+				h := gs.state.GetSharesHeld(name, company)
+				if name == to {
+					h += count
+				}
+				if short := gs.state.GetShortCountFor(name, company); short > 0 {
+					h -= short
+				}
+				if h >= need {
+					successor = true
+					break
+				}
+			}
+			if !successor {
+				return game.NewResult(false, fmt.Sprintf(
+					"%s cannot split the president's certificate of %s without another player holding at least %d shares",
+					from, company, need), false)
+			}
+		}
 	}
 	if longs := count - gs.state.GetShortCountFor(to, company); longs > 0 {
 		if msg := gs.checkPurchaseLimits(to, company, longs); msg != "" {

@@ -803,7 +803,7 @@ func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Resul
 	marketPrice := comp.Value
 	if flat {
 		if price == 0 && !total {
-			price = marketPrice
+			price = game.EffectivePrice1862(marketPrice, comp.Trainless)
 		}
 		if price <= 0 {
 			return game.NewResult(false, "A flat sale needs a price", false)

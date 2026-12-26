@@ -294,7 +294,16 @@ func checkPresidents(v *tableView) []problem {
 		if v.variant == "18USA" && !c.Floated {
 			continue // `par` names the president; the certificate is bought next
 		}
-		if need := directorShares(v, c); have < need {
+		need := directorShares(v, c)
+		if v.variant == "18USA" && have >= 1 {
+			// 14.1.2: after a merger the most shares decide, even a single one.
+			most := 0
+			for player := range v.players {
+				most = max(most, v.held[name][player])
+			}
+			need = min(need, most)
+		}
+		if have < need {
 			out = append(out, problem{key: "president: too few shares", who: name, text: fmt.Sprintf("%s is run by %s, who holds %d shares; the president's certificate is %d", name, c.President, have, need)})
 		}
 		if pres.Bankrupt {
@@ -846,6 +855,43 @@ func loanRate(loans, players int) int {
 	return 5 + 5*((loans-first+row-1)/row)
 }
 
+// fromCharter1862 reports whether a 1862 buy draws from the company's charter
+// holdings (unsold IPO/treasury or redeemed shares) rather than the bank pool.
+// An explicit from <CO> does; an unprefixed buy takes the charter first while
+// it holds shares, otherwise the pool.
+func fromCharter1862(a args, before *tableView, company string) bool {
+	source := a.str("source")
+	if strings.EqualFold(source, "BANK") {
+		return false
+	}
+	if source != "" {
+		return source == company
+	}
+	return before.held[company][company] > 0 || before.held[company][game.RedeemedOwner] > 0
+}
+
+// useRedeemed1862 picks the chartered corporation's channel from the typed
+// price and the before-table: IPO shares cost par and pay the bank, redeemed
+// shares cost the market price and pay the company. A typed price picks the
+// channel; without one the IPO comes first.
+func useRedeemed1862(a args, before *tableView, company string) bool {
+	comp := before.companies[company]
+	ipo := before.held[company][company]
+	redeemed := before.held[company][game.RedeemedOwner]
+	if explicit := a.num("price"); explicit > 0 {
+		switch {
+		case explicit == comp.Par && explicit == comp.Value:
+			return !(ipo > 0 || redeemed == 0)
+		case explicit == comp.Par:
+			return false
+		case explicit == comp.Value:
+			return true
+		}
+		return false
+	}
+	return ipo == 0 && redeemed > 0
+}
+
 func moneyOfBuy(l *ledger, a args, before, after *tableView) {
 	company, buyer, n := a.str("company"), a.str("buyer"), a.num("count")
 	comp := before.companies[company]
@@ -878,15 +924,33 @@ func moneyOfBuy(l *ledger, a args, before, after *tableView) {
 			l.pay(company, n*price)
 		}
 	case "1862":
-		if fromCompany {
-			price = orElse(a.num("price"), orElse(comp.Par, comp.Value))
-			if !comp.Chartered {
-				price = orElse(a.num("price"), comp.Value)
-			}
+		// Company-held stock has two channels: the IPO/treasury stock owned by
+		// the company, and (chartered) shares redeemed from the pool and held
+		// under REDEEMED. Unchartered treasury and redeemed shares both cost
+		// the market price and pay the company; chartered IPO shares cost par
+		// and pay the bank while redeemed shares cost the market price and pay
+		// the company. A typed price picks the chartered channel; without one
+		// the IPO comes first. An unprefixed buy takes the company charter
+		// first, then the pool.
+		if buyer == company {
+			// The company itself redeems a pool share: market price, no credit.
+			l.pay(buyer, -n*comp.Value)
+			break
 		}
-		l.pay(buyer, -n*price)
-		if fromCompany && !comp.Chartered {
-			l.pay(company, n*price)
+		if !fromCharter1862(a, before, company) {
+			l.pay(buyer, -n*comp.Value)
+			break
+		}
+		if !comp.Chartered {
+			l.pay(buyer, -n*comp.Value)
+			l.pay(company, n*comp.Value)
+			break
+		}
+		if useRedeemed1862(a, before, company) {
+			l.pay(buyer, -n*comp.Value)
+			l.pay(company, n*comp.Value)
+		} else {
+			l.pay(buyer, -n*comp.Par)
 		}
 	default:
 		l.pay(buyer, -n*price)
@@ -1287,6 +1351,10 @@ func checkRough(cmd *game.Command, before, after *tableView) []problem {
 			add("money: "+string(cmd.Type), "the bank paid out %d on a bid of %d (treasury %d)", gain, limit, c.Cash)
 		}
 	case game.CmdBankrupt, game.CmdRemoveCompany:
+		// Closing a company also clears a debt typed in with `cash`.
+		if c, ok := before.companies[a.str("company")+a.str("name")]; ok && c.Cash < 0 {
+			gain += c.Cash
+		}
 		if before.variant != "1862" && gain > 0 {
 			add("money: "+string(cmd.Type), "closing a company brought %d out of the bank", gain)
 		}
@@ -1303,6 +1371,31 @@ func checkSharesMoved(cmd *game.Command, before, after *tableView) []problem {
 	switch cmd.Type {
 	case game.CmdBuyShares:
 		buyer, n := a.str("buyer"), a.num("count")
+		if before.variant == "1862" {
+			if buyer == company { // the company redeems its own pool share
+				exact = false
+				break
+			}
+			m := map[string]int{buyer: n}
+			if !fromCharter1862(a, before, company) {
+				m[game.PoolOwner] = -n
+			} else if !before.companies[company].Chartered {
+				// Unchartered treasury stock goes first, then redeemed shares.
+				treasury := min(n, before.held[company][company])
+				if treasury > 0 {
+					m[company] = -treasury
+				}
+				if rest := n - treasury; rest > 0 {
+					m[game.RedeemedOwner] = -rest
+				}
+			} else if useRedeemed1862(a, before, company) {
+				m[game.RedeemedOwner] = -n
+			} else {
+				m[company] = -n
+			}
+			want[company] = m
+			break
+		}
 		covered := min(n, before.shorts[company][buyer])
 		source := game.PoolOwner
 		if a.str("source") == company {
@@ -1310,15 +1403,6 @@ func checkSharesMoved(cmd *game.Command, before, after *tableView) []problem {
 		}
 		m := map[string]int{source: -n}
 		m[buyer] += n - covered
-		if before.variant == "1862" {
-			if a["source"] == nil { // the unsold shares go first, then the open market
-				own := min(n, before.held[company][company])
-				m = map[string]int{company: -own, game.PoolOwner: own - n, buyer: n}
-			}
-			if buyer == company { // redeemed shares are set aside
-				exact = false
-			}
-		}
 		want[company] = m
 	case game.CmdSellShares:
 		// 18USA §15: a share that meets a short of a bankrupt player in the
@@ -1347,11 +1431,16 @@ func checkSharesMoved(cmd *game.Command, before, after *tableView) []problem {
 	case game.CmdPayRevenue, game.CmdPayDividends, game.CmdCompanyDone:
 		exact = len(before.shorts) == 0 && before.variant != "18USA" // a Cash Crisis sells shares
 	}
+	closed := closedNow(before, after)
+	// A company closing releases the shares it held in other corporations to
+	// the bank pool, an extra movement the command itself does not name.
+	if len(closed) > 0 {
+		exact = false
+	}
 	if !exact {
 		return nil
 	}
 	var out []problem
-	closed := closedNow(before, after)
 	names := map[string]bool{}
 	for n := range before.held {
 		names[n] = true

@@ -102,8 +102,10 @@ engine run it longer: `RANDOM_GAMES=500 RANDOM_SEED=1000 go test
 ./internal/application -run TestRandomGames -v -timeout 0` (also
 `RANDOM_LENGTH`, `RANDOM_VARIANTS`, `RANDOM_KEEP_GOING`). A new command type needs
 a choice in `random_commands_test.go` and an entry in `expectedMoney` and
-`checkSharesMoved`. When you fix a bug listed in `random_known_issues_test.go`,
-delete its entry in `knownIssues` and the `knownBug` line of its test.
+`checkSharesMoved`. Fixed random-game bugs are kept as regression tests in
+`random_regressions_test.go`. An open bug is listed in `knownIssues` there with
+a skipped `knownBug` test; when you fix it, delete its entry in `knownIssues`
+and the `knownBug` line of its test (the list is currently empty).
 
 ## Gotchas
 

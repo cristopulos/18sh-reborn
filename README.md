@@ -94,7 +94,8 @@ added to the history on the dashboard.
 Commands are typed in the TUI. The grammar is `<entity> <action> <params>` for
 anything a player or a company does; the rest are global commands.
 
-- Amounts are whole numbers.
+- Amounts are whole numbers between -1000000000 and 1000000000; larger
+  numbers are refused before the command runs.
 - `@price` is optional; without it the company's current share price is used, or
   par for an 1830 or 1889 company's unsold shares.
 - A share count with no number means 1.
@@ -144,7 +145,7 @@ start with `par` at 10 shares.
 | Command | What it does | Example |
 |---------|--------------|---------|
 | `BUYER buys [n] CO [@price] [from CORP\|BANK]` (`b`) | Buy shares; the buyer may be a player or a company | `Alice buys 2 PRR @100 from PRR` |
-| `SELLER sells [n] CO [@price]` (`s`) | Sell shares to the bank pool | `Bob sells 1 PRR @120` |
+| `SELLER sells [n] CO [@price]` (`s`) | Sell shares to the bank pool (`total` is 1862-only, with `flat`) | `Bob sells 1 PRR @120` |
 | `PLAYER short n CO [@price]` | Short shares (18USA and 18Mex) | `Charlie short 1 PRR @100` |
 | `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value (18USA M&A round) | `Alice transfer 2 PRR to Bob` |
 
@@ -162,6 +163,8 @@ start with `par` at 10 shares.
 - `from BANK` (or no `from`) takes shares from the bank pool at the market
   price. In 1862 an unprefixed `buys` takes the company's IPO/treasury or
   redeemed shares first, then the pool.
+- `total` is only accepted in 1862 with `flat`; a sale with `total` in any
+  other variant is refused.
 - Sold shares always go to the bank pool. Unsold shares stay with the company
   after it floats, so buy them with `from <CO>`. In 1830 and 1889 they are the
   initial offering: they cost par, and after the float the bank gets the money.
@@ -787,9 +790,10 @@ RANDOM_GAMES=2000 RANDOM_SEED=5000 RANDOM_KEEP_GOING=1 \
 `RANDOM_LENGTH` sets the commands per game and `RANDOM_VARIANTS=1846,18USA`
 limits the variants; `RANDOM_KEEP_GOING` reports every kind of failure instead
 of the first one. A failure prints the variant, the seed and the shortest
-command list that shows it. Known bugs have a skipped `TestKnownIssue_*` each;
-`KNOWN_ISSUES=1 go test ./internal/application -run KnownIssue` runs the ones
-that the random games found.
+command list that shows it. A bug the random games must still step over can be
+listed in `knownIssues` in `random_regressions_test.go` with a skipped
+`knownBug` test of its own (`KNOWN_ISSUES=1 go test ./internal/application
+-run KnownIssue` runs those tests); the list is currently empty.
 
 From the repository root, `./test.sh` builds everything and runs the Go tests
 with a summary. `./test_integration.sh` starts the server on a spare port and

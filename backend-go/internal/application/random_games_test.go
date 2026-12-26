@@ -21,7 +21,8 @@ package application_test
 //
 // A failure prints the variant, the seed and the shortest command list that
 // still shows it. Bugs that are already known are listed in
-// random_known_issues_test.go, each with a skipped test of its own.
+// random_regressions_test.go, each with a skipped test of its own (the list is
+// currently empty).
 //
 // The normal run plays a few fixed games. For a long run set any of:
 //

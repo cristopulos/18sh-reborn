@@ -803,6 +803,10 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
+	if comp.Status == game.CompanyStatusLiquidated ||
+		(gs.rules().Market.Active() && comp.MarketPos == game.NotOnMarket) {
+		return game.NewResult(false, fmt.Sprintf("%s is not on the stock market", company), false)
+	}
 	if value < 0 {
 		return game.NewResult(false, "Value cannot be negative", false)
 	}
@@ -972,6 +976,9 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 				"%s needs $%d to open %s at par $%d (%d-share president certificate)",
 				president, certShares*par, company, par, certShares), false)
 		}
+		if msg := gs.newCorporationPurchaseBlock(president, company, idx, plannedSize, certShares); msg != "" {
+			return game.NewResult(false, msg, false)
+		}
 	}
 	if !newCorporation && size > 0 && size != comp.ShareSize {
 		return game.NewResult(false, fmt.Sprintf(
@@ -1095,6 +1102,69 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		res.Effects = append(res.Effects, fmt.Sprintf("%s becomes president of %s", president, company))
 	}
 	return res
+}
+
+// newCorporationPurchaseBlock runs the buyShares purchase checks a par would
+// hit for its president certificate BEFORE the corporation exists, so a
+// refused par changes nothing. It mirrors checkPurchaseLimits/CertCountAfter
+// for a newly created corporation of shareSize at market position idx.
+func (gs *GameService) newCorporationPurchaseBlock(player, company string, idx, shareSize, shares int) string {
+	if _, isPlayer := gs.state.Players[player]; !isPlayer {
+		return ""
+	}
+	rules := gs.rules()
+	if rules.Market.NoRebuySameSR {
+		if gs.state.SaleBundles[saleKey(player, company)] == gs.roundToken() {
+			return fmt.Sprintf("%s sold %s this stock round and cannot buy it back until the next stock round", player, company)
+		}
+	}
+	if rules.ShortsEnabled {
+		if msg := gs.shortPurchaseBan(player, company); msg != "" {
+			return msg
+		}
+	}
+	exempt, noCert := false, false
+	if ops := rules.Ops(); ops.Valid() {
+		zones := ops.Zones(idx)
+		exempt = zones.UnlimitedHold || zones.MultipleBuy
+		noCert = exempt || zones.NoCertLimit
+	}
+	limit := gs.effectiveCertLimit()
+	if limit <= 0 {
+		return ""
+	}
+	if !noCert {
+		added := shares
+		cover := rules.Certs.PresidentCertShares
+		if cover <= 0 {
+			cover = 2
+		}
+		if cover > shareSize {
+			cover = shareSize
+		}
+		if shares >= cover {
+			added -= cover - 1
+		}
+		current := gs.state.GetCertCount(player)
+		if current+added > limit {
+			return fmt.Sprintf("%s would hold %d certificates (currently %d, limit %d)",
+				player, current+added, current, limit)
+		}
+	}
+	if !exempt {
+		percent := rules.Presidency.MaxOwnershipPercent
+		if gs.state.PlayerCountForLimit() == 2 && rules.Presidency.MaxOwnershipTwoPlayerPercent > 0 {
+			percent = rules.Presidency.MaxOwnershipTwoPlayerPercent
+		}
+		if percent > 0 {
+			capShares := (shareSize*percent + 99) / 100
+			if shares > capShares {
+				return fmt.Sprintf("%s cannot hold more than %d %s %s (max ownership %d%%, would hold %d)",
+					player, capShares, company, plural(capShares, "share", "shares"), percent, shares)
+			}
+		}
+	}
+	return ""
 }
 
 // presidentialCertShares returns the number of shares in the president
@@ -1758,6 +1828,9 @@ func (gs *GameService) setBankSize(params map[string]interface{}) *game.Result {
 	size := getInt(params, "size")
 	currency := game.Currency(getString(params, "currency"))
 	if currency == "" {
+		currency = gs.state.Currency
+	}
+	if currency == "" {
 		currency = game.CurrencyDollar
 	}
 
@@ -1793,12 +1866,12 @@ func (gs *GameService) splitShares(params map[string]interface{}) *game.Result {
 
 	comp.ShareSize = newSize
 
-	// If SharesToBank is false, add new shares to company (treasury)
+	// New shares go to the company treasury or to the bank pool per setting.
 	if !gs.state.SharesToBank {
 		gs.state.AddShares(company, company, newShares)
 		return game.NewResult(true, fmt.Sprintf("%s increases from %d to %d shares (%d to treasury)", company, oldSize, newSize, newShares), true)
 	}
-
+	gs.state.AddShares(game.PoolOwner, company, newShares)
 	return game.NewResult(true, fmt.Sprintf("%s increases from %d to %d shares (%d to bank)", company, oldSize, newSize, newShares), true)
 }
 

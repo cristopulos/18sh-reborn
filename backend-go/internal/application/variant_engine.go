@@ -177,7 +177,17 @@ func (gs *GameService) ipoSharesHeld(company string) int {
 }
 
 // effectiveCertLimit returns the certificate limit that applies right now.
+//
+// Before the first trade the roster is not locked yet. That trade locks it, so
+// it is checked against the limit it is about to set.
 func (gs *GameService) effectiveCertLimit() int {
+	certs := gs.rules().Certs
+	if n := len(gs.state.Players); gs.state.PlayerCount == 0 && n >= 2 && certs.Rule != game.CertRuleNone {
+		if certs.Rule == game.CertRuleCorps {
+			return certs.LimitForCorps(n, gs.state.CorpsInPlay())
+		}
+		return certs.LimitForWith(n, gs.state.Options)
+	}
 	return gs.state.CertLimitNow()
 }
 

@@ -64,14 +64,46 @@ func ParseCommandParts(parts []string) *Command {
 // argParser remembers the first malformed argument seen while parsing.
 type argParser struct{ bad string }
 
-// num reads a required whole number, recording anything else as malformed.
-func (p *argParser) num(s string) int {
+// maxTypedNumber is the single bound on whole numbers written by the user.
+// It keeps every command's arithmetic far from integer overflow.
+const maxTypedNumber = 1_000_000_000
+
+// parseTypedNumber is the one place typed whole numbers are parsed. parsed is
+// false for non-numbers; why names an out-of-range number.
+func parseTypedNumber(s string) (n int, parsed bool, why string) {
 	n, err := strconv.Atoi(s)
 	if err != nil {
+		return 0, false, ""
+	}
+	if n > maxTypedNumber || n < -maxTypedNumber {
+		return 0, false, "is too large (numbers are limited to " + strconv.Itoa(maxTypedNumber) + ")"
+	}
+	return n, true, ""
+}
+
+// num reads a required whole number, recording anything else as malformed.
+func (p *argParser) num(s string) int {
+	n, parsed, why := parseTypedNumber(s)
+	if why != "" {
+		p.reject(s, why)
+		return 0
+	}
+	if !parsed {
 		p.reject(s, "is not a whole number")
 		return 0
 	}
 	return n
+}
+
+// probeNumber reads an optional whole number. Out-of-range numbers are
+// rejected; non-numeric tokens are simply not numbers.
+func (p *argParser) probeNumber(s string) (int, bool) {
+	n, parsed, why := parseTypedNumber(s)
+	if why != "" {
+		p.reject(s, why)
+		return 0, false
+	}
+	return n, parsed
 }
 
 func (p *argParser) reject(token, why string) {
@@ -584,7 +616,7 @@ func (p *argParser) parse(parts []string) *Command {
 						i++
 					default:
 						if _, hasSize := cmd.Params["size"]; !hasSize {
-							if size, err := strconv.Atoi(parts[i]); err == nil {
+							if size, ok := p.probeNumber(parts[i]); ok {
 								cmd.Params["size"] = size
 								continue
 							}
@@ -905,7 +937,7 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 	var count int
 	var targetIdx int
 
-	if n := atoi(parts[2]); n > 0 && !strings.HasPrefix(parts[2], "@") {
+	if n, ok := p.probeNumber(parts[2]); ok && n > 0 && !strings.HasPrefix(parts[2], "@") {
 		count = n
 		targetIdx = 3
 	} else {
@@ -953,7 +985,7 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		// A bare numeric token after the target is also a price (the user's
 		// `BOB b 2 NYC 120 from NYC` form). At most one price is read.
 		if price == 0 {
-			if n := atoi(part); n > 0 {
+			if n, ok := p.probeNumber(part); ok && n > 0 {
 				price = n
 				idx++
 				continue
@@ -1001,8 +1033,8 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 // It only probes whether an optional token is a number; required numbers go
 // through argParser.num, which reports malformed input.
 func atoi(s string) int {
-	n, err := strconv.Atoi(s)
-	if err != nil {
+	n, parsed, why := parseTypedNumber(s)
+	if !parsed || why != "" {
 		return 0
 	}
 	return n
