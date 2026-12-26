@@ -214,7 +214,11 @@ func boardFile(gameFile string) string {
 	return strings.TrimSuffix(gameFile, ".json") + ".map.json"
 }
 
-// LoadBoard returns a game's map, or nil when it has none yet.
+// ErrBadBoard marks a map file whose contents are damaged.
+var ErrBadBoard = errors.New("damaged map file")
+
+// LoadBoard returns a game's map, or nil when it has none yet. Damaged
+// contents give ErrBadBoard; other errors mean the file could not be reached.
 func (r *Repository) LoadBoard(gameName string) (*board.Board, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -232,9 +236,31 @@ func (r *Repository) LoadBoard(gameName string) (*board.Board, error) {
 	}
 	b := board.New()
 	if err := json.Unmarshal(data, b); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrBadBoard, err)
 	}
 	return b, nil
+}
+
+// SetAsideBoard renames a game's map file so a new map can be started, and
+// returns the new file name. Earlier copies are kept.
+func (r *Repository) SetAsideBoard(gameName string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	filename, err := r.fileNameFor(gameName)
+	if err != nil {
+		return "", err
+	}
+	from := boardFile(filename)
+	for n := 1; ; n++ {
+		to := fmt.Sprintf("%s.damaged-%d", from, n)
+		if _, err := os.Lstat(to); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return filepath.Base(to), os.Rename(from, to)
+	}
 }
 
 // SaveBoard stores a game's map.

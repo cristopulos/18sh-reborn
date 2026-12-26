@@ -24,6 +24,8 @@
 
   /** The hex being edited, with what lay there and whose turn it was on opening. */
   let open = $state.raw<{ hex: MapHex; base: Placed | undefined; turn: MapTurn | null; wasEntered: boolean } | null>(null);
+  /** Tiles this page has sent for the open hex and not yet seen come back. */
+  let sent: string[] = [];
   let showAll = $state(false);
   let setup = $state(false);
   /** Who earns a bonus added next; '' for everyone. */
@@ -48,11 +50,15 @@
     gameState.set(null);
     const connection = new GameWebSocketClient(host, port, wanted, (payload, message) => {
       error = message;
-      if (!payload) return;
+      if (!payload) {
+        sent = [];
+        return;
+      }
       if (payload.def) {
         def = payload.def;
         open = null; // a (re)connect may bring a different game
       }
+      if (open && board && payload.board) followOthers(board, payload.board);
       board = payload.board ?? null;
       unsupported = !payload.board;
     }, (found) => {
@@ -188,12 +194,28 @@
     setup = false;
   }
 
+  const placedKey = (p: Placed | undefined) => (p ? `${p.tile}/${p.rot}` : '');
+
+  /** When somebody else changes the open hex, the choices start from their tile. */
+  function followOthers(before: Board, after: Board) {
+    if (!open) return;
+    const coord = open.hex.coord;
+    const now = placedKey(after.tiles[coord]);
+    const mine = sent.indexOf(now);
+    if (mine >= 0) {
+      sent = sent.slice(mine + 1);
+    } else if (now !== placedKey(before.tiles[coord])) {
+      open = { ...open, base: after.tiles[coord] };
+    }
+  }
+
   function openHex(hex: MapHex) {
     if (hex.tile.kind === 'offboard' && !def?.values && !def?.bonusValues?.length) return;
     if (hex.tile.color === 'gray' && hex.tile.kind !== 'city') return;
     showAll = false;
     setup = false;
     bonusFor = '';
+    sent = [];
     open = { hex, base: board?.tiles[hex.coord], turn, wasEntered: turn?.entered ?? false };
   }
 
@@ -201,6 +223,7 @@
     if (!open) return;
     const edit: MapEdit = { op: 'tile', hex: open.hex.coord, tile: placed?.tile ?? '', rot: placed?.rot ?? 0 };
     if (open.turn) edit.turn = { ...open.turn, entered };
+    sent = [...sent, placedKey(placed)];
     send(edit);
   }
 

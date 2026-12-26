@@ -2,12 +2,17 @@ package websocket
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"18sh-backend/internal/domain/board"
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
+	"18sh-backend/internal/infrastructure/persistence"
 
 	"github.com/gorilla/websocket"
 )
@@ -136,5 +141,84 @@ func TestRoutesAreSentToThePageThatAsked(t *testing.T) {
 			t.Errorf("got %+v", got)
 		}
 		return
+	}
+}
+
+// readMapError skips state and map messages.
+func readMapError(t *testing.T, conn *websocket.Conn) string {
+	t.Helper()
+	for {
+		if env := readEnvelope(t, conn, 2*time.Second); env.Type == "map_error" {
+			return string(env.Payload)
+		}
+	}
+}
+
+func TestDamagedMapIsSetAsideAndRestarted(t *testing.T) {
+	hub, dial := startHub(t)
+	dir := t.TempDir()
+	hub.repo = persistence.NewRepository(dir)
+	if err := hub.repo.Save(game.NewState("g", "1889 Shikkoku")); err != nil {
+		t.Fatal(err)
+	}
+	// Two damaged files in a row must both survive.
+	for n := 1; n <= 2; n++ {
+		if err := hub.repo.SaveBoard("g", board.New()); err != nil {
+			t.Fatal(err)
+		}
+		files, _ := filepath.Glob(filepath.Join(dir, "*.map.json"))
+		if len(files) != 1 {
+			t.Fatalf("map files: %v", files)
+		}
+		if err := os.WriteFile(files[0], []byte("{broken"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		conn := dial("g")
+		send(t, conn, `{"type":"map_open"}`)
+		m := readMap(t, conn)
+		if m.Def == nil {
+			m = readMap(t, conn) // the broadcast to everyone comes first
+		}
+		if m.Def == nil || m.Board == nil {
+			t.Fatalf("a new map must be sent, got %+v", m)
+		}
+		if msg := readMapError(t, conn); !strings.Contains(msg, "kept as") {
+			t.Fatalf("the page must be told, got %s", msg)
+		}
+		if b, err := hub.repo.LoadBoard("g"); b == nil || err != nil {
+			t.Fatalf("the new map must be readable, got %v, %v", b, err)
+		}
+		kept, err := os.ReadFile(fmt.Sprintf("%s.damaged-%d", files[0], n))
+		if err != nil || string(kept) != "{broken" {
+			t.Fatalf("the damaged file must be kept, got %q, %v", kept, err)
+		}
+	}
+}
+
+func TestMapRefusesCompaniesNotInTheGame(t *testing.T) {
+	hub, dial := startHub(t)
+	state := game.NewState("g", "18USA")
+	state.Companies["PRR"] = entity.NewCompany("PRR", 100, 10)
+	if err := hub.repo.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	conn := dial("g")
+	send(t, conn, `{"type":"map_open"}`)
+	def := readMap(t, conn).Def
+	add := func(company string) {
+		send(t, conn, fmt.Sprintf(`{"type":"map_edit","payload":{"op":"bonus","hex":%q,"value":%q,"company":%q,"on":true}}`,
+			def.Hexes[0].Coord, def.BonusValues[0], company))
+	}
+	add("NOPE")
+	if msg := readMapError(t, conn); !strings.Contains(msg, "NOPE") {
+		t.Fatalf("got %s", msg)
+	}
+	add("PRR")
+	if m := readMap(t, conn); len(m.Board.Bonuses[def.Hexes[0].Coord]) != 1 {
+		t.Fatalf("a company in the game must be accepted, got %+v", m.Board.Bonuses)
+	}
+	add("")
+	if m := readMap(t, conn); len(m.Board.Bonuses[def.Hexes[0].Coord]) != 2 {
+		t.Fatalf("a bonus for everyone must be accepted, got %+v", m.Board.Bonuses)
 	}
 }

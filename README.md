@@ -638,6 +638,8 @@ view the game and edit the map.
   `../frontend/build`).
 - Game names are 1–64 characters: letters, digits, spaces, `_` and `-`.
 - The map page is saved separately, in `<name>.map.json` next to the game.
+  If that file is damaged, a new map is started and the old file is kept as
+  `<name>.map.json.damaged-1`.
 - The game selector lists the saved games; `d` deletes the selected game and
   its map.
 - Undo history is kept in memory for the session and is not saved; loading a

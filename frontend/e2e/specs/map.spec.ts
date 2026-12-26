@@ -60,6 +60,24 @@ test('lays, rotates, upgrades and shares tiles', async ({ page, context }) => {
   await expect(matsuyama).toHaveAttribute('data-tile', /^205\//);
 });
 
+test('the open tile picker follows a change made on another page', async ({ page, context }) => {
+  await page.goto(url);
+  const other = await context.newPage();
+  await other.goto(url);
+  await hex(page, 'E2 Matsuyama').click();
+  await expect(page.getByRole('button', { name: 'Tile 57' })).toBeVisible();
+
+  await hex(other, 'E2 Matsuyama').click();
+  await other.getByRole('button', { name: 'Tile 57' }).click();
+  await expect(hex(page, 'E2 Matsuyama')).toHaveAttribute('data-tile', /^57\//);
+
+  // The first page now offers upgrades of 57 and has nothing of its own to undo.
+  await expect(page.getByRole('button', { name: 'Tile 205' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  // The page that laid it can still take it back.
+  await expect(other.getByRole('button', { name: 'Undo' })).toBeVisible();
+});
+
 test('clears a missed turn and places a station', async ({ page }) => {
   await page.goto(url);
   await page.getByTestId('missed').getByRole('button').click();

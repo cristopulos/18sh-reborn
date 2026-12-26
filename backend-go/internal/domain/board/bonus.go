@@ -21,6 +21,9 @@ func (b *Board) setBonus(def *Def, hex *Hex, bonus Bonus, on bool) error {
 	if !slices.Contains(def.BonusValues, bonus.Value) {
 		return fmt.Errorf("no bonus %q in this game", bonus.Value)
 	}
+	if on && bonus.Company != "" && !def.known(bonus.Company) {
+		return fmt.Errorf("no company %q on this map", bonus.Company)
+	}
 	there := b.Bonuses[hex.Coord]
 	if !on {
 		if at := slices.Index(there, bonus); at >= 0 {
