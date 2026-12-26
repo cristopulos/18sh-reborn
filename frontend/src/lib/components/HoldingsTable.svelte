@@ -23,7 +23,7 @@
     return $gameState?.companies?.[company]?.president === player;
   }
 
-  // One density step, in the spirit of CompanyGrid's ladder: a player with a
+  // One density step, in the spirit of the card ladder (cardLayout.ts): a player with a
   // long book gets smaller chips and a narrower name column so every chip
   // still fits the tile instead of being clipped.
   let maxHoldings = $derived(

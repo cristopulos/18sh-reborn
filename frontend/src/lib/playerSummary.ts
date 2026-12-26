@@ -135,6 +135,30 @@ export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
   return result.sort((a, b) => b.total - a.total);
 }
 
+export interface FinalScoreRow {
+  name: string;
+  netWorth: number;
+  color: string;
+  bankrupt: boolean;
+}
+
+/** Final scores sorted best-first; empty until the backend reports gameOver. */
+export function finalStandings(state: GameState | null): FinalScoreRow[] {
+  if (!state?.gameOver || !state.finalScores) return [];
+
+  return Object.entries(state.finalScores)
+    .map(([name, netWorth]) => {
+      const player = state.players?.[name];
+      return {
+        name,
+        netWorth,
+        color: player?.color ?? '#888888',
+        bankrupt: player?.bankrupt === true,
+      };
+    })
+    .sort((a, b) => b.netWorth - a.netWorth);
+}
+
 /** Compact money for tiles: `$9,830`, and `—` for zero. */
 export function formatMoney(currency: string, value: number): string {
   return value === 0 ? '—' : `${currency}${value.toLocaleString()}`;

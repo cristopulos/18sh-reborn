@@ -1,11 +1,26 @@
 <script lang="ts">
   import { gameState } from '../stores';
-  import type { Company, MarketCell } from '../types';
-  import { resolveCompanyColors, type CompanyColorEntry } from '../companyColors';
+  import type { MarketCell } from '../types';
+  import {
+    awaitsPar,
+    companiesByCell,
+    companiesOffMarket,
+    marketRows,
+    marketZone,
+    zonesOnBoard,
+    type PlacedCompany,
+  } from '../marketPlacement';
+  import {
+    marketDensity,
+    planChips,
+    priceFontSize,
+    solveTrack,
+    tickerFontSize,
+    type ChipPlan,
+  } from '../marketSizing';
   import {
     formatMarketPrice,
     marketCurrency,
-    normalizeZone,
     zoneLabel,
     zoneNotes,
     zoneTitle,
@@ -17,41 +32,12 @@
    *
    * The backend broadcasts the resolved layout (`marketLayout.rows`): one row
    * for linear markets (18USA, 1846), several for grid markets (1830, 1889).
-   * Companies sit on their cell via `marketCell` or `marketPos`.
-   *
-   * Sizing contract (no scrolling, ever):
-   *  - the track area is measured (`clientWidth` × `clientHeight`);
-   *  - a linear track solves its column count so the cells are as large and as
-   *    square as the area allows, then wraps onto exactly that many lines;
-   *  - a grid market keeps its printed shape and shrinks its cells to fit;
-   *  - type size follows the solved cell: ≥56px cells use the full scale,
-   *    36–56px the dense scale (smaller price + ticker), below that the ticker
-   *    collapses to a company-colour dot.
-   *  - the price label keeps its solved size; the company chips take the height
-   *    that is left, stepping down (or into a two-column mini-grid, then a
-   *    "+N" badge) so a pile never crosses the cell border.
+   * marketPlacement.ts puts the companies on their cells, and marketSizing.ts
+   * fits the board into the measured track area (`clientWidth` ×
+   * `clientHeight`): nothing scrolls, ever.
    */
 
-  interface PlacedCompany {
-    name: string;
-    colors: CompanyColorEntry;
-    value: number;
-    par: number;
-    red: boolean;
-    liquidated: boolean;
-    done: boolean;
-  }
-
-  const GAP = 3;
-  const MIN_CELL_W = 34; // price + colour dot
-  const MIN_CELL_H = 34;
-  const MAX_CELL_H = 96;
-
-  let rows = $derived.by((): MarketCell[][] => {
-    const source = $gameState?.marketLayout?.rows;
-    if (!Array.isArray(source)) return [];
-    return source.map((row) => (Array.isArray(row) ? row : []));
-  });
+  let rows = $derived(marketRows($gameState));
 
   let columnCount = $derived(rows.reduce((max, row) => Math.max(max, row.length), 0));
 
@@ -80,73 +66,13 @@
   let trackWidth = $state(0);
   let trackHeight = $state(0);
 
-  interface Track {
-    cols: number;
-    rows: number;
-    cellW: number;
-    cellH: number;
-  }
+  let track = $derived(solveTrack(rows.length, columnCount, trackWidth, trackHeight));
+  let density = $derived(marketDensity(track, marked));
+  let priceSize = $derived(priceFontSize(track, marked));
+  let tickerSize = $derived(tickerFontSize(priceSize));
 
-  let track = $derived.by((): Track => {
-    const cells = columnCount;
-    const w = trackWidth;
-    const h = trackHeight;
-    const lineCount = rows.length;
-
-    if (cells === 0 || w <= 0 || h <= 0) {
-      return { cols: Math.max(1, cells), rows: Math.max(1, lineCount), cellW: 0, cellH: 0 };
-    }
-
-    // Grid markets keep their printed row/column shape.
-    if (!isSingleRow) {
-      return {
-        cols: cells,
-        rows: lineCount,
-        cellW: (w - (cells - 1) * GAP) / cells,
-        cellH: Math.min(MAX_CELL_H, (h - (lineCount - 1) * GAP) / lineCount),
-      };
-    }
-
-    // Linear track: pick the column count that makes the cells biggest
-    // (min of width and height, height weighted slightly) while still
-    // fitting vertically at the minimum readable height.
-    const maxCols = Math.max(1, Math.floor((w + GAP) / (MIN_CELL_W + GAP)));
-    const maxRows = Math.max(1, Math.floor((h + GAP) / (MIN_CELL_H + GAP)));
-    const minCols = Math.min(cells, Math.ceil(cells / maxRows));
-    const lastCol = Math.max(minCols, Math.min(cells, maxCols));
-
-    let best: Track | null = null;
-    let bestScore = -1;
-    for (let cols = minCols; cols <= lastCol; cols++) {
-      const lines = Math.ceil(cells / cols);
-      const cellW = (w - (cols - 1) * GAP) / cols;
-      const cellH = Math.min(MAX_CELL_H, (h - (lines - 1) * GAP) / lines);
-      if (cellH < 16) continue;
-      const score = Math.min(cellW, cellH * 1.15);
-      if (score > bestScore) {
-        bestScore = score;
-        best = { cols, rows: lines, cellW, cellH };
-      }
-    }
-    return best ?? { cols: 1, rows: cells, cellW: w, cellH: MIN_CELL_H };
-  });
-
-  // Type density follows the solved cell size.
-  let density = $derived.by((): 'normal' | 'dense' | 'micro' => {
-    if (track.cellW === 0) return 'normal';
-    if (track.cellW >= 56 && track.cellH >= 40) return 'normal';
-    if (track.cellW >= 36 && track.cellH >= 34) return 'dense';
-    // 1849 is 16 cells wide, but its tickers have three letters: they still fit.
-    if (marked && track.cellW >= 18 && track.cellH >= 24) return 'dense';
-    return 'micro';
-  });
-
-  let priceSize = $derived.by(() => {
-    if (track.cellW === 0) return 15;
-    const size = Math.min(track.cellW * 0.26, track.cellH * 0.36);
-    if (marked && track.cellW < 24) return 10;
-    return Math.round(Math.min(19, Math.max(11, size)));
-  });
+  // Rounding up would push the first and last line over the edge.
+  let cellHeight = $derived(marked ? Math.floor(track.cellH) : Math.round(track.cellH));
 
   // The currency goes when the longest price would not fit with it.
   let showSymbol = $derived.by(() => {
@@ -157,83 +83,15 @@
     return longest * priceSize * 0.6 <= track.cellW - 6;
   });
 
-  // Rounding up would push the first and last line over the edge.
-  let cellHeight = $derived(marked ? Math.floor(track.cellH) : Math.round(track.cellH));
-
-  let tickerSize = $derived(Math.round(Math.min(11.5, Math.max(8, priceSize * 0.58))));
-
-  // --- per-cell chip ladder ------------------------------------------------
-  // The price label keeps the size the track solved for it; the chips take the
-  // height that is left. The plan is computed per cell (not just per count)
-  // because the board solves its own cell height: three chips are comfortable
-  // at 1080p and need the two-column mini-grid at 768p.
-  type ChipMode = 'normal' | 'compact' | 'dense' | 'dots';
-
-  interface ChipPlan {
-    mode: ChipMode;
-    columns: number;
-    visible: PlacedCompany[];
-    hidden: PlacedCompany[];
-  }
-
-  const CHIP_GAP = 1;
-
   function chipPlan(placed: PlacedCompany[], cell: MarketCell | null): ChipPlan {
-    const all = (mode: ChipMode, columns = 1): ChipPlan => ({
-      mode,
-      columns,
-      visible: placed,
-      hidden: [],
+    return planChips(placed, {
+      cellW: track.cellW,
+      cellH: cellHeight,
+      density,
+      priceSize,
+      tickerSize,
+      hasEndTag: zoneOf(cell) === 'endgame' && !marked,
     });
-
-    if (placed.length === 0) return all('normal');
-    // Before the track is measured there is nothing on screen yet; render the
-    // calm layout instead of a flash of the overflow badge.
-    if (track.cellH <= 0 || track.cellW <= 0) return all('normal');
-
-    const cellH = cellHeight;
-    // Cell borders (2) + vertical padding (0.1rem × 2 ≈ 3) + the flex gap
-    // between the price and the chips (2). Endgame cells also carry the END
-    // tag in the flow.
-    const tag = zoneOf(cell) === 'endgame' && !marked ? 9 : 0;
-    const avail = cellH - 2 - 3 - priceSize - 2 - tag;
-
-    const rowCount = (count: number, columns: number) => Math.ceil(count / columns);
-    const fits = (count: number, line: number, columns: number) => {
-      const rows = rowCount(count, columns);
-      return rows * line + (rows - 1) * CHIP_GAP <= avail;
-    };
-    const overflow = (mode: ChipMode, columns: number, line: number): ChipPlan => {
-      const rowsFit = Math.max(0, Math.floor((avail + CHIP_GAP) / (line + CHIP_GAP)));
-      const slots = rowsFit * columns;
-      // One slot in the last row becomes the "+N" badge.
-      const visibleCount = Math.max(0, Math.min(placed.length, slots - 1));
-      return {
-        mode,
-        columns,
-        visible: placed.slice(0, visibleCount),
-        hidden: placed.slice(visibleCount),
-      };
-    };
-
-    if (density === 'micro') {
-      // Dot chips: an 8px dot plus 0.05rem padding each side.
-      const line = 8 + 1.6;
-      const columns = track.cellW >= 30 ? 3 : 2;
-      if (fits(placed.length, line, columns)) return all('dots', columns);
-      return overflow('dots', columns, line);
-    }
-
-    const normalLine = tickerSize * 1.2 + 0.7;
-    const compactLine = tickerSize * 0.86 * 1.1;
-
-    if (fits(placed.length, normalLine, 1)) return all('normal');
-    if (fits(placed.length, compactLine, 1)) return all('compact');
-    if (fits(placed.length, compactLine, 2)) return all('dense', 2);
-
-    // Even the mini-grid cannot hold the pile: keep the full list in the badge
-    // tooltip. The company cards and the portfolio still show every holding.
-    return overflow('dense', 2, compactLine);
   }
 
   function overflowTooltip(hidden: PlacedCompany[]): string {
@@ -242,10 +100,7 @@
 
   // --- cell helpers --------------------------------------------------------
   function zoneOf(cell: MarketCell | null | undefined): ZoneKind {
-    const zone = normalizeZone(cell?.zone);
-    // Selling no longer moves any price once the LNER has formed.
-    if ($gameState?.lnerFormed && (zone === 'ignore-one' || zone === 'ignore-two')) return '';
-    return zone;
+    return marketZone($gameState, cell);
   }
 
   function zoneClass(cell: MarketCell | null | undefined): string {
@@ -272,132 +127,10 @@
     return priceSymbol ? formatMarketPrice(value, priceSymbol) : `${currency}${value.toLocaleString()}`;
   }
 
-  /** Cell a company occupies, or null when it is not on the market. */
-  function resolveCell(company: Company): { row: number; col: number } | null {
-    const cell = company.marketCell;
-    if (
-      cell &&
-      Number.isInteger(cell.row) &&
-      Number.isInteger(cell.col) &&
-      cell.row >= 0 &&
-      cell.col >= 0 &&
-      cell.row < rows.length &&
-      cell.col < (rows[cell.row]?.length ?? 0)
-    ) {
-      return { row: cell.row, col: cell.col };
-    }
-
-    const pos = company.marketPos;
-    if (typeof pos !== 'number' || pos < 0) return null;
-
-    // Grid markets encode the position as row × 100 + col (GridPosStride).
-    if (rows.length > 1 && pos >= 100) {
-      const row = Math.floor(pos / 100);
-      const col = pos % 100;
-      if (row < rows.length && col < (rows[row]?.length ?? 0)) return { row, col };
-    }
-
-    // Linear markets carry the position as an index into the single row.
-    if (rows.length > 0 && pos < (rows[0]?.length ?? 0)) {
-      return { row: 0, col: pos };
-    }
-    return null;
-  }
-
-  let companiesOnMarket = $derived.by((): Map<string, PlacedCompany[]> => {
-    const map = new Map<string, PlacedCompany[]>();
-    const state = $gameState;
-    if (!state) return map;
-    const variant = state.gameVariant || '1846';
-
-    for (const [name, company] of Object.entries(state.companies ?? {})) {
-      const at = resolveCell(company);
-      if (!at) continue;
-      const key = `${at.row}:${at.col}`;
-      const list = map.get(key) ?? [];
-      list.push({
-        name,
-        colors: resolveCompanyColors(variant, name, company),
-        value: typeof company.value === 'number' ? company.value : 0,
-        par: typeof company.par === 'number' && company.par > 0 ? company.par : 0,
-        red: company.status === 'RED',
-        liquidated: company.status === 'LIQUIDATED',
-        done: company.done === true,
-      });
-      map.set(key, list);
-    }
-
-    for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name));
-    return map;
-  });
-
-  /** Companies with no market cell yet — shown as a muted footer strip. */
-  let offMarket = $derived.by((): PlacedCompany[] => {
-    const state = $gameState;
-    if (!state) return [];
-    const variant = state.gameVariant || '1846';
-    const placed = new Set<string>();
-    for (const list of companiesOnMarket.values()) {
-      for (const company of list) placed.add(company.name);
-    }
-    return Object.entries(state.companies ?? {})
-      .filter(([name, company]) => !placed.has(name) && company.status !== 'LIQUIDATED')
-      .map(([name, company]) => ({
-        name,
-        colors: resolveCompanyColors(variant, name, company),
-        value: typeof company.value === 'number' ? company.value : 0,
-        par: typeof company.par === 'number' && company.par > 0 ? company.par : 0,
-        red: company.status === 'RED',
-        liquidated: false,
-        done: company.done === true,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  });
-
-  /**
-   * A linear market with a company still waiting to par: its par-able cells are
-   * outlined so the table shows where it can enter.
-   */
-  let awaitingPar = $derived.by((): boolean => {
-    const state = $gameState;
-    if (!state || !isSingleRow || marked) return false;
-    const marketType = state.rulesProfile?.marketType ?? 'linear';
-    if (marketType !== 'linear') return false;
-    return Object.values(state.companies ?? {}).some(
-      (company) =>
-        // A liquidated company is off the market with par/price zeroed; it is
-        // not waiting to par, so it must not outline the par cells.
-        company.status !== 'LIQUIDATED' &&
-        resolveCell(company) === null &&
-        !(typeof company.par === 'number' && company.par > 0)
-    );
-  });
-
-  let zonesPresent = $derived.by((): ZoneKind[] => {
-    const present = new Set<ZoneKind>();
-    for (const row of rows) {
-      for (const cell of row) {
-        const zone = zoneOf(cell);
-        if (zone) present.add(zone);
-      }
-    }
-    const order: ZoneKind[] = [
-      'par',
-      'par-green',
-      'par-brown',
-      'repar',
-      'blue',
-      'ignore-one',
-      'ignore-two',
-      'safe',
-      'close',
-      'liquidation',
-      'acquisition',
-      'endgame',
-      'ignore-one-sale',
-    ];
-    return order.filter((zone) => present.has(zone));
-  });
+  let companiesOnMarket = $derived(companiesByCell($gameState, rows));
+  let offMarket = $derived(companiesOffMarket($gameState, rows));
+  let awaitingPar = $derived(awaitsPar($gameState, rows));
+  let zonesPresent = $derived(zonesOnBoard($gameState, rows));
 
   let marketKind = $derived(
     rows.length === 0
@@ -439,6 +172,62 @@
   {:else if zone === 'ignore-one-sale'}
     <span class="zone-marker-ignore" title={zoneTitle('ignore-one-sale')} aria-hidden="true">–</span>
   {/if}
+{/snippet}
+
+{#snippet marketCell(cell: MarketCell | null, row: number, col: number)}
+  {@const placed = companiesOnMarket.get(`${row}:${col}`) ?? []}
+  {@const plan = chipPlan(placed, cell)}
+  {@const isParTarget = awaitingPar && zoneOf(cell) === 'par'}
+  <div
+    class="market-cell {zoneClass(cell)}"
+    class:is-blank={!cell}
+    class:is-closed={isClosed(cell)}
+    class:is-par-target={isParTarget}
+    data-row={row}
+    data-col={col}
+    data-zone={zoneOf(cell) || 'none'}
+    data-value={cell?.value ?? ''}
+    data-par-target={isSingleRow ? (isParTarget ? 'true' : 'false') : undefined}
+    aria-label={cellLabel(cell, row, col)}
+  >
+    {@render zoneMarks(cell, placed.length > 0)}
+    {#if cell}
+      <span class="cell-value">{cellValue(cell)}</span>
+    {/if}
+    {#if placed.length > 0}
+      <div
+        class="cell-companies"
+        data-mode={plan.mode}
+        style="--chip-columns: {plan.columns};"
+      >
+        {#each plan.visible as company (company.name)}
+          <span
+            class="company-chip"
+            class:is-red={company.red}
+            class:is-liquidated={company.liquidated}
+            class:is-done={company.done}
+            style="background-color: {company.colors.background}; color: {company.colors.text};"
+            title={chipTooltip(company)}
+          >
+            <span class="chip-dot" style="background-color: {company.colors.background};"></span>
+            <span class="chip-ticker">{company.name}</span>
+            {#if company.done}
+              <span class="chip-done" title="Finished this operating round">✓</span>
+            {/if}
+          </span>
+        {/each}
+        {#if plan.hidden.length > 0}
+          <span
+            class="company-chip overflow-chip"
+            title={overflowTooltip(plan.hidden)}
+            aria-hidden="true"
+          >
+            +{plan.hidden.length}
+          </span>
+        {/if}
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet legend()}
@@ -505,114 +294,14 @@
         style="--strip-columns: {track.cols};"
       >
         {#each gridRows[0] ?? [] as cell, col}
-          {@const placed = companiesOnMarket.get(`0:${col}`) ?? []}
-          {@const plan = chipPlan(placed, cell)}
-          <div
-            class="market-cell {zoneClass(cell)}"
-            class:is-blank={!cell}
-            class:is-closed={isClosed(cell)}
-            class:is-par-target={awaitingPar && zoneOf(cell) === 'par'}
-            data-row="0"
-            data-col={col}
-            data-zone={zoneOf(cell) || 'none'}
-            data-value={cell?.value ?? ''}
-            data-par-target={awaitingPar && zoneOf(cell) === 'par' ? 'true' : 'false'}
-            aria-label={cellLabel(cell, 0, col)}
-          >
-            {@render zoneMarks(cell, placed.length > 0)}
-            {#if cell}
-              <span class="cell-value">{cellValue(cell)}</span>
-            {/if}
-            {#if placed.length > 0}
-              <div
-                class="cell-companies"
-                data-mode={plan.mode}
-                style="--chip-columns: {plan.columns};"
-              >
-                {#each plan.visible as company (company.name)}
-                  <span
-                    class="company-chip"
-                    class:is-red={company.red}
-                    class:is-liquidated={company.liquidated}
-                    class:is-done={company.done}
-                    style="background-color: {company.colors.background}; color: {company.colors.text};"
-                    title={chipTooltip(company)}
-                  >
-                    <span class="chip-dot" style="background-color: {company.colors.background};"></span>
-                    <span class="chip-ticker">{company.name}</span>
-                    {#if company.done}
-                      <span class="chip-done" title="Finished this operating round">✓</span>
-                    {/if}
-                  </span>
-                {/each}
-                {#if plan.hidden.length > 0}
-                  <span
-                    class="company-chip overflow-chip"
-                    title={overflowTooltip(plan.hidden)}
-                    aria-hidden="true"
-                  >
-                    +{plan.hidden.length}
-                  </span>
-                {/if}
-              </div>
-            {/if}
-          </div>
+          {@render marketCell(cell, 0, col)}
         {/each}
       </div>
     {:else}
       <div class="market-grid" style="--market-columns: {columnCount};">
         {#each gridRows as row, rowIndex}
           {#each row as cell, colIndex}
-            {@const placed = companiesOnMarket.get(`${rowIndex}:${colIndex}`) ?? []}
-            {@const plan = chipPlan(placed, cell)}
-            <div
-              class="market-cell {zoneClass(cell)}"
-              class:is-blank={!cell}
-              class:is-closed={isClosed(cell)}
-              data-row={rowIndex}
-              data-col={colIndex}
-              data-zone={zoneOf(cell) || 'none'}
-              data-value={cell?.value ?? ''}
-              aria-label={cellLabel(cell, rowIndex, colIndex)}
-            >
-              {@render zoneMarks(cell, placed.length > 0)}
-              {#if cell}
-                <span class="cell-value">{cellValue(cell)}</span>
-              {/if}
-              {#if placed.length > 0}
-                <div
-                  class="cell-companies"
-                  data-mode={plan.mode}
-                  style="--chip-columns: {plan.columns};"
-                >
-                  {#each plan.visible as company (company.name)}
-                    <span
-                      class="company-chip"
-                      class:is-red={company.red}
-                      class:is-liquidated={company.liquidated}
-                      class:is-done={company.done}
-                      style="background-color: {company.colors.background}; color: {company.colors.text};"
-                      title={chipTooltip(company)}
-                    >
-                      <span class="chip-dot" style="background-color: {company.colors.background};"></span>
-                      <span class="chip-ticker">{company.name}</span>
-                      {#if company.done}
-                        <span class="chip-done" title="Finished this operating round">✓</span>
-                      {/if}
-                    </span>
-                  {/each}
-                  {#if plan.hidden.length > 0}
-                    <span
-                      class="company-chip overflow-chip"
-                      title={overflowTooltip(plan.hidden)}
-                      aria-hidden="true"
-                    >
-                      +{plan.hidden.length}
-                    </span>
-                  {/if}
-                </div>
-              {/if}
-            </div>
+            {@render marketCell(cell, rowIndex, colIndex)}
           {/each}
         {/each}
       </div>
