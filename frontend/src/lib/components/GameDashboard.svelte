@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import PlayerList from './PlayerList.svelte';
   import CompanyGrid from './CompanyGrid.svelte';
   import HoldingsTable from './HoldingsTable.svelte';
   import BankPool from './BankPool.svelte';
   import LogPanel from './LogPanel.svelte';
   import MarketPanel from './MarketPanel.svelte';
+  import YouPanel from './YouPanel.svelte';
+  import { loadMe, saveMe } from '../me';
   import { bankRemaining, connectionStatus, gameState } from '../stores';
   import { roundTypeLabel } from '../roundLabel';
   import { buildFeatureBadges, buildRuleFacts } from '../rulesProfile';
@@ -132,6 +136,36 @@
   let actingPresident = $derived(
     actingCompany ? ($gameState?.companies?.[actingCompany]?.president ?? '') : ''
   );
+
+  // --- "that's me" (phones only) ---------------------------------------------
+  const phone = new MediaQuery('max-width: 900px');
+  let savedMe = $derived(loadMe(displayGameName));
+  // A saved name that has left the game counts as not chosen.
+  let me = $derived(phone.current && savedMe && $gameState?.players?.[savedMe] ? savedMe : '');
+  let askMe = $derived(phone.current && !me && savedMe !== '' && playerCount > 0);
+
+  // Only what the state says outright: the president of the company operating
+  // now, or the stock-round pointer. Merger rounds broadcast no turn.
+  let myTurn = $derived.by(() => {
+    const state = $gameState;
+    if (!me || gameOver || state?.players[me].bankrupt) return false;
+    if (state?.round === 'OR') return actingPresident === me;
+    return state?.round === 'SR' && nextSRPlayer === me;
+  });
+
+  let hasMap = $derived(
+    ['1889 Shikkoku', '18USA'].includes($gameState?.rulesProfile?.variant ?? '')
+  );
+
+  async function chooseMe(name: string | null) {
+    savedMe = name;
+    saveMe(displayGameName, name);
+    // The tapped button is gone now: move focus to what replaced it.
+    await tick();
+    const next = document.getElementById(name === '' ? 'ask-me' : 'zone-you');
+    next?.scrollIntoView({ block: 'nearest' });
+    next?.focus({ preventScroll: true });
+  }
 
   // --- loan track (broadcast loanState; nothing is re-derived without it) ---
   // Every game carries a loan block, but only variants with loans show it.
@@ -312,7 +346,7 @@
     </div>
 
     <div class="header-right">
-      {#if ['1889 Shikkoku', '18USA'].includes($gameState?.rulesProfile?.variant ?? '')}
+      {#if hasMap}
         <a class="map-link" href={mapHref}>Map</a>
       {/if}
       <button class="map-link" onclick={onJoin}>Join</button>
@@ -333,10 +367,18 @@
     <!-- Phones only (see the media query in the styles): round, actor and
          section jumps. The 44px rows are the tap targets. -->
     <nav class="phone-bar" aria-label="Round and section navigation">
-      <div class="phone-bar-row">
+      <div class="phone-bar-row" class:is-mine={myTurn}>
         <span class="phone-round" class:is-final={gameOver}>{gameOver ? 'Final' : round}</span>
         {#if !gameOver}
-          {#if actingCompany}
+          {#if myTurn}
+            <span class="phone-actor">
+              <span class="my-turn">Your turn</span>
+              {#if $gameState.round === 'OR'}
+                <span class="actor-dot" style="background-color: {actingCompanyColor};"></span>
+                <span class="actor-name">{actingCompany}</span>
+              {/if}
+            </span>
+          {:else if actingCompany}
             <span class="phone-actor">
               <span class="actor-dot" style="background-color: {actingCompanyColor};"></span>
               <span class="actor-name">{actingCompany}</span>
@@ -348,6 +390,11 @@
               <span class="actor-name">{nextSRPlayer}</span>
             </span>
           {/if}
+        {/if}
+        {#if me}
+          <a class="phone-me" href="#zone-you">You</a>
+        {:else if phone.current && savedMe === ''}
+          <button class="phone-me" id="ask-me" onclick={() => chooseMe(null)}>Who are you?</button>
         {/if}
       </div>
       <div class="phone-jumps">
@@ -368,6 +415,10 @@
     </div>
   {:else}
     <div class="dashboard-body">
+      {#if me || askMe}
+        <YouPanel name={me} {myTurn} mapHref={hasMap ? mapHref : ''} onChoose={chooseMe} />
+      {/if}
+
       <!-- ── Zone 1: players + portfolio ─────────────────────────────── -->
       <section class="zone-card players-card" id="zone-players" aria-label="Players">
         <div class="zone-head">
@@ -1604,6 +1655,11 @@
       min-width: 0;
     }
 
+    /* A long president name gives way, never the ticker. */
+    .actor-dot + .actor-name {
+      flex-shrink: 0;
+    }
+
     .actor-pres {
       font-size: 0.78rem;
       font-weight: 600;
@@ -1612,6 +1668,39 @@
       overflow: hidden;
       text-overflow: ellipsis;
       min-width: 0;
+    }
+
+    /* Gold like the "Next" chip and the active company's ring. */
+    .phone-bar-row.is-mine {
+      background: #ffd54a;
+      color: #241c00;
+    }
+
+    .phone-bar-row.is-mine .phone-round {
+      background: #2c3e50;
+    }
+
+    .my-turn {
+      flex-shrink: 0;
+      font-weight: 800;
+    }
+
+    .phone-me {
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+      min-height: 44px;
+      margin: -0.25rem -0.7rem -0.25rem auto;
+      padding: 0 0.9rem;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
     }
 
     .phone-jumps {
