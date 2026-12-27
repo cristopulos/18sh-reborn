@@ -75,6 +75,9 @@ func (r *randomRun) checkSlips(text string) []problem {
 	}
 	for _, slip := range slipsOf(r.svc.GetState(), strings.Fields(text), strict) {
 		read, refusal := r.svc.Parse(slip)
+		if refusal != nil && strings.Contains(refusal.Message, "is both a private and a railroad") {
+			continue // rightly refused: the line can mean either
+		}
 		if refusal != nil {
 			return []problem{{key: "slip refused: " + string(strict.Type), text: fmt.Sprintf("%q for %q: %s", slip, text, refusal.Message)}}
 		}

@@ -446,18 +446,18 @@ test('plays 1849 with ports, narrow gauge, the E-train and the earthquake', asyn
 test('plays 1862 with joint routes, subsidy, London link and hidden towns', async ({ page }) => {
   createTestGame('map1862', {
     gameVariant: '1862', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
-    companies: { 'WStI': company('WStI'), 'N&E': company('N&E') },
-    orQueue: ['WStI', 'N&E'], activeCompany: 'WStI',
+    companies: { 'WSTI': company('WSTI'), 'NE': company('NE') },
+    orQueue: ['WSTI', 'NE'], activeCompany: 'WSTI',
   } as never);
   await page.goto('/map?game=map1862&host=localhost&port=9998');
   await expect(page.locator('.port')).toHaveCount(16);
   await expect(page.locator('.red-join').first()).toBeAttached();
 
-  // N&E at Bishop's Stortford next to the London offboards: needs the rail link.
+  // NE at Bishop's Stortford next to the London offboards: needs the rail link.
   await layTurned(page, "B13 Bishop's Stortford", '57', 2);
   await page.getByRole('button', { name: 'Best routes' }).click();
   let panel = page.getByLabel('Best routes', { exact: true });
-  await panel.getByRole('button', { name: 'N&E', exact: true }).click();
+  await panel.getByRole('button', { name: 'NE', exact: true }).click();
   await panel.getByRole('button', { name: 'Add 2E*-train' }).click();
   await expect(page.getByTestId('total')).toContainText('Total £0');
   await panel.getByRole('button', { name: /London rail link/ }).click();
@@ -467,13 +467,13 @@ test('plays 1862 with joint routes, subsidy, London link and hidden towns', asyn
   await expect(page.getByTestId('route')).toHaveCount(1);
   await panel.getByRole('button', { name: 'Close' }).click();
 
-  // WStI: Wisbech - March - Cambridge, local 3L pays 80 and earns 30 subsidy.
+  // WSTI: Wisbech - March - Cambridge, local 3L pays 80 and earns 30 subsidy.
   await layTurned(page, 'B5 Wisbech', '57', 0);
   await layTurned(page, 'B7 March', '57', 0);
   await layTurned(page, 'B9 Cambridge', '790', 0);
   await page.getByRole('button', { name: 'Best routes' }).click();
   panel = page.getByLabel('Best routes', { exact: true });
-  await panel.getByRole('button', { name: 'WStI', exact: true }).click();
+  await panel.getByRole('button', { name: 'WSTI', exact: true }).click();
   await panel.getByRole('button', { name: 'Add 3L-train' }).click();
   await expect(page.getByTestId('total')).toContainText('Total £110');
   await expect(page.getByTestId('total')).toContainText('Revenue £80');
@@ -481,8 +481,8 @@ test('plays 1862 with joint routes, subsidy, London link and hidden towns', asyn
   await expect(page.getByTestId('route')).toHaveCount(1);
   await expect(panel).toContainText('Wisbech – March – Cambridge');
 
-  // The starred N&E train keeps its last run after the newer 3L is bought.
-  await panel.getByRole('button', { name: 'N&E', exact: true }).click();
+  // The starred NE train keeps its last run after the newer 3L is bought.
+  await panel.getByRole('button', { name: 'NE', exact: true }).click();
   await expect(panel.getByText('2E* (last run)', { exact: false })).toBeVisible();
   await panel.getByRole('button', { name: 'Close' }).click();
 
@@ -511,7 +511,7 @@ test('plays 1862 with joint routes, subsidy, London link and hidden towns', asyn
 
   await page.getByRole('button', { name: 'Best routes' }).click();
   panel = page.getByLabel('Best routes', { exact: true });
-  await panel.getByRole('button', { name: 'WStI', exact: true }).click();
+  await panel.getByRole('button', { name: 'WSTI', exact: true }).click();
   await page.setViewportSize({ width: 1500, height: 1250 });
   await page.screenshot({ path: '/tmp/opencode/ux/maps/1862-1500x1250.png' });
   await page.setViewportSize({ width: 390, height: 800 });
