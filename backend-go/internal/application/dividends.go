@@ -28,6 +28,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
 	}
+	if res := gs.secondRevenueDecision(company); res != nil {
+		return res
+	}
 
 	if isHalf && gs.rules().Market.NoHalfDividend {
 		return game.NewResult(false, fmt.Sprintf("%s has no half dividend — use dividend or keep", gs.rules().Variant), false)
@@ -140,6 +143,9 @@ func (gs *GameService) payRevenue(params map[string]interface{}) *game.Result {
 	comp, exists := gs.state.Companies[company]
 	if !exists {
 		return game.NewResult(false, fmt.Sprintf("Company %s not found", company), false)
+	}
+	if res := gs.secondRevenueDecision(company); res != nil {
+		return res
 	}
 
 	if (decision == "half" || decision == "halfdividend" || decision == "halfdiv") && gs.rules().Market.NoHalfDividend {

@@ -249,6 +249,7 @@ func Test1830CertLimitExemptZones(t *testing.T) {
 	// Buying 1 share of another normal company (NYNH) would be 17 → rejected.
 	nynh := newCompany(tc.State(), "NYNH", game.GridPos(3, 4), 66)
 	nynh.Par = 67
+	nynh.President = "BOB"
 	tc.State().AddShares("NYNH", "NYNH", 10)
 	res = tc.Service().Execute(mustParse(t, "Alice buys 1 NYNH @67 from NYNH"))
 	if res.Success {

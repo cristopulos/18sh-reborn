@@ -19,8 +19,7 @@ import (
 func Test1862AuditTrainlessShareSale(t *testing.T) {
 	tc := new1862(t, "Alice", "Bob")
 	mustSucceed(t, tc, "ESR par 74 Alice unchartered") // Alice 3, company 7
-	mustSucceed(t, tc, "Alice buys 2 ESR")             // Alice 5, floats
-	mustSucceed(t, tc, "ESR trainless")
+	mustSucceed(t, tc, "Alice buys 2 ESR")             // Alice 5, floats; no train yet
 	state := tc.State()
 	esr := state.Companies["ESR"]
 	aliceBefore := state.Players["ALICE"].Cash
@@ -42,7 +41,6 @@ func Test1862AuditTrainlessShareSale(t *testing.T) {
 	tc2 := new1862(t, "Alice", "Bob")
 	mustSucceed(t, tc2, "ESR par 65 Alice unchartered")
 	mustSucceed(t, tc2, "Alice buys 2 ESR")
-	mustSucceed(t, tc2, "ESR trainless")
 	state2 := tc2.State()
 	alice2 := state2.Players["ALICE"].Cash
 	mustSucceed(t, tc2, "Alice sells 1 ESR")
@@ -542,6 +540,8 @@ func Test1862AuditMergeAfterOtherOperatedEndsTurn(t *testing.T) {
 	mustSucceed(t, tc, "IB value 90")
 	mustSucceed(t, tc, "WNR value 78")
 	mustSucceed(t, tc, "next OR")
+	mustSucceed(t, tc, "NE trainless") // both have a train now
+	mustSucceed(t, tc, "IB trainless")
 	st := tc.State()
 	if st.ActiveCompany != "NE" {
 		t.Fatalf("setup active company: want NE, got %q (%v)", st.ActiveCompany, st.ORQueue)
@@ -583,6 +583,9 @@ func Test1862AuditAcquisitionDoesNotWithholdDrop(t *testing.T) {
 	mustSucceed(t, tc, "Bob buys 2 WNR @90") // WNR floats at 90
 	mustSucceed(t, tc, "ESR par 90 Bob unchartered")
 	mustSucceed(t, tc, "Alice buys 2 ESR") // ESR floats at 90
+	mustSucceed(t, tc, "next OR")
+	mustSucceed(t, tc, "WNR trainless") // both have a train now
+	mustSucceed(t, tc, "ESR trainless")
 	res := mustSucceed(t, tc, "merge WNR + ESR norun by BOB")
 	esr := tc.State().Companies["ESR"]
 	if esr.Value != 134 || esr.MarketPos != idx1862(t, 134) {
@@ -616,16 +619,19 @@ func Test1862AuditMergerInitiatorOrderAndDirectorTie(t *testing.T) {
 	// survivor. Her tie on 3 shares beats Bob's, and the holders order starts at
 	// Alice.
 	tc := setup(t)
+	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "merge WNR + ESR by ALICE")
 	st := tc.State()
 	if got := st.Companies["ESR"].President; got != "ALICE" {
 		t.Errorf("5.2.5 tie must go to the initiating director ALICE, got %q", got)
 	}
 
-	// No initiator and the turn is a third player's: the command must refuse
-	// and name the optional syntax.
+	// No initiator and no company in its turn: the command must refuse and name
+	// the optional syntax.
 	tc2 := setup(t)
-	mustSucceed(t, tc2, "order Carol Alice Bob")
+	mustSucceed(t, tc2, "next OR")
+	mustSucceed(t, tc2, "ESR done")
+	mustSucceed(t, tc2, "WNR done")
 	mustRefuse(t, tc2, "merge WNR + ESR", "by <player>")
 	mustSucceed(t, tc2, "merge WNR + ESR by ALICE")
 
@@ -983,6 +989,7 @@ func setup1862Example1(t *testing.T, neCash, wstiCash int) *testutil.Context {
 	st.RefreshCertCounts()
 	// A zero cash command seeds the undo history with the setup state.
 	mustSucceed(t, tc, "RICHARD cash +0")
+	mustSucceed(t, tc, "next OR")
 	return tc
 }
 
@@ -996,13 +1003,14 @@ func setup1862Example2(t *testing.T) *testutil.Context {
 	mustSucceed(t, tc, "IB par 74 MARTIN unchartered")
 	mustSucceed(t, tc, "Martin buys 2 IB")
 	mustSucceed(t, tc, "Rachel buys 3 IB")
-	mustSucceed(t, tc, "NE trainless")
+	mustSucceed(t, tc, "IB trainless") // it has a train, the N&E none
 	st := tc.State()
 	// Example #2 starts both treasuries empty; the I&B share it sells to the
 	// bank later adds exactly £86.
 	st.Companies["NE"].Cash = 0
 	st.Companies["IB"].Cash = 0
 	mustSucceed(t, tc, "NE cash +0")
+	mustSucceed(t, tc, "next OR")
 	return tc
 }
 

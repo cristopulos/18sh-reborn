@@ -752,24 +752,23 @@ func (p *argParser) parse(parts []string) *Command {
 			if len(parts) >= 4 {
 				count := p.num(parts[2])
 				company := parts[3]
-				price := 0
-				// Check for @price
-				for i := 4; i < len(parts); i++ {
-					if strings.HasPrefix(parts[i], "@") {
-						price = p.num(strings.TrimPrefix(parts[i], "@"))
-						continue
-					}
-					p.reject(parts[i], "is not a price (use @<price>)")
-				}
-				return &Command{
+				short := &Command{
 					Type: CmdShortShares,
 					Params: map[string]interface{}{
 						"player":  entity,
 						"company": company,
 						"count":   count,
-						"price":   price,
 					},
 				}
+				// Check for @price
+				for i := 4; i < len(parts); i++ {
+					if strings.HasPrefix(parts[i], "@") {
+						short.Params["price"] = p.num(strings.TrimPrefix(parts[i], "@"))
+						continue
+					}
+					p.reject(parts[i], "is not a price (use @<price>)")
+				}
+				return short
 			}
 		case "loan":
 			// <company> loan <n>
@@ -1025,7 +1024,7 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 	}
 
 	target := parts[targetIdx]
-	var price int
+	price, priced := 0, false
 	var source string
 	flat := false
 	total := false
@@ -1052,16 +1051,16 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		}
 
 		if strings.HasPrefix(part, "@") {
-			price = p.num(strings.TrimPrefix(part, "@"))
+			price, priced = p.num(strings.TrimPrefix(part, "@")), true
 			idx++
 			continue
 		}
 
 		// A bare numeric token after the target is also a price (the user's
 		// `BOB b 2 NYC 120 from NYC` form). At most one price is read.
-		if price == 0 {
+		if !priced {
 			if n, ok := p.probeNumber(part); ok && n > 0 {
-				price = n
+				price, priced = n, true
 				idx++
 				continue
 			}
@@ -1078,8 +1077,10 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 				"buyer":   entity,
 				"company": target,
 				"count":   count,
-				"price":   price,
 			},
+		}
+		if priced {
+			cmd.Params["price"] = price
 		}
 		if source != "" {
 			cmd.Params["source"] = strings.ToUpper(source)
@@ -1092,8 +1093,10 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 			"seller":  entity,
 			"company": target,
 			"count":   count,
-			"price":   price,
 		},
+	}
+	if priced {
+		cmd.Params["price"] = price
 	}
 	if flat {
 		cmd.Params["flat"] = true

@@ -82,12 +82,12 @@ func TestBuyFeedbackChannelWording(t *testing.T) {
 		tc.Execute("player Alice 3000")
 		tc.Execute("PRR par 90")
 
-		res := buyResult(t, "Alice buys 1 PRR @90 from PRR", tc)
-		want := "ALICE buys 1 PRR from the IPO @ $90"
+		res := buyResult(t, "Alice buys 2 PRR @90 from PRR", tc)
+		want := "ALICE buys 2 PRR from the IPO @ $90"
 		if res.Message != want {
 			t.Errorf("escrow feedback:\n want %q\n  got %q", want, res.Message)
 		}
-		if !hasEffect(res, "PRR escrow +$90 (released at float)") {
+		if !hasEffect(res, "PRR escrow +$180 (released at float)") {
 			t.Errorf("escrow feedback must footnote the escrow credit, got %v", res.Effects)
 		}
 	})

@@ -304,7 +304,7 @@ func TestFlatSaleUsesHalfPriceWhenTrainless(t *testing.T) {
 	// 1862 6.4.1: "If the company does not own a train, share sales take place
 	// at half Stock Market value, rounded down." 54 / 2 = 27.
 	svc, _ := playList(t, "1862", "player AMY 1200", "player BOB 1200", "WF par 54 AMY unchartered",
-		"BOB buys 2 WF from WF", "next OR", "WF done", "next SR", "WF value 54", "WF trainless")
+		"BOB buys 2 WF from WF", "next OR", "WF done", "next SR", "WF value 54")
 	before := svc.GetState().Players["BOB"].Cash
 	if res, _ := execute(svc, "BOB sells 1 WF flat"); !res.Success {
 		t.Fatalf("the sale was refused: %s", res.Message)

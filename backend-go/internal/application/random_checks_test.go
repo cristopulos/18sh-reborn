@@ -53,6 +53,7 @@ type tableView struct {
 	scores               map[string]int
 	gone, removed        []string        // companies that left play; 1846: not in this game
 	decided              map[string]bool // companies that paid or kept revenue this operating round
+	ran                  map[string]bool // the same, with a Hudson manoeuvre or a turn ended without revenue
 	eTokenSold           int
 	roundingMethod       game.RoundingMethod
 	layout               *game.MarketLayout // printed board, never changes
@@ -73,7 +74,7 @@ func viewOf(st *game.State) *tableView {
 		orRate: st.ORInterestRate, rate: st.InterestRate, loansTaken: st.LoansTaken, bankSize: st.BankSize,
 		credits: st.CompanyCredits, toBank: st.SharesToBank, lner: st.LNERFormed, gameOver: st.GameOver,
 		certCounts: map[string]int{}, scores: map[string]int{},
-		removed: slices.Clone(st.RemovedCorps), decided: map[string]bool{},
+		removed: slices.Clone(st.RemovedCorps), decided: map[string]bool{}, ran: map[string]bool{},
 		eTokenSold: st.ETokenSold, roundingMethod: st.RoundingMethod, layout: st.MarketLayout,
 		seats: st.PlayerCount, certLimit: st.CertLimit,
 		priority: st.PriorityDeal, nextInTurn: st.NextSRPlayer,
@@ -86,6 +87,16 @@ func viewOf(st *game.State) *tableView {
 		v.gone = append(v.gone, t.Company)
 	}
 	for _, e := range st.Log {
+		if e.Round == string(v.round) && e.RoundNumber == v.roundNumber && e.ORNumber == v.or {
+			switch game.CommandType(e.Command) {
+			case game.CmdPayRevenue, game.CmdPayDividends, game.CmdHudson:
+				v.ran[e.Actor] = true
+			case game.CmdCompanyDone: // 18USA and 18Mex: the turn ends without a decision
+				if c := st.Companies[e.Actor]; c != nil && c.Floated && v.variant != "18USA" {
+					v.ran[e.Actor] = true
+				}
+			}
+		}
 		if e.Round == string(v.round) && e.RoundNumber == v.roundNumber && e.ORNumber == v.or &&
 			(e.Command == string(game.CmdPayRevenue) || e.Command == string(game.CmdPayDividends)) {
 			v.decided[e.Actor] = true
@@ -637,7 +648,15 @@ func (a args) str(key string) string {
 	s, _ := a[key].(string)
 	return strings.ToUpper(s)
 }
-func (a args) num(key string) int   { n, _ := a[key].(int); return n }
+func (a args) num(key string) int { n, _ := a[key].(int); return n }
+
+// price is the price typed, or else the normal one. A typed 0 is a price.
+func (a args) price(normal int) int {
+	if typed, ok := a["price"].(int); ok {
+		return typed
+	}
+	return normal
+}
 func (a args) flag(key string) bool { b, _ := a[key].(bool); return b }
 
 // checkMoney compares every change of cash with what the command allows.
@@ -880,7 +899,7 @@ func expectedMoney(kind game.CommandType, a args, before, after *tableView) *led
 	case game.CmdSellShares:
 		moneyOfSale(l, a, before)
 	case game.CmdShortShares:
-		l.pay(a.str("player"), a.num("count")*orElse(a.num("price"), comp.Value))
+		l.pay(a.str("player"), a.num("count")*a.price(comp.Value))
 	case game.CmdSetPar:
 		moneyOfPar(l, a, before, after)
 	case game.CmdPayRevenue:
@@ -1054,7 +1073,7 @@ func useRedeemed1862(a args, before *tableView, company string) bool {
 func moneyOfBuy(l *ledger, a args, before, after *tableView) {
 	company, buyer, n := a.str("company"), a.str("buyer"), a.num("count")
 	comp := before.companies[company]
-	price := orElse(a.num("price"), comp.Value)
+	price := a.price(comp.Value)
 	fromCompany := moved(before, after, company)[company] < 0
 	if buyer == company && a.str("source") == company {
 		return // it already has them
@@ -1062,7 +1081,7 @@ func moneyOfBuy(l *ledger, a args, before, after *tableView) {
 	switch before.variant {
 	case "1830", "1889 Shikkoku":
 		if fromCompany { // the initial offering costs par
-			price = orElse(a.num("price"), comp.Par)
+			price = a.price(comp.Par)
 			if !comp.Floated {
 				l.paid[company] = n * price
 			}
@@ -1071,12 +1090,11 @@ func moneyOfBuy(l *ledger, a args, before, after *tableView) {
 	case "1846":
 		if buyer == company { // 6.32: one box to the right, 600 beyond the last
 			row := before.layout.Rows[0]
-			price = a.num("price")
-			if price == 0 && comp.MarketPos+1 < len(row) {
+			price = 600
+			if comp.MarketPos+1 < len(row) {
 				price = row[comp.MarketPos+1].Value
-			} else if price == 0 {
-				price = 600
 			}
+			price = a.price(price)
 		}
 		l.pay(buyer, -n*price)
 		if fromCompany && buyer != company {
@@ -1156,7 +1174,7 @@ func moneyOfSale(l *ledger, a args, before *tableView) {
 	if comp.Trainless && before.players[seller].Name != "" { // 1862 6.4.1: half the price, rounded down
 		amount = n * (price / 2)
 	}
-	if p := a.num("price"); p != 0 {
+	if p, typed := a["price"].(int); typed {
 		amount = n * p
 		if a.flag("total") {
 			amount = p
@@ -1381,6 +1399,9 @@ func moneyOfPrivate(l *ledger, before, after *tableView, a args) {
 		_, buyerIsCompany := before.companies[now.Owner]
 		if _, given := a["price"]; given {
 			price = a.num("price") // a typed price records the auction result
+			if price == 0 && before.variant == "1849" {
+				price = 1 // 1849 8: the SCE given away, recorded for the smallest price
+			}
 		}
 		l.pay(now.Owner, -price)
 		if was.Owner != "" { // bought from a player

@@ -386,6 +386,9 @@ func (r *randomRun) step(text string) []problem {
 			return []problem{{key: "refused but changed: " + string(r.last.kind), text: fmt.Sprintf("%q answered %q but changed the game: %s", text, res.Message, firstDifference(tableBefore, tableAfter)), fields: differingFields(tableBefore, tableAfter)}}
 		}
 		r.last.accepted = res.Success
+		if strings.Contains(res.Message, "already took its revenue decision") && !before.ran[args(cmd.Params).str("company")] {
+			return []problem{{key: "refused: first revenue decision", text: fmt.Sprintf("%q answered %q", text, res.Message)}}
+		}
 		// 1849 counts the shares itself and refuses a command after which they
 		// do not add up. No player can cause that: the command lost some.
 		if strings.Contains(res.Message, "shares exist (want") {
@@ -431,6 +434,7 @@ func (r *randomRun) step(text string) []problem {
 	found = append(found, checkMoney(cmd, before, r.view)...)
 	found = append(found, checkClosures(cmd, before, r.view)...)
 	found = append(found, checkTurns(cmd, before, r.view)...)
+	found = append(found, checkMoments(cmd, before, r.view)...)
 	found = append(found, checkRough(cmd, before, r.view)...)
 	found = append(found, checkSharesMoved(cmd, before, r.view)...)
 	found = append(found, checkLimits(cmd, before, r.view)...)

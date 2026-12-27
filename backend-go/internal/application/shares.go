@@ -13,6 +13,13 @@ import (
 	"18sh-backend/internal/domain/game"
 )
 
+// typedPrice reads the optional `@price` of a trade. A typed 0 is a price of 0:
+// the shares change hands and no money moves.
+func typedPrice(params map[string]interface{}) (price int, typed bool) {
+	_, typed = params["price"]
+	return getInt(params, "price"), typed
+}
+
 func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	if gs.rules().Chartered.Enabled {
 		return gs.buyShares1862(params)
@@ -20,7 +27,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	buyer := strings.ToUpper(getString(params, "buyer"))
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
-	price := getInt(params, "price")
+	price, priced := typedPrice(params)
 	source := strings.ToUpper(getString(params, "source")) // "BANK" or company name for the IPO channel
 
 	comp, exists := gs.state.Companies[company]
@@ -61,7 +68,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// column right of its current price (at $550, $600) and the price does not
 	// move. Explicit @price is honoured.
 	if rules.Market.IssueRedeem && buyer == company && (source == "" || source == "BANK" || source == "POOL") {
-		return gs.redeemShares1846(comp, count, price)
+		return gs.redeemShares1846(comp, count, price, priced)
 	}
 
 	// Validate available shares based on source
@@ -130,7 +137,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// separate-IPO variants cost par; everything else uses the market value.
 	// An explicitly supplied @price is always honored — the player's rules
 	// authority — and capitalization follows the money actually paid.
-	if price == 0 {
+	if !priced {
 		if source == company && rules.Market.IPOSeparate {
 			price = comp.Par
 		} else {
@@ -149,16 +156,21 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("%s is out of the game", buyer), false)
 	}
 
-	// 1846 5.34: while a corporation has no president and is not floated, the
-	// first purchase from its treasury must be at least the two-share
-	// president certificate.
-	if rules.Float.LaunchNeedsPresidentCert && source == company && buyerIsPlayer &&
+	// The first purchase is at least the two-share president's certificate
+	// (1830 5.2, 1846 5.34, 1889 7.2.1). In 1830 and 1889 a share that comes
+	// with a private company costs nothing and may be taken earlier.
+	free := priced && price == 0 && rules.Market.IPOSeparate
+	if rules.Float.LaunchNeedsPresidentCert && source == company && buyerIsPlayer && !free &&
 		!comp.Floated && comp.President == "" {
 		need := game.PresidentCertShares(comp.ShareSize)
 		if count < need {
-			return game.NewResult(false, fmt.Sprintf(
+			msg := fmt.Sprintf(
 				"%s has not launched yet — the first purchase must be the %d-share president certificate (buy at least %d shares from %s)",
-				company, need, need, company), false)
+				company, need, need, company)
+			if rules.Market.IPOSeparate {
+				msg += fmt.Sprintf("; a share that comes with a private company is free: `%s buys %d %s @0 from %s`", buyer, count, company, company)
+			}
+			return game.NewResult(false, msg, false)
 		}
 	}
 
@@ -434,7 +446,7 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	seller := strings.ToUpper(getString(params, "seller"))
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
-	price := getInt(params, "price")
+	price, priced := typedPrice(params)
 
 	comp, exists := gs.state.Companies[company]
 	if !exists {
@@ -470,11 +482,11 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	// of its current price (explicit @price honoured); the price does not move
 	// and neither the operated gate nor the sale-bundle gate applies.
 	if gs.rules().Market.IssueRedeem && seller == company {
-		return gs.issueShares1846(comp, count, price)
+		return gs.issueShares1846(comp, count, price, priced)
 	}
 
 	// Use company's current value if no price specified
-	if price == 0 {
+	if !priced {
 		price = comp.Value
 	}
 
@@ -563,7 +575,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	player := strings.ToUpper(getString(params, "player"))
 	company := strings.ToUpper(getString(params, "company"))
 	count := getInt(params, "count")
-	price := getInt(params, "price")
+	price, priced := typedPrice(params)
 
 	if count <= 0 {
 		return game.NewResult(false, "Invalid short count", false)
@@ -635,7 +647,7 @@ func (gs *GameService) shortShares(params map[string]interface{}) *game.Result {
 	}
 
 	// Use company's current value if no price specified
-	if price == 0 {
+	if !priced {
 		price = comp.Value
 	}
 

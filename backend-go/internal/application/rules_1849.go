@@ -44,14 +44,28 @@ func closedKey(company string) string     { return "closed|" + company }
 func revenueDecisionKey(company string) string { return game.RevenueDecisionKey(company) }
 
 // markRevenueDecision records that the company took its revenue/dividend
-// decision in the current operating turn. Only profiles whose engine runs a
-// zero-withhold when a turn finishes without revenue need the marker, so every
-// other variant's persisted state is untouched.
+// decision in the current operating turn.
 func (gs *GameService) markRevenueDecision(company string) {
-	if !gs.rules().Market.DoneWithholds {
-		return
-	}
 	gs.state.SaleBundles[revenueDecisionKey(company)] = gs.setToken()
+}
+
+// revenueDecided reports whether the company took its revenue decision this
+// turn. For a save too old to tell it says yes, so that `done` leaves the price
+// alone.
+func (gs *GameService) revenueDecided(company string) bool {
+	mark := gs.state.SaleBundles[revenueDecisionKey(company)]
+	return mark == gs.setToken() || mark == gs.setToken()+game.RevenueDecisionUnknown
+}
+
+// secondRevenueDecision refuses a second revenue decision in one operating
+// turn: a company runs its trains once (1830 6.5, 1846 6.7, 1849 10.5,
+// 1862 7.8, 1889 8.6, 18USA 12.5).
+func (gs *GameService) secondRevenueDecision(company string) *game.Result {
+	if gs.state.Round != game.RoundOR || gs.state.SaleBundles[revenueDecisionKey(company)] != gs.setToken() {
+		return nil
+	}
+	return game.NewResult(false, fmt.Sprintf(
+		"%s already took its revenue decision this turn — use `undo` to correct it", company), false)
 }
 
 // Per-turn sale reordering (1849 reorder_corps). The token includes the
@@ -443,7 +457,7 @@ func (gs *GameService) firstTurnEnded1849(comp *entity.Company) bool {
 		return true
 	}
 	inTurn := gs.state.Round == game.RoundOR &&
-		gs.state.SaleBundles[revenueDecisionKey(comp.Name)] == gs.setToken()
+		gs.revenueDecided(comp.Name)
 	return comp.Operated && !inTurn
 }
 

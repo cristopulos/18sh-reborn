@@ -95,6 +95,10 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 	// Any done event re-evaluates the candidate: the spotlight walks forward
 	// through the queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
+	// 1862 7.11: a company has a train at the end of its operating turn.
+	if gs.is1862() && gs.state.Round == game.RoundOR && comp.Trainless {
+		effects = append(effects, fmt.Sprintf("%s is marked as having no train — type `%s trainless` if it has one now", company, company))
+	}
 	// 1849 13: a company that reached 377 at any time ends the game when it
 	// finishes operating, even if its price has fallen back since.
 	if gs.rules().Phases.Enabled && gs.state.Round == game.RoundOR && comp.Reached377 {
@@ -129,7 +133,7 @@ func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) [
 	if !gs.is1849() && !gs.is1862() && gs.state.Round != game.RoundOR {
 		return nil // `done` outside an operating round ends no turn
 	}
-	if gs.state.SaleBundles[revenueDecisionKey(company)] == gs.setToken() {
+	if gs.revenueDecided(company) {
 		return nil
 	}
 	comp.Operated = true
@@ -160,8 +164,7 @@ func (gs *GameService) notDoneLine() []string {
 	var names []string
 	for _, name := range gs.state.ORQueue {
 		comp := gs.state.Companies[name]
-		if comp != nil && !comp.Done && comp.Par > 0 && comp.Floated &&
-			gs.state.SaleBundles[revenueDecisionKey(name)] != gs.setToken() {
+		if comp != nil && !comp.Done && comp.Par > 0 && comp.Floated && !gs.revenueDecided(name) {
 			names = append(names, name)
 		}
 	}
@@ -236,7 +239,11 @@ func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) strin
 		if starter := strings.ToUpper(getString(cmd.Params, "starter")); starter != "" {
 			return starter
 		}
-	case game.CmdBuyShares, game.CmdSellShares, game.CmdShortShares, game.CmdLoan:
+	case game.CmdBuyShares:
+		if price, typed := typedPrice(cmd.Params); typed && price == 0 {
+			return "" // a private company brings the share, nobody bought it
+		}
+	case game.CmdSellShares, game.CmdShortShares, game.CmdLoan:
 	default:
 		return ""
 	}

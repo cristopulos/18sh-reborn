@@ -140,6 +140,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	if _, hasPrice := params["price"]; hasPrice {
 		explicit := getInt(params, "price")
 		if gs.is1849() {
+			if explicit == 0 && company.Name == "SCE" {
+				explicit = 1 // given away (8): the smallest price is recorded
+			}
 			if explicit < 1 {
 				return game.NewResult(false, fmt.Sprintf("The price for %s must be at least $1", company.Name), false)
 			}

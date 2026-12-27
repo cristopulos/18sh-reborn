@@ -240,7 +240,8 @@ func TestOrganicGameFlow(t *testing.T) {
 	tc.Execute("Alice cash +400")
 	tc.Execute("Alice buys 3 MPR from MPR @120")
 
-	// 53. CO has excellent revenue
+	// 53. CO has excellent revenue in the next operating round
+	tc.Execute("next OR")
 	tc.Execute("CO revenue 300 dividend")
 
 	// 54-55. Cash adjustments for various reasons

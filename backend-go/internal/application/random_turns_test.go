@@ -86,6 +86,58 @@ func checkTurns(cmd *game.Command, before, after *tableView) []problem {
 	return out
 }
 
+// checkMoments checks that a command comes at a moment the rules allow, and how
+// a company starts.
+func checkMoments(cmd *game.Command, before, after *tableView) []problem {
+	var out []problem
+	bad := func(key, format string, a ...any) {
+		out = append(out, problem{key: key, text: fmt.Sprintf(format, a...)})
+	}
+	a := args(cmd.Params)
+	company := a.str("company")
+	was := before.companies[company]
+	grid := before.variant == "1830" || before.variant == "1889 Shikkoku"
+	free := a.price(1) == 0
+	switch cmd.Type {
+	case game.CmdPayRevenue, game.CmdPayDividends, game.CmdHudson:
+		// A company runs its trains once in its turn and pays out or not.
+		if before.round == game.RoundOR && before.ran[company] {
+			bad("turn: second revenue decision", "%s decided on its revenue again in %s", company, before.now())
+		}
+	case game.CmdBuyShares:
+		// 1830 5.2, 1846 5.34, 1889 7.2.1: the president's certificate is first.
+		// 1830 5.1: a share of the Camden & Amboy or the Mohawk & Hudson may be
+		// out earlier; it costs nothing.
+		if (grid && !free || before.variant == "1846") && !was.Floated && was.President == "" &&
+			moved(before, after, company)[company] < 0 && a.num("count") < 2 {
+			bad("start: no president's certificate", "%s bought %d of %s, which nobody runs", a.str("buyer"), a.num("count"), company)
+		}
+		if free && (before.nextInTurn != after.nextInTurn || before.priority != after.priority) {
+			bad("turn: moved by a free share", "next %q, priority deal %q, were %q and %q", after.nextInTurn, after.priority, before.nextInTurn, before.priority)
+		}
+	case game.CmdSellShares:
+		if grid && was.President == "" && !was.Floated && before.held[company][company] >= 2 { // 1830 5.1
+			bad("sale: no president yet", "%s sold %s, which nobody has started", a.str("seller"), company)
+		}
+	case game.CmdSetPar:
+		// 1862 6.5.4: money, station markers and a permit, but no train.
+		if before.variant == "1862" && !after.companies[company].Trainless {
+			bad("start: train", "%s starts with a train", company)
+		}
+		// 1830 5.2, 1889 7.2.1: who opens a company has its certificate.
+		if president := a.str("president"); grid && president != "" && after.companies[company].President != president {
+			bad("start: president", "%s opened %s and %q runs it", president, company, after.companies[company].President)
+		}
+	case game.CmdMerge:
+		// 1862 5.1.1, 5.1.2, 7.5, 7.14: at the start or the end of an operating
+		// turn. 18USA 14: in the M&A round.
+		if want := map[string]game.RoundType{"1862": game.RoundOR, "18USA": game.RoundMA}[before.variant]; before.round != want {
+			bad("merger: wrong round", "a merger in %s", before.now())
+		}
+	}
+	return out
+}
+
 // leftOf is the price one cell to the left of a token, or below it at the left
 // edge of a two-dimensional board.
 func leftOf(v *tableView, pos int) int {
@@ -185,11 +237,10 @@ func checkAnswer(cmd *game.Command, res *game.Result, before, after *tableView) 
 	return out
 }
 
-// checkOldSave loads the game as the version before the rules review of 1830,
-// 1846 and 1889 saved it, without the marks of the revenue decisions: they are
-// found again.
+// checkOldSave loads the game as a version without the marks of the revenue
+// decisions saved it: they are found again.
 func checkOldSave(st *game.State, data []byte) []problem {
-	if st.GameVariant != "1830" && st.GameVariant != "1846" && st.GameVariant != "1889 Shikkoku" || st.Round != game.RoundOR {
+	if st.Round != game.RoundOR {
 		return nil
 	}
 	old := &game.State{}

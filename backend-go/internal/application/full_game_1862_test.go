@@ -100,12 +100,16 @@ func TestFullGame1862(t *testing.T) {
 	g.play(
 		step{"EUR revenue 0 keep", 0, "#26 100 -> #24 90, under the ECR"},
 		step{"EUR cash -200", 200, "two A trains: 180"},
+		step{"EUR trainless", 0, "it has a train now"},
 		step{"EUR done", 0, ""},
 		step{"ECR cash -350", 350, "three A trains and a warranty (7.10): 370"},
+		step{"ECR trainless", 0, "it has a train now"},
 		step{"ECR done", 0, "#24 90 -> #22 82"},
 		step{"WNR cash -100", 100, "340"},
+		step{"WNR trainless", 0, "it has a train now"},
 		step{"WNR done", 0, "#16 62 -> #14 58"},
 		step{"ESR cash -100", 100, "the last A train: 100"},
+		step{"ESR trainless", 0, "it has a train now"},
 		step{"ESR done", 0, "#13 56 -> #11 52"},
 	)
 	g.undoRedo()
@@ -214,6 +218,7 @@ func TestFullGame1862(t *testing.T) {
 		step{"WNR revenue 100 dividend", -80, "#12 54 -> #14 58; 200"},
 		step{"WNR done", 0, ""},
 		step{"NGC cash -200", 200, "a B train: 44"},
+		step{"NGC trainless", 0, "it has a train now"},
 		step{"NGC done", 0, "#12 54 -> #10 50"},
 		// 4 a share: Cleo 16, ESR 16, the 2 shares in the pool nothing.
 		step{"ESR revenue 40 dividend", -32, "no move; 184"},
@@ -325,6 +330,7 @@ func TestFullGame1862(t *testing.T) {
 		step{"WNR cash -280", 280, "the first C train: 10; the A trains rust"},
 		step{"WNR done", 0, ""},
 		step{"SVR cash -280", 280, "160"},
+		step{"SVR trainless", 0, "it has a train now"},
 		step{"SVR done", 0, "#16 62 -> #14 58"},
 		step{"ESR trainless", 0, "it had only an A train"},
 		step{"ESR revenue 0 keep", 0, "#10 50 -> #8 44"},
@@ -433,6 +439,7 @@ func TestFullGame1862(t *testing.T) {
 		step{"ECR revenue 120 keep", -120, "#26 100 -> #24 90; 154"},
 		step{"ECR done", 0, ""},
 		step{"LH cash -360", 360, "60"},
+		step{"LH trainless", 0, "it has a train now"},
 		step{"LH done", 0, "90, under the ECR"},
 		// 20 a share: Ben 160, Ada 40.
 		step{"WNR revenue 200 dividend", -200, "#22 82 -> #26 100"},
@@ -544,6 +551,7 @@ func TestFullGame1862(t *testing.T) {
 		step{"LH revenue 310 dividend", -310, "#34 150 -> #38 182; 326"},
 		step{"LH done", 0, ""},
 		step{"YN cash -500", 500, "50"},
+		step{"YN trainless", 0, "it has a train now"},
 		step{"YN done", 0, "#33 142 -> #31 128, under the SVR"},
 		// 30 a share: Dan 180, Ben 60, Cleo 30, SVR 30.
 		step{"SVR revenue 300 dividend", -300, "twice 128 is 256: #31 128 -> #35 158; 502"},
@@ -681,6 +689,7 @@ func TestFullGame1862(t *testing.T) {
 		step{"YN done", 0, ""},
 		step{"LH trainless", 0, "it had only a D train"},
 		step{"NGC cash -800", 800, "the first H train: 20; the LNER will form after this set (10.3)"},
+		step{"NGC trainless", 0, "it has a train now"},
 		step{"NGC done", 0, "#26 100 -> #24 90"},
 	)
 	g.check(table{
@@ -912,10 +921,11 @@ func TestFullGame1862RulebookExamples(t *testing.T) {
 				step{"FDR value " + tt.a, 0, ""},
 				step{"ESR value " + tt.b, 0, ""},
 			)
-			if tt.aTrainless {
+			// A company starts without a train.
+			if !tt.aTrainless {
 				g.play(step{"FDR trainless", 0, ""})
 			}
-			if tt.bTrainless {
+			if !tt.bTrainless {
 				g.play(step{"ESR trainless", 0, ""})
 			}
 			g.play(
@@ -946,6 +956,7 @@ func TestFullGame1862RulebookExamples(t *testing.T) {
 			step{"BEN buys 2 LE from LE", 0, "164: Ben 1836"},
 			step{"CARL buys 1 LE from LE", 0, "82: Carl 1918, LE 656"},
 			step{"next OR", 0, ""},
+			step{"LE trainless", 0, "it has a train now"},
 			// 60 earned, 30 from the treasury, 9 a share: Anna 45, Ben 18, Carl 9, LE 18.
 			step{"LE hudson 60", -90 + 30, "#22 82 -> #24 90; 644"},
 			step{"next SR", 0, ""},
@@ -969,6 +980,7 @@ func TestFullGame1862RulebookExamples(t *testing.T) {
 			step{"ANNA buys 1 NB from NB", 0, "4 shares"},
 			step{"BEN buys 1 NB from NB", 0, "the NB floats"},
 			step{"next OR", 0, ""},
+			step{"NB trainless", 0, "it has a train now"},
 			step{"next SR", 0, ""},
 		)
 		g.refuse("ANNA sells 2 NB", "6.3 one ordinary certificate is not enough to keep two shares")
@@ -1007,6 +1019,7 @@ func TestFullGame1862TrainEmergency(t *testing.T) {
 		step{"ANNA buys 1 ESR from ESR", 0, "Anna 300, ESR 320"},
 		step{"next OR", 0, ""},
 		step{"ESR cash -200", 200, "two A trains: 120"},
+		step{"ESR trainless", 0, "it has a train now"},
 		step{"ESR done", 0, "#26 100 -> #24 90"},
 		step{"next SR", 0, ""},
 		step{"next OR", 0, ""},
@@ -1048,7 +1061,7 @@ func TestFullGame1862TrainEmergency(t *testing.T) {
 		step{"next SR", 0, ""},
 		step{"ESR par 62 CARL unchartered", 0, "7.12 available again: Carl 614"},
 	)
-	g.scores(map[string]int{"ANNA": 655, "BEN": 774, "CARL": 614 + 3*62})
+	g.scores(map[string]int{"ANNA": 655, "BEN": 774, "CARL": 614 + 3*31}) // no train: half of 62 (6.4.1)
 	g.finish()
 }
 
@@ -1073,6 +1086,8 @@ func TestFullGame1862EndOfMarket(t *testing.T) {
 		step{"WNR tokens 2", 80, "190"},
 		step{"ESR value 900", 0, "#64, late in the game"},
 		step{"next OR", 0, ""},
+		step{"ESR trainless", 0, "it has a train now"},
+		step{"WNR trainless", 0, "it has a train now"},
 		// 90 a share: Anna 360, Ben 90, ESR 450.
 		step{"ESR revenue 900 dividend", -900, "#64 900 -> #66 1000"},
 		step{"ESR done", 0, ""},
@@ -1104,6 +1119,7 @@ func TestFullGame1862BankBroken(t *testing.T) {
 		step{"ANNA buys 2 ESR from ESR", 0, "Anna 300, ESR 500"},
 		step{"ESR tokens 2", 80, "420"},
 		step{"next OR", 0, "the bank holds 15000 - 1900 - 420 = 12680"},
+		step{"ESR trainless", 0, "it has a train now"},
 		step{"ESR revenue 12000 dividend", -12000, "four times, the most: #26 100 -> #34 150; 1200 a share"},
 		step{"ESR done", 0, ""},
 		step{"next OR", 0, ""},

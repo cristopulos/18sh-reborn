@@ -1007,6 +1007,11 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	}
 	reopened := exists && comp.Status == game.CompanyStatusLiquidated
 	newCorporation := !exists || reopened
+	// 1830 and 1889: whoever takes the president's certificate sets the par
+	// price, even when a share that came with a private company is out already.
+	opensGrid := rules.Market.IPOSeparate && exists && !comp.Floated && comp.President == "" &&
+		comp.Escrow == 0 && gs.state.GetPoolShares(company) == 0
+	buysCertificate := president != "" && rules.Float.Mode == game.FloatFull && (newCorporation || opensGrid)
 	// A repeated par that would change nothing is a no-op: the command must not
 	// re-log an entry (double-submitted par commands used to append a second
 	// history row) nor broadcast a state change. Only an actual par/size/seat
@@ -1018,7 +1023,7 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 		res.Actor = company
 		return res
 	}
-	if president != "" && rules.Float.Mode == game.FloatFull && newCorporation {
+	if buysCertificate {
 		certShares := presidentialCertShares(rules, plannedSize)
 		if issuer := gs.state.Players[president]; issuer != nil && issuer.Cash < certShares*par {
 			return game.NewResult(false, fmt.Sprintf(
@@ -1034,11 +1039,14 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 			"%s is already a %d-share corporation — re-par cannot change the size (use: %s float 0 %d before shares are sold, or M&A conversion)",
 			company, comp.ShareSize, company, size), false)
 	}
-	if !newCorporation && (comp.Floated || gs.sharesSold(company)) {
+	// In 1830 and 1889 shares in the pool were sold too: a removed president
+	// leaves the certificate there.
+	if !newCorporation && !opensGrid && (comp.Floated || gs.sharesSold(company) || rules.Market.IPOSeparate) {
 		return game.NewResult(false, fmt.Sprintf(
 			"%s is already trading — its par cannot change (use: %s value <price> to correct the price)", company, company), false)
 	}
 
+	before := gs.state.Clone()
 	// F1: setting a par is a game action — freeze the variant (the roster lock
 	// stays tied to trading so the roster can still be completed).
 	gs.state.LockVariant()
@@ -1105,7 +1113,7 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	var presidentBuy *game.Result
 	presidentAssigned := false
 	if president != "" {
-		if newCorporation && rules.Float.Mode == game.FloatFull {
+		if buysCertificate {
 			// 1830/1889: the paring player buys the president certificate as
 			// part of par. This reuses buyShares so the escrow payment,
 			// presidency and auto-float machinery stay identical to a manual
@@ -1119,9 +1127,8 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 				"source":  company,
 			})
 			if !presidentBuy.Success {
-				// Undo the half-created corporation: no par should survive a
-				// failed president-certificate purchase.
-				gs.state.RemoveCompany(company)
+				// No par survives a failed president-certificate purchase.
+				gs.state = before
 				return game.NewResult(false, fmt.Sprintf("%s par aborted: %s", company, presidentBuy.Message), false)
 			}
 			presidentAssigned = true

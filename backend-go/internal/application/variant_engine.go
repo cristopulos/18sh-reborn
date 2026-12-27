@@ -336,6 +336,12 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		return fmt.Sprintf("%s: no share sales in the first stock round", rules.Variant)
 	}
 
+	// 1830 5.1: a share that came with a private company cannot be sold until
+	// somebody holds the president's certificate and the share has a value.
+	if rules.Market.IPOSeparate && comp.President == "" && !comp.Floated && gs.ipoSharesHeld(company) >= game.PresidentCertShares(comp.ShareSize) {
+		return fmt.Sprintf("%s has no president yet — its shares cannot be sold until the president's certificate is bought", company)
+	}
+
 	// 1830/1889: a president cannot sell below the president's certificate
 	// unless another solvent player holds the certificate and can take over.
 	if rules.Market.PresidentSaleNeedsSuccessor {

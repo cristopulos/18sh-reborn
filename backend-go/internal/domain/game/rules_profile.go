@@ -251,8 +251,8 @@ type FloatRules struct {
 	// corporation's president-certificate size instead of the raw Percent
 	// (18USA incremental: 2 shares).
 	FloatByCert bool `json:"floatByCert,omitempty"`
-	// LaunchNeedsPresidentCert requires a corporation's first purchase from
-	// its treasury to be at least the president certificate (1846 5.34).
+	// LaunchNeedsPresidentCert requires a corporation's first purchase of its
+	// unsold stock to be at least the president certificate (1830, 1846, 1889).
 	LaunchNeedsPresidentCert bool `json:"launchNeedsPresidentCert,omitempty"`
 	// LaunchBonusCompany names the ticker that receives its par price from
 	// the bank into its treasury when it launches (1846: IC, 5.35).
@@ -1092,9 +1092,10 @@ func Profile1830() RulesProfile {
 			ORSaleKeepsPresident:        ORSaleOperating,
 		},
 		Float: FloatRules{
-			Mode:           FloatFull,
-			Percent:        60,
-			AutoFloatOnBuy: true,
+			Mode:                     FloatFull,
+			Percent:                  60,
+			AutoFloatOnBuy:           true,
+			LaunchNeedsPresidentCert: true, // 5.2
 		},
 		Certs: CertRules{
 			Rule:                CertRuleTable,
@@ -1252,9 +1253,10 @@ func Profile1889() RulesProfile {
 			LiveOperatingOrder:          true,
 		},
 		Float: FloatRules{
-			Mode:           FloatFull,
-			Percent:        50, // 1889 float_percent 50 (1830 uses 60)
-			AutoFloatOnBuy: true,
+			Mode:                     FloatFull,
+			Percent:                  50, // 1889 float_percent 50 (1830 uses 60)
+			AutoFloatOnBuy:           true,
+			LaunchNeedsPresidentCert: true, // 7.2.1
 		},
 		Certs: CertRules{
 			Rule:                CertRuleTable,

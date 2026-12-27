@@ -366,6 +366,9 @@ func (t *tableReader) choices() []choice {
 		add(10, func() string { return t.buyPrivate() })
 		add(3, func() string { return t.playersPrivate() })
 		add(1, func() string { return t.companyTrade() })
+		if name == "1830" || name == "1889 Shikkoku" {
+			add(4, func() string { return t.freeShare() })
+		}
 		if started > 0 {
 			add(9, func() string { return "next OR" })
 		}
@@ -747,16 +750,25 @@ func (t *tableReader) add1862(add func(int, func() string)) {
 		}
 		return ""
 	})
+	if t.st.Round == game.RoundOR {
+		add(12, func() string { // the first train
+			c := t.pick(t.companies(func(c *entity.Company) bool { return c.Floated && c.Trainless && c.Done }))
+			if c == "" {
+				return ""
+			}
+			return c + " trainless"
+		})
+	}
 	add(3, func() string {
 		if c := any(); c != "" {
 			return c + " refinance" + t.exchangeChoices()
 		}
 		return ""
 	})
-	add(4, func() string {
+	add(8, func() string {
 		able := t.companies(func(c *entity.Company) bool { return c.Floated && !c.Receivership })
 		a, b := t.pick(able), t.pick(able)
-		if a == "" || a == b {
+		if a == "" || a == b || t.st.Round != game.RoundOR && t.r.Intn(6) > 0 {
 			return ""
 		}
 		cmd := fmt.Sprintf("merge %s + %s", a, b)
@@ -844,8 +856,8 @@ func (t *tableReader) start() string {
 			bid = max(0, spare) / 5 * 5
 		}
 		return fmt.Sprintf("%s par %d %s bid %d", company, par, player, bid)
-	case "1846":
-		if t.r.Intn(3) == 0 {
+	case "1846", "1830", "1889 Shikkoku":
+		if t.r.Intn(3) == 0 { // the president's certificate is bought next
 			return fmt.Sprintf("%s par %d", company, par)
 		}
 	}
@@ -891,11 +903,14 @@ func (t *tableReader) buy(fromCompany bool) string {
 		return ""
 	}
 	cmd := fmt.Sprintf("%s buys %d %s", buyer, count, company)
-	if t.v.name == "1846" && fromCompany && t.st.Companies[company].President == "" {
+	if t.v.name != "18USA" && fromCompany && comp.President == "" && t.r.Intn(8) > 0 {
 		cmd = fmt.Sprintf("%s buys 2 %s", buyer, company)
 	}
 	if t.r.Intn(12) == 0 {
-		cmd += fmt.Sprintf(" @%d", max(1, t.st.Companies[company].Value+t.r.Intn(21)-10))
+		cmd += fmt.Sprintf(" @%d", max(0, t.st.Companies[company].Value+t.r.Intn(21)-10))
+		if t.r.Intn(4) == 0 {
+			cmd = fmt.Sprintf("%s buys %d %s @0", buyer, count, company)
+		}
 	}
 	if fromCompany {
 		return cmd + " from " + company
@@ -926,7 +941,7 @@ func (t *tableReader) sell() string {
 			cmd += " flat"
 		}
 	case 1:
-		cmd += fmt.Sprintf(" @%d", max(1, t.st.Companies[company].Value+t.r.Intn(21)-10))
+		cmd += fmt.Sprintf(" @%d", t.r.Intn(4)*(t.st.Companies[company].Value+10)/3)
 	case 2:
 		cmd += fmt.Sprintf(" @%d total", 10+t.r.Intn(300))
 		if t.v.name == "1862" {
@@ -945,6 +960,9 @@ func (t *tableReader) buyPrivate() string {
 		return ""
 	}
 	who := t.player()
+	if id == "SCE" && t.r.Intn(4) == 0 { // nobody wants it
+		return who + " buy SCE 0"
+	}
 	switch t.r.Intn(7) {
 	case 0:
 		return "buy"
@@ -983,6 +1001,16 @@ func (t *tableReader) playersPrivate() string {
 		return ""
 	}
 	return fmt.Sprintf("%s buy %s %d", t.player(), id, 10*t.r.Intn(25))
+}
+
+// freeShare is a share that a private company brings: no money moves. It may
+// come before the president's certificate.
+func (t *tableReader) freeShare() string {
+	c := t.pick(t.companies(func(c *entity.Company) bool { return c.Par != 0 && t.held(c.Name, c.Name) > 0 }))
+	if c == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s buys %d %s @0 from %s", t.player(), t.few(2), c, c)
 }
 
 // companyTrade: a company trades shares, which 1830 and 1889 do not have.

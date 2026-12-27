@@ -13,6 +13,10 @@ func RevenueDecisionKey(company string) string { return revenueDecisionPrefix + 
 // the market.
 func TopReachedKey(company string) string { return topReachedPrefix + company }
 
+// RevenueDecisionUnknown follows the round in the mark of a corporation in a
+// save that does not tell whether it took its revenue decision.
+const RevenueDecisionUnknown = "?"
+
 const (
 	revenueDecisionPrefix = "revdecision|"
 	topReachedPrefix      = "top|"
@@ -48,31 +52,45 @@ func (s *State) migrateReviewedRules() {
 }
 
 // migrateRevenueDecisions finds in the log which corporations already took
-// their revenue decision this round, so that `done` does not move the price a
-// second time.
+// their revenue decision this round: `done` must not move the price a second
+// time, and a second decision is refused.
 func (s *State) migrateRevenueDecisions() {
-	if s.Round != RoundOR || !s.Rules().Market.DoneWithholds || s.hasMark(revenueDecisionPrefix) {
+	if s.Round != RoundOR || s.hasMark(revenueDecisionPrefix) {
 		return
 	}
 	logged := false // the log covers this round: `next OR` is its first entry
-	for _, entry := range s.Log {
+	for _, entry := range s.playedLog() {
 		if entry.Round != string(s.Round) || entry.RoundNumber != s.RoundNumber || entry.ORNumber != s.ORNumber {
 			continue
 		}
 		logged = true
 		command := CommandType(entry.Command)
-		if (command == CmdPayRevenue || command == CmdPayDividends) && s.Companies[entry.Actor] != nil {
+		if (command == CmdPayRevenue || command == CmdPayDividends || command == CmdHudson) && s.Companies[entry.Actor] != nil {
 			s.SaleBundles[RevenueDecisionKey(entry.Actor)] = s.SetToken()
 		}
 	}
-	if logged {
+	if logged || !s.Rules().Market.DoneWithholds {
 		return
 	}
 	for name, comp := range s.Companies { // unknown: leave the prices alone
 		if comp.Floated && !comp.Done {
-			s.SaleBundles[RevenueDecisionKey(name)] = s.SetToken()
+			s.SaleBundles[RevenueDecisionKey(name)] = s.SetToken() + RevenueDecisionUnknown
 		}
 	}
+}
+
+// playedLog is the log without undone commands. Earlier versions kept those,
+// with an entry for each undo after them.
+func (s *State) playedLog() []LogEntry {
+	var played []LogEntry
+	for _, entry := range s.Log {
+		if CommandType(entry.Command) != CmdUndo {
+			played = append(played, entry)
+		} else if len(played) > 0 {
+			played = played[:len(played)-1]
+		}
+	}
+	return played
 }
 
 // migrateBankSetBy: a bank that is not the 1846 preset for the players was

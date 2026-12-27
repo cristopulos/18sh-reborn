@@ -19,13 +19,13 @@ func (gs *GameService) is1846() bool { return gs.state.GameVariant == "1846" }
 // shares into the pool at one column left of its price (explicit @price
 // honoured), capped by player-held shares minus shares already in the pool.
 // The price does not move and the normal sale gates do not apply.
-func (gs *GameService) issueShares1846(comp *entity.Company, count, price int) *game.Result {
+func (gs *GameService) issueShares1846(comp *entity.Company, count, price int, priced bool) *game.Result {
 	company := comp.Name
 	ops := gs.rules().Ops()
 	if !ops.Valid() || comp.MarketPos == game.NotOnMarket {
 		return game.NewResult(false, fmt.Sprintf("%s is not on the stock market", company), false)
 	}
-	if price == 0 {
+	if !priced {
 		price = ops.Price(ops.Move(comp.MarketPos, game.MoveLeft, 1))
 		if price == 0 {
 			return game.NewResult(false, fmt.Sprintf(
@@ -58,7 +58,7 @@ func (gs *GameService) issueShares1846(comp *entity.Company, count, price int) *
 	return res
 }
 
-func (gs *GameService) redeemShares1846(comp *entity.Company, count, price int) *game.Result {
+func (gs *GameService) redeemShares1846(comp *entity.Company, count, price int, priced bool) *game.Result {
 	company := comp.Name
 	ops := gs.rules().Ops()
 	if !ops.Valid() || comp.MarketPos == game.NotOnMarket {
@@ -72,7 +72,7 @@ func (gs *GameService) redeemShares1846(comp *entity.Company, count, price int) 
 		return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the bank pool",
 			available, company, plural(available, "share", "shares")), false)
 	}
-	if price == 0 {
+	if !priced {
 		rightPos := ops.Move(comp.MarketPos, game.MoveRight, 1)
 		if rightPos == comp.MarketPos && comp.Value == 550 {
 			// 6.32: at $550 the column to the right costs $600.

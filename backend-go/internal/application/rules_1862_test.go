@@ -783,6 +783,7 @@ func Test1862SalesPriceMovement(t *testing.T) {
 	mustSucceed(t, tc, "ECR par 100 Alice")
 	mustSucceed(t, tc, "Bob buys 2 ECR @100")   // float
 	mustSucceed(t, tc, "Alice buys 2 ECR @100") // from the bank IPO (default after float)
+	mustSucceed(t, tc, "ECR trainless")         // it has a train now
 	state := tc.State()
 	ecr := state.Companies["ECR"]
 	if ecr.Value != 100 || ecr.MarketPos != idx1862(t, 100) || state.GetSharesHeld("ALICE", "ECR") != 5 {
@@ -1153,7 +1154,6 @@ func Test1862Bankrupt(t *testing.T) {
 	mustSucceed(t, tc, "WNR par 54 Alice")
 	mustSucceed(t, tc, "Bob buys 2 WNR @54")
 	mustSucceed(t, tc, "WNR value 40")
-	mustSucceed(t, tc, "WNR trainless")
 	mustSucceed(t, tc, "WNR cash +50")
 	state := tc.State()
 	aliceBefore := state.Players["ALICE"].Cash // 1000 - 162 = 838
@@ -1184,7 +1184,7 @@ func Test1862Bankrupt(t *testing.T) {
 	// The company can be parred again later.
 	mustSucceed(t, tc, "WNR par 54 Alice")
 	wnr = tc.State().Companies["WNR"]
-	if wnr == nil || wnr.Floated || wnr.Trainless || tc.State().GetSharesHeld("ALICE", "WNR") != 3 {
+	if wnr == nil || wnr.Floated || !wnr.Trainless || tc.State().GetSharesHeld("ALICE", "WNR") != 3 {
 		t.Errorf("re-par after bankruptcy failed: %+v", wnr)
 	}
 
@@ -1279,7 +1279,6 @@ func Test1862StateJSONFields(t *testing.T) {
 	tc := new1862(t, "Alice", "Bob", "Carol")
 	mustSucceed(t, tc, "ECR par 90 Alice")
 	mustSucceed(t, tc, "Bob buys 2 ECR @90") // float → tokens 3
-	mustSucceed(t, tc, "ECR trainless")
 	mustSucceed(t, tc, "ESR par 56 Bob unchartered")
 	mustSucceed(t, tc, "Carol buys 2 ESR") // Bob 3, Carol 2, ESR 5 → float
 	mustSucceed(t, tc, "Bob buys 2 ESR")   // Bob 5
@@ -1592,6 +1591,9 @@ func Test1862MergeCommand(t *testing.T) {
 	}
 	esrCashBefore := esr.Cash
 
+	mustSucceed(t, tc, "next OR")
+	mustSucceed(t, tc, "WNR trainless") // both have a train now
+	mustSucceed(t, tc, "ESR trainless")
 	res := mustSucceed(t, tc, "merge WNR + ESR")
 	if esr.Value != 191 || esr.MarketPos != idx1862(t, 191) {
 		t.Errorf("new price: want 191r, got %d at %v", esr.Value, esr.MarketPos)
@@ -1649,6 +1651,7 @@ func Test1862MergeCommand(t *testing.T) {
 	tc2 := new1862(t, "Alice", "Bob")
 	mustSucceed(t, tc2, "WNR par 100 Alice")
 	mustSucceed(t, tc2, "ESR par 100 Bob")
+	mustSucceed(t, tc2, "next OR")
 	mustRefuse(t, tc2, "merge WNR + ESR", "has not floated")
 	mustRefuse(t, tc2, "merge WNR + WNR", "cannot merge with itself")
 	mustRefuse(t, tc2, "merge NOPE + ESR", "not found")
@@ -1662,6 +1665,7 @@ func Test1862MergeCommand(t *testing.T) {
 	mustSucceed(t, tcUndo, "ESR par 100 Bob unchartered")
 	mustSucceed(t, tcUndo, "Alice buys 2 ESR")
 	mustSucceed(t, tcUndo, "ESR value 100")
+	mustSucceed(t, tcUndo, "next OR")
 	mustSucceed(t, tcUndo, "merge WNR + ESR")
 	if !sameTakeovers(tcUndo.State().Takeovers, game.Takeover{Company: "WNR", By: "ESR"}) {
 		t.Fatalf("merge takeover before undo: %v", tcUndo.State().Takeovers)
@@ -1683,6 +1687,9 @@ func Test1862MergeNorunAndLNER(t *testing.T) {
 		mustSucceed(t, tc, "ESR par 100 Bob unchartered")
 		mustSucceed(t, tc, "Alice buys 2 ESR") // Alice 5, ESR 5, floats
 		mustSucceed(t, tc, "ESR value 100")
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "WNR trainless") // both have a train now
+		mustSucceed(t, tc, "ESR trainless")
 		return tc
 	}
 	tc := buildPair(t)
@@ -1883,7 +1890,6 @@ func Test1862EndConditionsAndScores(t *testing.T) {
 	tc3 := new1862(t, "Alice", "Bob")
 	mustSucceed(t, tc3, "WNR par 100 Alice") // Alice 1000 − 300 = 700
 	mustSucceed(t, tc3, "WNR value 100")
-	mustSucceed(t, tc3, "WNR trainless")
 	mustSucceed(t, tc3, "end_game")
 	state := tc3.State()
 	// Alice: £700 cash + 3 shares × £50 (half of 100) = 850.
@@ -2133,6 +2139,9 @@ func Test1862AcquisitionEndsTurnWithoutWithhold(t *testing.T) {
 		mustSucceed(t, tc, "ESR par 100 Bob unchartered")
 		mustSucceed(t, tc, "Alice buys 2 ESR") // ESR floats
 		mustSucceed(t, tc, "ESR value 100")
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "WNR trainless") // both have a train now
+		mustSucceed(t, tc, "ESR trainless")
 		return tc
 	}
 	// 7.14: an acquisition ends the survivor's operating turn without a
@@ -2464,6 +2473,7 @@ func Test1862MergerAndRefinancePresidentHolderOrder(t *testing.T) {
 	mustSucceed(t, tc, "Alice buys 1 WNR") // Alice 6, WNR 4
 	mustSucceed(t, tc, "ESR value 100")
 	mustSucceed(t, tc, "WNR value 100")
+	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "merge WNR + ESR")
 	state := tc.State()
 	esr := state.Companies["ESR"]
