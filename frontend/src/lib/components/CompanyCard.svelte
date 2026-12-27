@@ -141,11 +141,11 @@
       {/if}
       {#if secureKnown}
         {#if company.secure}
-          <span class="meta-chip secure-chip is-secure" title="President holds at least 60% — protected from shorts">
+          <span class="meta-chip secure-chip is-secure" title="Nobody else can get more shares than the president, even by buying all that are for sale">
             <span class="chip-icon" aria-hidden="true">✓</span> Secured
           </span>
         {:else}
-          <span class="meta-chip secure-chip is-unsecured" title="President holds less than 60% — open to a short attack">
+          <span class="meta-chip secure-chip is-unsecured" title="Another player could still get more shares than the president">
             <span class="chip-icon" aria-hidden="true">⚠</span> Unsecured
           </span>
         {/if}

@@ -223,6 +223,29 @@ func (g *GridMarket) SnapDown(value int) (int, int) {
 	return bestPos, bestPrice
 }
 
+// SnapDownFrom resolves a printed value to the same price as SnapDown, for a
+// token that already stands on the market. Several cells can show that price:
+// the token goes to the nearest one, counted in rows plus columns from where it
+// stands, and to the higher one among equals. A token that already shows the
+// price stays.
+func (g *GridMarket) SnapDownFrom(value, from int) (int, int) {
+	bestPos, price := g.SnapDown(value)
+	fromRow, fromCol := GridCoords(from)
+	bestSteps := -1
+	for row, cells := range g.Rows {
+		for col, cell := range cells {
+			if cell.Value != price {
+				continue
+			}
+			steps := max(row-fromRow, fromRow-row) + max(col-fromCol, fromCol-col)
+			if bestSteps < 0 || steps < bestSteps {
+				bestPos, bestSteps = GridPos(row, col), steps
+			}
+		}
+	}
+	return bestPos, price
+}
+
 // Nearest resolves a printed value to the closest existing cell; ties go to the
 // cheaper cell, then to the earlier cell in row-major order.
 func (g *GridMarket) Nearest(value int) int {

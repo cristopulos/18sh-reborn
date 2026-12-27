@@ -29,8 +29,9 @@ func normalizeCompanyToken(token string) string {
 //
 // Rules, in order:
 //  1. exact case-insensitive match (canonical spelling, e.g. "B&O");
-//  2. exact normalized match ("bo" / "b&o" / "BO" → B&O);
-//  3. unique normalized prefix ("ny" → NYC when unique).
+//  2. another printed ticker of a company in play (1830: NNH → NYNH);
+//  3. exact normalized match ("bo" / "b&o" / "BO" → B&O);
+//  4. unique normalized prefix ("ny" → NYC when unique).
 //
 // Ambiguous normalized matches return ok=false with the sorted candidate list
 // so handlers can show the options. Player names are never involved here.
@@ -41,6 +42,9 @@ func (s *State) ResolveCompanyToken(token string) (name string, candidates []str
 	}
 	if _, exists := s.Companies[raw]; exists {
 		return raw, nil, true
+	}
+	if alias, ok := s.CompanyAlias(raw); ok && s.Companies[alias] != nil {
+		return alias, nil, true
 	}
 
 	needle := normalizeCompanyToken(raw)

@@ -166,12 +166,12 @@ func Test1830CertLimitExemptZones(t *testing.T) {
 	state := game.NewState("zones", "1830")
 	state.AddPlayer(entity.NewPlayer("ALICE", 10000))
 
-	// Normal cells: PRR R0C6 ($100), NYC R1C3 ($70), LV R2C4 ($70),
+	// Normal cells: PRR R0C6 ($100), NYC R1C3 ($70), B&M R2C4 ($70),
 	// CPR R1C4 ($76) → 1 + 6 + 6 + 2 = 15 certificates.
 	prr := newCompany(state, "PRR", game.GridPos(0, 6), 100)
 	prr.President = "ALICE"
 	newCompany(state, "NYC", game.GridPos(1, 3), 70)
-	newCompany(state, "LV", game.GridPos(2, 4), 70)
+	newCompany(state, "B&M", game.GridPos(2, 4), 70)
 	newCompany(state, "CPR", game.GridPos(1, 4), 76)
 	// Exempt cells: orange R4C0 ($32), brown R5C0 ($25), yellow R0C0 ($60).
 	co := newCompany(state, "C&O", game.GridPos(4, 0), 32)
@@ -183,7 +183,7 @@ func Test1830CertLimitExemptZones(t *testing.T) {
 
 	state.AddShares("ALICE", "PRR", 2)  // president cert: 1
 	state.AddShares("ALICE", "NYC", 6)  // 6
-	state.AddShares("ALICE", "LV", 6)   // 6
+	state.AddShares("ALICE", "B&M", 6)  // 6
 	state.AddShares("ALICE", "CPR", 2)  // 2
 	state.AddShares("ALICE", "C&O", 9)  // president cert: 8, orange → 0
 	state.AddShares("ALICE", "B&O", 9)  // president cert: 8, brown → 0
@@ -213,12 +213,12 @@ func Test1830CertLimitExemptZones(t *testing.T) {
 	}
 	st := tc.State()
 	// Alice already has PRR 2 shares (1 cert). Add 14 more counting certs
-	// across NYC (6) and LV (6) and CPR (2) → 15 total.
+	// across NYC (6) and B&M (6) and CPR (2) → 15 total.
 	newCompany(st, "NYC", game.GridPos(1, 3), 70)
-	newCompany(st, "LV", game.GridPos(2, 4), 70)
+	newCompany(st, "B&M", game.GridPos(2, 4), 70)
 	newCompany(st, "CPR", game.GridPos(1, 4), 76)
 	st.AddShares("ALICE", "NYC", 6)
-	st.AddShares("ALICE", "LV", 6)
+	st.AddShares("ALICE", "B&M", 6)
 	st.AddShares("ALICE", "CPR", 2)
 	// Plus exempt holdings: orange C&O 8 certs, brown B&O 8, yellow ERIE 8.
 	co2 := newCompany(st, "C&O", game.GridPos(4, 0), 32)
@@ -246,19 +246,19 @@ func Test1830CertLimitExemptZones(t *testing.T) {
 		t.Errorf("Alice cert count after buy: want 16, got %d", got)
 	}
 
-	// Buying 1 share of another normal company (IC) would be 17 → rejected.
-	ic := newCompany(tc.State(), "IC", game.GridPos(3, 4), 66)
-	ic.Par = 67
-	tc.State().AddShares("IC", "IC", 10)
-	res = tc.Service().Execute(mustParse(t, "Alice buys 1 IC @67 from IC"))
+	// Buying 1 share of another normal company (NYNH) would be 17 → rejected.
+	nynh := newCompany(tc.State(), "NYNH", game.GridPos(3, 4), 66)
+	nynh.Par = 67
+	tc.State().AddShares("NYNH", "NYNH", 10)
+	res = tc.Service().Execute(mustParse(t, "Alice buys 1 NYNH @67 from NYNH"))
 	if res.Success {
 		t.Fatal("buy beyond the corrected cert limit must be rejected")
 	}
 	if !strings.Contains(res.Message, "17") || !strings.Contains(res.Message, "limit 16") {
 		t.Errorf("rejection must report 17 and limit 16, got %q", res.Message)
 	}
-	if got := tc.State().GetSharesHeld("ALICE", "IC"); got != 0 {
-		t.Errorf("rejected IC buy must leave Alice with 0 IC, got %d", got)
+	if got := tc.State().GetSharesHeld("ALICE", "NYNH"); got != 0 {
+		t.Errorf("rejected NYNH buy must leave Alice with 0 NYNH, got %d", got)
 	}
 }
 

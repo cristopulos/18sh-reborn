@@ -203,6 +203,9 @@ func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) strin
 		}
 		return starter
 	case game.CmdBuyPrivate:
+		if result.PrivateResale {
+			return "" // done during somebody's turn, not a turn of its own
+		}
 		if starter := strings.ToUpper(getString(cmd.Params, "starter")); starter != "" {
 			return starter
 		}
@@ -247,6 +250,22 @@ func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *ga
 	gs.state.NextSRPlayer = next
 	gs.state.PriorityDeal = next
 	gs.state.SRPasses = 0
+}
+
+// sellFirstReminder is the line a pass or purchase gets when the player is over
+// a limit and had to sell first (1830 4.3, 1889 7.3). The table is the
+// authority, so the command is carried out all the same.
+func (gs *GameService) sellFirstReminder(cmd *game.Command) string {
+	key := map[game.CommandType]string{game.CmdPass: "player", game.CmdBuyShares: "buyer"}[cmd.Type]
+	if key == "" || gs.state.Round != game.RoundSR {
+		return ""
+	}
+	name := strings.ToUpper(getString(cmd.Params, key))
+	reasons := gs.state.MustSellFirst(name, gs.effectiveCertLimit())
+	if len(reasons) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s must sell first: %s", name, strings.Join(reasons, "; "))
 }
 
 // passTurn records a stock-round pass: the turn moves on, the priority deal

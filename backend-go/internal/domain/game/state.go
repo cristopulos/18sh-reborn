@@ -52,6 +52,9 @@ type State struct {
 	PlayerCount int            `json:"playerCount"`
 	CertLimit   int            `json:"certLimit"`
 	CertCounts  map[string]int `json:"certCounts,omitempty"`
+	// OverHolding lists per player the companies held above the ownership
+	// limit (1830, 1889: 60%), derived like CertCounts.
+	OverHolding map[string][]string `json:"overHolding,omitempty"`
 	// ClosedCorps counts corporations removed from the game (1846: the
 	// certificate limit is starting corporations minus closed ones).
 	ClosedCorps int `json:"closedCorps,omitempty"`
@@ -419,6 +422,12 @@ func (s *State) Migrate() {
 	s.RefreshRulesProfile()
 	s.RefreshCertLimit()
 	s.RefreshCertCounts()
+	// Older saves can carry a wrong flag. 1862 does not keep one.
+	if !s.Rules().Chartered.Enabled {
+		for name := range s.Companies {
+			s.UpdateSecurity(name)
+		}
+	}
 	// LoanState arrived later: always re-derive it on load so a legacy save
 	// (or one from before this field existed) gets a valid block — Rate floors
 	// at $5 and the pool is 70.
@@ -1042,6 +1051,13 @@ func (s *State) Clone() *State {
 		clone.CertCounts = make(map[string]int, len(s.CertCounts))
 		for name, count := range s.CertCounts {
 			clone.CertCounts[name] = count
+		}
+	}
+
+	if s.OverHolding != nil {
+		clone.OverHolding = make(map[string][]string, len(s.OverHolding))
+		for name, companies := range s.OverHolding {
+			clone.OverHolding[name] = append([]string(nil), companies...)
 		}
 	}
 

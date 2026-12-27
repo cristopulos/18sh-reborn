@@ -64,9 +64,10 @@ func TestPresidencyTransferByStrictMajority(t *testing.T) {
 	tc.Execute("PRR par 100")
 	tc.Execute("PRR float 0 10")
 
-	tc.Execute("Alice buys 5 PRR @100 from PRR") // president, 5/10 — ahead of every player
+	tc.Execute("Alice buys 5 PRR @100 from PRR")
 	tc.Execute("Bob buys 4 PRR @100 from PRR")
-	tc.Assert().President("PRR", "ALICE").Secure("PRR", true)
+	// Not secure: Bob can buy the last share and, after a short sale, another.
+	tc.Assert().President("PRR", "ALICE").Secure("PRR", false)
 
 	tc.SeasonCompany("PRR")
 	// 4 vs 4 after the sale: no strict majority → no transfer.

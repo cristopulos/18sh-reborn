@@ -6,9 +6,9 @@ import "sort"
 // 18USA presidency rules (Phase E2, scan U3/U6).
 //
 // Presidency transfers when another single player's holding strictly exceeds
-// the president's. Security is computed from the actual board position rather
-// than a fixed percentage (see UpdateSecurity): a president is only safe when
-// no single buyer could take the seat in a sellout.
+// the president's. Security is computed from the actual holdings rather than a
+// fixed percentage (see UpdateSecurity): a president is only safe when no
+// other player could buy enough shares to take the seat.
 
 // PresidentSecurePercent is retained as profile information (18USA documents a
 // 60% comfortable-majority guideline). Security itself is derived from
@@ -25,12 +25,14 @@ func PresidentCertShares(shareSize int) int {
 
 // UpdateSecurity recomputes the president-security flag for a company.
 //
-// A presidency is SECURE when no single buyer could take the seat in a
-// sellout: the president must hold strictly more shares than are still
-// buyable (the bank pool plus the company's own unsold stock, i.e.
-// GetAvailableShares) and strictly more than every other single player. The
-// percentage threshold is gone — a 20% president of a 1830 corporation is not
-// secure while most of the stock is still buyable, and a 60% president is.
+// A presidency is SECURE when no other player could hold more shares than the
+// president by buying everything that is for sale: the president holds at
+// least as many as the largest rival plus the buyable shares (the bank pool
+// and the company's own unsold stock). A tie keeps the seat. Shares that other
+// players might sell later are not counted.
+//
+// Where shares may be sold short every new short puts another share up for
+// sale, so those count too, up to the number one player may hold.
 //
 // Returns true when the flag changed.
 func (s *State) UpdateSecurity(company string) bool {
@@ -41,18 +43,20 @@ func (s *State) UpdateSecurity(company string) bool {
 	secure := false
 	if comp.President != "" {
 		held := s.GetSharesHeld(comp.President, company)
-		secure = held > 0 && held > s.GetAvailableShares(company)
-		if secure {
-			for name := range s.Players {
-				if name == comp.President {
-					continue
-				}
-				if s.GetSharesHeld(name, company) >= held {
-					secure = false
-					break
-				}
+		rival := 0
+		for name := range s.Players {
+			if name != comp.President {
+				rival = max(rival, s.GetSharesHeld(name, company))
 			}
 		}
+		reach := rival + s.GetAvailableShares(company)
+		if rules := s.Rules(); rules.ShortsEnabled && rules.Market.Active() && comp.ShareSize > 2 {
+			reach += max(0, comp.ShareSize-s.GetShortCount(company))
+			if limit := s.HoldingLimit(company); limit > 0 {
+				reach = min(reach, max(limit, rival))
+			}
+		}
+		secure = held > 0 && held >= reach
 	}
 	if comp.Secure == secure {
 		return false

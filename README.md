@@ -113,7 +113,7 @@ anything a player or a company does; the rest are global commands.
 | `remove NAME` | Remove a player | `remove Alice` |
 | `NAME par PRICE [SIZE] [PRES] [by STARTER]` | Open a company at par and issue its shares (market variants) | `PRR par 100 10 ALICE` |
 | `NAME float CASH [SIZE]` (`f`) | Create an 18Mex tracker company; in 1830, 1846, 1889 and 18USA only `float 0 [SIZE]`, before any share is sold | `PRR float 500` |
-| `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves | `PRR value 90` |
+| `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves there (1830, 1849, 1889: a token already showing that price stays, otherwise it goes to the nearest cell with it, counted in rows plus columns; the higher one if equal) | `PRR value 90` |
 | `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
 | `NAME done` (`end`) | Finish the company's actions in this operating round | `PRR done` |
 | `close NAME` | Close a company (1846: returns its treasury to the bank and removes its privates), or a private by its token (`close BO` is the private, `close B&O` the railroad) | `close B&O` |
@@ -168,6 +168,11 @@ start with `par` at 10 shares.
 - Sold shares always go to the bank pool. Unsold shares stay with the company
   after it floats, so buy them with `from <CO>`. In 1830 and 1889 they are the
   initial offering: they cost par, and after the float the bank gets the money.
+- In 1830 and 1889 only players buy and sell shares; a company as buyer or
+  seller is refused.
+- In an operating round a president may not sell so many shares that somebody
+  else becomes president: in 1889 of any company, in 1830 of the company that is
+  operating.
 - In 1830, 1846 and 1889 a president may sell below the two-share president
   certificate only if another player holds two shares and can take over.
 - In 1846 a corporation may issue its own shares for the value one column left
@@ -211,6 +216,7 @@ start with `par` at 10 shares.
 |---------|--------------|---------|
 | `buy [NAME] [PLAYER] [PRICE] [by STARTER]` or `PLAYER buy [NAME] [PRICE] [by STARTER]` | Record a player's private purchase (price defaults to face value) | `ALICE buy P14 5 by BOB` |
 | `CO buy PRIVATE PRICE` | A company buys a player's private (1830/1889: half to twice face; 1846: $1 to list price; 1849: 1–2× value) | `PRR buy SVN 40` |
+| `PLAYER buy PRIVATE PRICE` | In 1830, buy a private from another player at the agreed price | `BOB buy M&H 150` |
 | `closeprivates` (`closeprivs`) | Close every closable private; its income leaves the owner once | `closeprivates` |
 
 Private companies exist in 1830, 1846, 1889 Shikkoku, 18USA (P1–P30) and 1849
@@ -233,6 +239,11 @@ started the auction; without it the buyer counts as the starter.
   otherwise face value); 1849 is covered below. The tracker does not know phases: the
   table plays 1846 purchases in phases I–II, and 1830 and 1889 purchases in
   phases 3–4.
+- Only 1830 lets players sell privates to each other, for any price: in a stock
+  round other than the first, and in an operating round when the president of the
+  operating company sells one (to pay for a train). The buyer types it, the money
+  goes to the seller, and it does not use up a turn. In the other games only
+  companies buy privates from players.
 - In 1846 a Mail Contract owned by a corporation stays open on `closeprivates`.
 - Closing a private immediately takes its revenue off its owner's income once;
   income entered later is paid exactly as typed. `close BO` and `close MH`
@@ -380,7 +391,7 @@ companies named in the palette get their official colour.
 
 | Variant | Rules support | Sample companies |
 |---------|---------------|------------------|
-| **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit; companies buy players' privates for half to twice face (the BO private is not sellable). | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
+| **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit; companies buy players' privates for half to twice face (not the BO private), and players sell them to each other for any price after the first stock round. | PRR, NYC, CPR, B&O, C&O, ERIE, NYNH (`NNH` also works), B&M |
 | **1846** | Single-row market. Par $40–$150. Incremental capitalization; the two-share president certificate launches a company, and IC also gets its par price from the bank. 1846 dividend tiers and price movement. Only the president may sell before a company has operated; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. A company closes at $0. The first operating round runs in reverse price order. Certificate limits by the number of companies still in the game, launched or not. Open privates count toward the limit; companies buy players' privates for $1 to the list price (MS 60, Big 4 40; phases I–II by the table), and a corporate-owned Mail Contract stays open when privates close. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
 | **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players; companies buy players' privates for half to twice face (phases 3–4 by the table). A player-owned UTF stays open at ¥50 after privates close and cannot then be sold. | AR, IR, SR, KO, TR, KU, UR |
 | **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
@@ -420,10 +431,20 @@ Only players, corporations and the bank hold shares.
 - In every market variant except 1862 a player may hold at most 60% of a
   company (70% in a two-player 1846 game), except in orange and brown boxes. 1862 allows up to 100%; 18USA
   companies with 2 shares have no limit.
+- In 1830 and 1889 a player who is over the certificate limit or holds more than
+  60% of a company at the start of their stock-round turn must sell first. The
+  tracker does not refuse a `pass` or `buys` then, but says so in the result, and
+  the player list shows both cases in red.
+- A company shows "Secured" when no other player could get more shares than its
+  president, even by buying every share for sale. Shares other players might
+  sell later are not counted. In 18USA short sales put more shares up for sale,
+  so there the president needs 60% or has to be out of everybody's reach.
 - Open privates count toward the certificate limit in 1830, 1846, 1849 and 1889; in
   18USA and 1862 they do not (1862 has none).
   In 1830 and 1889, certificates of a company in a yellow, orange or brown box
   do not count toward the limit.
+- Older 1830 games may hold an IC or LV, which are not in the rulebook. They
+  still load and keep their colours.
 - Old 1889 company tickers (SAN, IYO, TAKA, TER, TKR, AWA, UWA) still map to
   the right colours, so older saves keep theirs.
 
@@ -659,6 +680,7 @@ the TUI's `undo`.
   separate towns. Blue borders are closed: track never crosses them. Upgrading
   a tile keeps stations and home stations on the city with the same
   connections; ERIE chooses either city of E11 by tapping it.
+- I1 and J2 are one red area, the Gulf: a route cannot run from one to the other.
 - **Best routes** covers trains 2 to D as the train rows fill. A 4 rusts the 2s,
   a 6 the 3s and a D the 4s. There are no route bonuses.
 - Player-set tile colours follow the phase: yellow with the 2, green with the 3

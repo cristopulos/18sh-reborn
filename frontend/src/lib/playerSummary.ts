@@ -38,6 +38,8 @@ export interface PlayerSummary {
   certCount: number;
   certLimit: number;
   overCertLimit: boolean;
+  /** Companies held above the ownership limit. */
+  overHolding: string[];
   /** Long positions only, in company order. */
   holdings: HoldingDisplay[];
   /** Market value of the long positions only (no short deduction). */
@@ -127,6 +129,7 @@ export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
       certCount,
       certLimit,
       overCertLimit: certLimit > 0 && certCount > certLimit,
+      overHolding: state.overHolding?.[name] ?? [],
       holdings,
       holdingsValue,
     });

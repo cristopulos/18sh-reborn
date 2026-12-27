@@ -365,6 +365,9 @@ type MarketOps struct {
 	// (merger/conversion price snapping). A price below every cell clamps to
 	// the cheapest cell.
 	SnapDown func(price int) (pos int, priceAtCell int)
+	// SnapDownFrom is SnapDown for a token standing at from: of several cells
+	// with that price it takes the nearest. Nil for single-row markets.
+	SnapDownFrom func(price, from int) (pos int, priceAtCell int)
 	// Nearest maps a printed price to the closest cell; ties go to the cheaper
 	// cell. Used by price-halving conversions.
 	Nearest func(price int) int
@@ -487,15 +490,16 @@ func (p RulesProfile) ParMenu() []int {
 
 func opsGrid(grid *GridMarket) MarketOps {
 	return MarketOps{
-		Layout:   grid.ID,
-		Price:    grid.Price,
-		Left:     grid.Left,
-		Right:    grid.Right,
-		Up:       grid.Up,
-		Down:     grid.Down,
-		SnapPar:  grid.SnapPar,
-		SnapDown: grid.SnapDown,
-		Nearest:  grid.Nearest,
+		Layout:       grid.ID,
+		Price:        grid.Price,
+		Left:         grid.Left,
+		Right:        grid.Right,
+		Up:           grid.Up,
+		Down:         grid.Down,
+		SnapPar:      grid.SnapPar,
+		SnapDown:     grid.SnapDown,
+		SnapDownFrom: grid.SnapDownFrom,
+		Nearest:      grid.Nearest,
 		Zones: func(pos int) CellZones {
 			return grid.CellAt(pos).Zones
 		},

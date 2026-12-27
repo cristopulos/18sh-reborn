@@ -82,6 +82,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 		if company == nil {
 			return game.NewResult(false, fmt.Sprintf("Private company %s not found", companyName), false)
 		}
+		if company.Owner != "" && gs.rules().PrivatePurchase.BetweenPlayers {
+			return gs.buyPlayersPrivate(company, params)
+		}
 		if company.Owner != "" {
 			return game.NewResult(false, fmt.Sprintf("%s is already owned by %s", company.Name, company.Owner), false)
 		}
@@ -158,6 +161,60 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	}
 	res := game.NewResult(true, msg, true)
 	res.Actor = buyer
+	return res
+}
+
+// buyPlayersPrivate moves a private from one player to another at the price they
+// agreed on (1830 3.1): in a stock round other than the first, or while the
+// seller raises money for a train of the operating railroad (6.6.3).
+func (gs *GameService) buyPlayersPrivate(private *game.PrivateCompany, params map[string]interface{}) *game.Result {
+	refuse := func(format string, args ...any) *game.Result {
+		return game.NewResult(false, fmt.Sprintf(format, args...), false)
+	}
+	seller := gs.state.Players[private.Owner]
+	name := strings.ToUpper(getString(params, "player"))
+	buyer := gs.state.Players[name]
+	_, hasPrice := params["price"]
+	price := getInt(params, "price")
+	active := gs.state.Companies[gs.state.ActiveCompany]
+	switch {
+	case private.Closed:
+		return refuse("%s is closed", private.Name)
+	case seller == nil || name == private.Owner || getString(params, "starter") != "":
+		return refuse("%s is already owned by %s", private.Name, private.Owner)
+	case buyer == nil:
+		return refuse("%s is owned by %s — to sell it to another player: <player> buy %s <price>", private.Name, private.Owner, private.Name)
+	case buyer.Bankrupt:
+		return refuse("%s is out of the game", name)
+	case gs.state.Round == game.RoundSR && gs.state.RoundNumber <= 1:
+		return refuse("%s is owned by %s — privates are not sold between players in the first stock round", private.Name, private.Owner)
+	case gs.state.Round != game.RoundSR && (active == nil || active.President != private.Owner):
+		return refuse("%s is owned by %s — in an operating round only the president of the operating railroad may sell privates to players", private.Name, private.Owner)
+	case !hasPrice:
+		return refuse("%s is owned by %s — type the agreed price: %s buy %s <price>", private.Name, private.Owner, name, private.Name)
+	case price < 0:
+		return refuse("The price for %s cannot be negative", private.Name)
+	case buyer.Cash < price:
+		return refuse("%s needs $%d for %s (has $%d)", name, price, private.Name, buyer.Cash)
+	}
+	if limit, count := gs.effectiveCertLimit(), gs.state.GetCertCount(name); limit > 0 && count+1 > limit {
+		return refuse("%s would hold %d certificates (currently %d, limit %d)", name, count+1, count, limit)
+	}
+
+	buyer.AdjustCash(-price)
+	seller.AdjustCash(price)
+	seller.Income = max(0, seller.Income-private.Revenue)
+	buyer.Income += private.Revenue
+	from := private.Owner
+	private.Owner = name
+	private.SoldFor = price
+
+	res := game.NewResult(true, fmt.Sprintf("%s buys %s from %s for $%d", name, private.Name, from, price), true)
+	res.Actor = name
+	res.PrivateResale = true
+	if private.Revenue > 0 {
+		res.Effects = append(res.Effects, fmt.Sprintf("%s income $%d → %s", private.Name, private.Revenue, name))
+	}
 	return res
 }
 

@@ -28,7 +28,7 @@ var randomVariants = []randomVariant{
 		name:     "1830",
 		cash:     map[int]int{2: 1200, 3: 800, 4: 600, 5: 480, 6: 400},
 		pars:     []int{100, 90, 82, 76, 71, 67},
-		corps:    []string{"PRR", "NYC", "C&O", "B&O", "IC", "CPR", "NYNH", "LV", "ERIE"},
+		corps:    []string{"PRR", "NYC", "CPR", "B&O", "C&O", "ERIE", "NYNH", "B&M"},
 		privates: []string{"SVN", "C&SL", "D&H", "M&H", "C&A", "B&O"},
 	},
 	{
@@ -359,6 +359,8 @@ func (t *tableReader) choices() []choice {
 		add(18, func() string { return t.sell() })
 		add(8, func() string { return t.player() + " pass" })
 		add(10, func() string { return t.buyPrivate() })
+		add(3, func() string { return t.playersPrivate() })
+		add(1, func() string { return t.companyTrade() })
 		if started > 0 {
 			add(9, func() string { return "next OR" })
 		}
@@ -416,6 +418,11 @@ func (t *tableReader) choices() []choice {
 		add(4, func() string { return t.revenue() })
 		add(3, func() string { return t.dividends() })
 		add(6, func() string { return t.companyPrivate() })
+		add(1, func() string { return t.playersPrivate() })
+		if name == "1830" || name == "1889 Shikkoku" {
+			add(1, func() string { return t.companyTrade() })
+			add(3, func() string { return t.sell() }) // money for a train
+		}
 		t.addOperating(add)
 	case game.RoundMA:
 		add(12, func() string { return t.nextRound() })
@@ -952,6 +959,38 @@ func (t *tableReader) buyPrivate() string {
 		return fmt.Sprintf("buy %s %s by %s", id, who, t.player())
 	}
 	return who + " buy " + id
+}
+
+// playersPrivate: a player buys a private from another player, which only the
+// 1830 rules allow.
+func (t *tableReader) playersPrivate() string {
+	if t.v.name != "1830" && t.r.Intn(6) > 0 {
+		return ""
+	}
+	var owned []string
+	for _, p := range t.st.Privates {
+		if _, ok := t.st.Players[p.Owner]; ok && !p.Closed {
+			owned = append(owned, privateName(p))
+		}
+	}
+	id := t.pick(owned)
+	if id == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s buy %s %d", t.player(), id, 10*t.r.Intn(25))
+}
+
+// companyTrade: a company trades shares, which 1830 and 1889 do not have.
+func (t *tableReader) companyTrade() string {
+	company := t.pick(t.companies(floated))
+	if t.v.name != "1830" && t.v.name != "1889 Shikkoku" || company == "" {
+		return ""
+	}
+	if t.r.Intn(2) == 0 {
+		return company + " sells 1 " + company
+	}
+	of := t.pick(t.companies(floated))
+	return fmt.Sprintf("%s buys 1 %s from %s", company, of, of)
 }
 
 // acquireRepay sometimes adds `repay N` to an acquisition.

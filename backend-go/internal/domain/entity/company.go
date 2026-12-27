@@ -14,7 +14,7 @@ type Company struct {
 	MarketPos   int    `json:"marketPos"`             // Index into the market row; NotOnMarket (-1) if not on the market
 	Par         int    `json:"par"`                   // IPO par price (0 = unset)
 	President   string `json:"president,omitempty"`   // President (player) of the corporation; "" = vacant
-	Secure      bool   `json:"secure,omitempty"`      // President holds ≥60% of the shares (U6)
+	Secure      bool   `json:"secure,omitempty"`      // No other player can get more shares than the president (see UpdateSecurity)
 	Loans       int    `json:"loans"`                 // Outstanding loans (18USA, $100 each)
 	InterestDue int    `json:"interestDue,omitempty"` // Interest owed for the current OR (set at OR start)
 	// TokensDue is the unpaid price of the station tokens a new 10-share 18USA
