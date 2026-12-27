@@ -45,7 +45,7 @@ func TestFullGame1830(t *testing.T) {
 		step{"BRUCE cash -25", 25, "won at $95: 600-95 = 505"},
 		step{"buy C&A ALEX", 160, "pays $25"},
 		step{"ALEX cash -52", 52, "won at $212: 600-40-212 = 348"},
-		step{"buy B&O DAVE", 220, "pays $30"},
+		step{"buy private B&O DAVE", 220, "pays $30"},
 		step{"DAVE cash -5", 5, "won at $225: 600-20-225 = 355"},
 		step{"buy M&H GERALD", 110, "pays $20: 600-110 = 490"},
 		// The BO private company brings the B&O president's certificate for free. Dave
@@ -787,7 +787,7 @@ func TestRule_1830BOPrivateCloses(t *testing.T) {
 		step{"player GERALD 1120", -1120, ""},
 		step{"player DAVE 1120", -1120, ""},
 		step{"buy SVN DAVE", 20, ""},
-		step{"buy B&O DAVE", 220, "Dave 880"},
+		step{"buy private B&O DAVE", 220, "Dave 880"},
 		step{"DAVE cash +200", -200, "the president's certificate is free"},
 		step{"B&O par 100 10 DAVE", 200, "Dave 880"},
 	)

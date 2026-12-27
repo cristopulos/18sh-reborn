@@ -251,9 +251,9 @@ start with `par` at 10 shares.
 
 | Command | What it does | Example |
 |---------|--------------|---------|
-| `buy [NAME] [PLAYER] [PRICE] [by STARTER]` or `PLAYER buy [NAME] [PRICE] [by STARTER]` | Record a player's private purchase (price defaults to face value) | `ALICE buy P14 5 by BOB` |
-| `CO buy PRIVATE PRICE` | A company buys a player's private (1830/1889: half to twice face; 1846: $1 to list price; 1849: 1–2× value) | `PRR buy SVN 40` |
-| `PLAYER buy PRIVATE PRICE` | In 1830, buy a private from another player at the agreed price | `BOB buy M&H 150` |
+| `buy [private] [NAME] [PLAYER] [PRICE] [by STARTER]` or `PLAYER buy[s] [private] [NAME] [PRICE] [by STARTER]` | Record a player's private purchase (price defaults to face value) | `ALICE buy P14 5 by BOB` |
+| `CO buy[s] [private] PRIVATE PRICE` | A company buys a player's private (1830/1889: half to twice face; 1846: $1 to list price; 1849: 1–2× value) | `PRR buy SVN 40` |
+| `PLAYER buy[s] [private] PRIVATE PRICE` | In 1830, buy a private from another player at the agreed price | `BOB buy M&H 150` |
 | `closeprivates` (`closeprivs`) | Close every closable private; its income leaves the owner once | `closeprivates` |
 
 A private can be typed by its token in any case, with or without `&` (`D&H`,
@@ -261,9 +261,12 @@ A private can be typed by its token in any case, with or without `&` (`D&H`,
 start of either (`moh`, `Delaware`). When several fit, the refusal lists them.
 
 `PLAYER buys PRIVATE [PRICE]` and `PLAYER sells PRIVATE to CO for PRICE` work as
-well. Where a private and a railroad share a name (1830 B&O, 1889 TR), `buy B&O`
-is the private and `buys B&O` a share; a line that leaves it open is refused with
-both forms.
+well, and in every form the optional word `private` right after `buy`/`buys`/
+`sell`/`sells` always means the private (`ALICE buys private B&O 220`), while
+`buy` and `buys` mean the same everywhere. A name shared with a railroad (1830
+B&O, 1889 TR, or a railroad started under a private's name) means shares when a
+count comes before it (`ALICE buys 1 B&O`), the private with `private`, and is
+otherwise refused with both lines.
 
 Private companies exist in 1830, 1846, 1889 Shikkoku, 18USA (P1–P30) and 1849
 (SCE, SIGI, CNM, SMS, RSA); 1862 has none. The private auction (1830) and the
@@ -278,7 +281,7 @@ started the auction; without it the buyer counts as the starter. In 1846 the
 draft leaves the turn and the priority deal with the first player whatever you
 type, so name the player in every `buy`.
 
-- `CO buy PRIVATE PRICE` transfers a player's private to a floated company with
+- `CO buy[s] [private] PRIVATE PRICE` transfers a player's private to a floated company with
   enough cash: the price moves to the seller, the private's revenue moves from
   the seller's income to the company's (never below 0), and the seller loses
   the certificate and its face value from the score. 1830 and 1889 allow half
@@ -521,7 +524,7 @@ Only players, corporations and the bank hold shares.
   its home city is blocked on the map, and the dashboard lists it under Rules.
   The certificate limit already assumes it is gone and stays the same. `undo`
   puts it back.
-- Record the private draft with `buy NAME PLAYER PRICE`. The first player still
+- Record the private draft with `buy [private] NAME PLAYER PRICE`. The first player still
   starts the stock round.
 - `close NAME` for a corporation that has a par closes it for good: the
   certificate limit falls and it cannot start again. Closing a company that is
@@ -571,8 +574,8 @@ Only players, corporations and the bank hold shares.
 | `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares (players only) from the company treasury or the pool | `Bob buys 2 AFG from AFG` |
 | `PLAYER sells n CO [@price]` | Sell shares after the company has finished its first operating turn (`done`, or the round has ended). In an operating round a sale may not change the president of the company that is operating | `Alice sells 2 AFG` |
 | `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `ATA revenue 100 dividend` |
-| `PLAYER buy PRIVATE [PRICE]` / `buy PRIVATE [PLAYER]` | Record a player's private purchase; a price records the auction result. If nobody wants the SCE, `buy SCE 0` records the smallest price, L.1 | `ALICE buy SCE 25` |
-| `CO buy PRIVATE PRICE` | Company buys a player's private for 1 to 2× its value (6H–12H; not RSA) | `ATA buy SCE 30` |
+| `PLAYER buy[s] [private] PRIVATE [PRICE]` / `buy [private] PRIVATE [PLAYER]` | Record a player's private purchase; a price records the auction result. If nobody wants the SCE, `buy SCE 0` records the smallest price, L.1 | `ALICE buy SCE 25` |
+| `CO buy[s] [private] PRIVATE PRICE` | Company buys a player's private for 1 to 2× its value (6H–12H; not RSA) | `ATA buy SCE 30` |
 | `CO buys token CO PRICE` | Record a station-token payment (tokens option, from 6H, once per turn) | `ATA buys token SFA 100` |
 | `CO issue n` / `CO redeem n` | From the second operating turn, once per turn: sell treasury shares to the pool or redeem one certificate | `ATA issue 2` |
 | `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H), only in the company's own operating turn; not both per turn; L.50 interest is due each turn before the bond, so repaying needs L.550 and `done` then charges the L.50 interest; closing a bonded company repays it from the treasury then the president's cash | `ATA loan 1` |

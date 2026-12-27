@@ -188,7 +188,7 @@ func TestFreeShareWithCamden(t *testing.T) {
 
 // 1830: the Baltimore & Ohio brings the president's certificate of the B&O.
 func TestFreePresidentCertificateWithBO(t *testing.T) {
-	svc, _ := playList(t, "1830", fourPoor("buy B&O A 220", "B&O par 100", "A buys 2 B&O @0 from B&O")...)
+	svc, _ := playList(t, "1830", fourPoor("buy private B&O A 220", "B&O par 100", "A buys 2 B&O @0 from B&O")...)
 	cashOf(t, svc, map[string]int{"A": 380, "B&O": 0})
 	if bo := svc.GetState().Companies["B&O"]; bo.President != "A" || bo.Par != 100 || bo.Value != 100 || bo.Floated {
 		t.Fatalf("B&O: president %q, par %d, value %d, floated %v", bo.President, bo.Par, bo.Value, bo.Floated)

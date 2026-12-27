@@ -362,7 +362,7 @@ func Test1889CertLimit(t *testing.T) {
 	tc.Assert().CertCount("ALICE", 1)
 
 	// Player-owned privates count as certificates.
-	tc.Execute("buy TR Alice")
+	tc.Execute("buy private TR Alice")
 	tc.Assert().CertCount("ALICE", 2)
 }
 

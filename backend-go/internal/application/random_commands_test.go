@@ -316,6 +316,27 @@ func privateName(p *game.PrivateCompany) string {
 	return p.Name
 }
 
+// sharedPrivate reports whether a private's name is also a railroad's, so the
+// random lines use the `private` keyword the way the rules now ask.
+func (t *tableReader) sharedPrivate(id string) bool {
+	name := id
+	if private, _, _ := game.FindPrivate(t.st.Privates, t.v.name, id); private != nil {
+		name = private.Name
+	}
+	if _, printed := game.PrintedCorporation(t.v.name, name); printed {
+		return true
+	}
+	if company, _, ok := t.st.ResolveCompanyToken(name); ok && company != "" {
+		return true
+	}
+	for company := range t.st.Companies {
+		if game.SameToken(company, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // freePrivate is a private that is still for sale.
 func (t *tableReader) freePrivate() string {
 	taken := map[string]bool{}
@@ -963,25 +984,29 @@ func (t *tableReader) buyPrivate() string {
 	if id == "SCE" && t.r.Intn(4) == 0 { // nobody wants it
 		return who + " buy SCE 0"
 	}
+	kw := ""
+	if t.sharedPrivate(id) {
+		kw = "private "
+	}
 	switch t.r.Intn(7) {
 	case 0:
 		return "buy"
 	case 1:
-		return "buy " + id + " " + who
+		return "buy " + kw + id + " " + who
 	case 2:
 		return who + " buy"
 	case 3:
-		cmd := fmt.Sprintf("%s buy %s %d", who, id, 20+5*t.r.Intn(30))
+		cmd := fmt.Sprintf("%s buy %s%s %d", who, kw, id, 20+5*t.r.Intn(30))
 		if t.r.Intn(2) == 0 {
 			cmd += " by " + t.player()
 		}
 		return cmd
 	case 4:
-		return who + " buy " + id + " by " + t.player()
+		return who + " buy " + kw + id + " by " + t.player()
 	case 5:
-		return fmt.Sprintf("buy %s %s by %s", id, who, t.player())
+		return fmt.Sprintf("buy %s%s %s by %s", kw, id, who, t.player())
 	}
-	return who + " buy " + id
+	return who + " buy " + kw + id
 }
 
 // playersPrivate: a player buys a private from another player, which only the
@@ -1000,7 +1025,11 @@ func (t *tableReader) playersPrivate() string {
 	if id == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s buy %s %d", t.player(), id, 10*t.r.Intn(25))
+	kw := ""
+	if t.sharedPrivate(id) {
+		kw = "private "
+	}
+	return fmt.Sprintf("%s buy %s%s %d", t.player(), kw, id, 10*t.r.Intn(25))
 }
 
 // freeShare is a share that a private company brings: no money moves. It may
@@ -1057,7 +1086,11 @@ func (t *tableReader) companyPrivate() string {
 	if price > t.cashOf(company) && t.r.Intn(6) > 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s buy %s %d", company, privateName(p), max(1, price))
+	kw := ""
+	if t.sharedPrivate(privateName(p)) {
+		kw = "private "
+	}
+	return fmt.Sprintf("%s buy %s%s %d", company, kw, privateName(p), max(1, price))
 }
 
 func (t *tableReader) revenue() string {

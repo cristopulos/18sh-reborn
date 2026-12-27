@@ -119,7 +119,7 @@ func (gs *GameService) readTrade(who, verb string, words []string) (trade typedT
 }
 
 // interpretTrade rewrites a purchase or sale of shares or of a private.
-func (gs *GameService) interpretTrade(who, verb string, words []string, plural bool) ([]string, string) {
+func (gs *GameService) interpretTrade(who, verb string, words []string, plural, privateWord bool) ([]string, string) {
 	trade, why := gs.readTrade(who, verb, words)
 	if why != "" {
 		return nil, why
@@ -127,6 +127,19 @@ func (gs *GameService) interpretTrade(who, verb string, words []string, plural b
 	trade.plural = plural
 	if trade.target == "" {
 		return nil, fmt.Sprintf("What does %s %s? Example: %s", orSomebody(trade.who), verb, gs.tradeExample(trade.who, verb, ""))
+	}
+	if privateWord {
+		private, candidates, _ := gs.private(trade.target)
+		switch {
+		case private != nil:
+			return gs.privateTrade(trade, private)
+		case len(candidates) > 1:
+			return nil, ambiguous(strings.ToUpper(trade.target), candidates).Message
+		case len(gs.privateRoster()) == 0:
+			return nil, fmt.Sprintf("Variant %q has no private companies", gs.state.GameVariant)
+		default:
+			return nil, unknownPrivate(trade.target, candidates, gs.privateRoster()).Message
+		}
 	}
 	private, asks, why := gs.tradesPrivate(trade)
 	switch {
@@ -146,30 +159,14 @@ func orSomebody(who string) string {
 }
 
 // tradesPrivate decides whether a trade is about a private or about shares.
-// The names decide; where a private and a railroad share one (1830 B&O, 1889
-// TR), the rest of the line does, and otherwise the line is refused.
+// A name that a railroad also has means shares when a count comes before it;
+// without the keyword or a count the line is refused and shows both forms.
 func (gs *GameService) tradesPrivate(trade typedTrade) (*game.PrivateCompany, bool, string) {
 	private, candidates, exact := gs.private(trade.target)
 	company, companies, _ := gs.state.ResolveCompanyToken(trade.target)
 	exactCompany := gs.exactCompany(trade.target)
 	printed := gs.printed(trade.target)
 	started := company != "" || len(companies) > 0
-	both := func() string {
-		name := private.Name
-		buyer := gs.traderExample(trade.who)
-		switch {
-		case !started && private.Owner != "":
-			return fmt.Sprintf("The private %s is owned by %s and the railroad %s has not started — start it with, for example: %s",
-				name, private.Owner, name, gs.usage("par", name, buyer))
-		case !started:
-			return fmt.Sprintf("%s is both a private and a railroad — for the private: %s buy %s %d — for shares, start the railroad first: %s",
-				name, buyer, name, private.FaceValue, gs.usage("par", name, buyer))
-		case private.Owner != "" && !gs.rules().PrivatePurchase.BetweenPlayers:
-			return fmt.Sprintf("The private %s is already owned by %s — for shares of the railroad: %s", name, private.Owner, gs.shareExample(buyer, "buy", name))
-		}
-		return fmt.Sprintf("%s is both a private and a railroad — for the private: %s buy %s %d — for shares: %s",
-			name, buyer, name, private.FaceValue, gs.shareExample(buyer, "buy", name))
-	}
 	switch {
 	case trade.verb == "short":
 		return nil, false, ""
@@ -177,6 +174,11 @@ func (gs *GameService) tradesPrivate(trade typedTrade) (*game.PrivateCompany, bo
 		return nil, false, ""
 	case exactCompany && !exact:
 		return nil, false, ""
+	case private != nil && (printed != "" || started):
+		if trade.count != "" {
+			return nil, false, "" // `ALICE buys 1 B&O`: a count before the name means shares
+		}
+		return nil, false, gs.sharedPrivateRefusal(trade, private)
 	case exact && !exactCompany && printed == "":
 		return private, true, ""
 	case !exact && !started && printed == "":
@@ -195,25 +197,41 @@ func (gs *GameService) tradesPrivate(trade typedTrade) (*game.PrivateCompany, bo
 		}
 		return nil, false, ambiguous(trade.target, append(candidates, companies...)).Message
 	}
+	// A shared name is handled above; a private that fits no railroad was
+	// returned above. This is the old private/railroad fallback, kept for the
+	// exact spelling of a company that is not also a private.
+	return nil, false, ""
+}
 
-	// One name for both.
-	n, _ := strconv.Atoi(trade.count)
-	sharesSource := trade.source != "" && !gs.isPlayer(trade.source)
-	switch {
-	case trade.verb == "sell":
-		return private, trade.to != "" && gs.isEntity(trade.to) && !gs.exactCompany(trade.to), ""
-	case gs.isPlayer(trade.source), trade.starter != "":
-		return private, true, ""
-	case private.Closed, n > 1, sharesSource, trade.atPrice && started:
-		return nil, false, ""
-	case !gs.isPlayer(trade.who) && gs.inPlay(trade.who):
-		return private, true, "" // a railroad buying a private
-	case started && (trade.plural || trade.count != "" && private.Owner != ""):
-		return nil, false, ""
-	case !trade.plural && trade.count == "" && private.Owner == "" && !trade.atPrice:
-		return private, true, ""
+// sharedPrivateRefusal refuses a private/railroad name that was typed without
+// `private` or a share count, and shows both working lines.
+func (gs *GameService) sharedPrivateRefusal(trade typedTrade, private *game.PrivateCompany) string {
+	name := private.Name
+	keyword := gs.privateKeyword(private)
+	price := private.FaceValue
+	if trade.price != "" {
+		if n, err := strconv.Atoi(trade.price); err == nil && n >= 0 {
+			price = n
+		}
 	}
-	return nil, false, both()
+	who := gs.traderExample(trade.who)
+	var privateLine, shareLine string
+	if trade.verb == "sell" {
+		to := trade.to
+		if to == "" || !gs.isEntity(to) {
+			to = another(gs.playerNames(), who, "BOB")
+		}
+		privateLine = fmt.Sprintf("%s sell %s%s to %s %d", who, keyword, name, strings.ToUpper(to), price)
+		shareLine = gs.shareExample(trade.who, "sell", name)
+	} else if trade.who == "" {
+		privateLine = fmt.Sprintf("buy %s%s %d", keyword, name, price)
+		shareLine = gs.shareExample("", "buy", name)
+	} else {
+		privateLine = fmt.Sprintf("%s buy %s%s %d", who, keyword, name, price)
+		shareLine = gs.shareExample(trade.who, trade.verb, name)
+	}
+	return fmt.Sprintf("%s is both a private and a railroad — for the private: %s — for shares: %s",
+		name, privateLine, shareLine)
 }
 
 // privateTrade rewrites a trade of a private to `BUYER buy PRIVATE PRICE`.
@@ -228,7 +246,7 @@ func (gs *GameService) privateTrade(trade typedTrade, private *game.PrivateCompa
 	}
 	who := strings.ToUpper(trade.who)
 	if n, err := strconv.Atoi(trade.count); err == nil && n != 1 || trade.count == "all" {
-		return nil, fmt.Sprintf("%s is a private company, there is only one — example: %s buy %s %d", private.Name, gs.traderExample(trade.who), private.Name, price)
+		return nil, fmt.Sprintf("%s is a private company, there is only one — example: %s buy %s%s %d", private.Name, gs.traderExample(trade.who), gs.privateKeyword(private), private.Name, price)
 	}
 	if trade.verb == "sell" {
 		buyer := trade.to
@@ -236,9 +254,9 @@ func (gs *GameService) privateTrade(trade typedTrade, private *game.PrivateCompa
 		case who != "" && private.Owner != who:
 			return nil, gs.privateOwnership(private)
 		case buyer == "" || !gs.isEntity(buyer):
-			return nil, fmt.Sprintf("Who buys %s? The buyer comes first — example: %s buy %s %d", private.Name, gs.companyExample(), private.Name, price)
+			return nil, fmt.Sprintf("Who buys %s? The buyer comes first — example: %s buy %s%s %d", private.Name, gs.companyExample(), gs.privateKeyword(private), private.Name, price)
 		case trade.price == "":
-			return nil, fmt.Sprintf("%s needs the agreed price — example: %s buy %s %d", private.Name, strings.ToUpper(buyer), private.Name, price)
+			return nil, fmt.Sprintf("%s needs the agreed price — example: %s buy %s%s %d", private.Name, strings.ToUpper(buyer), gs.privateKeyword(private), private.Name, price)
 		}
 		return []string{buyer, "buy", name, trade.price}, ""
 	}
@@ -261,7 +279,7 @@ func (gs *GameService) privateTrade(trade typedTrade, private *game.PrivateCompa
 
 func (gs *GameService) privateOwnership(private *game.PrivateCompany) string {
 	if private.Owner == "" {
-		return fmt.Sprintf("Nobody owns the private %s yet — example: %s buy %s %d", private.Name, gs.playerExample(), private.Name, private.FaceValue)
+		return fmt.Sprintf("Nobody owns the private %s yet — example: %s buy %s%s %d", private.Name, gs.playerExample(), gs.privateKeyword(private), private.Name, private.FaceValue)
 	}
 	return fmt.Sprintf("The private %s is owned by %s", private.Name, private.Owner)
 }
@@ -560,12 +578,12 @@ func (gs *GameService) companyExample() string {
 // exists.
 func (gs *GameService) tradeExample(who, verb, target string) string {
 	if private, _, _ := gs.private(target); target != "" && private != nil && !gs.inPlay(target) && verb == "buy" {
-		return fmt.Sprintf("%s buy %s %d", gs.traderExample(who), private.Name, private.FaceValue)
+		return fmt.Sprintf("%s buy %s%s %d", gs.traderExample(who), gs.privateKeyword(private), private.Name, private.FaceValue)
 	}
 	if target == "" && verb == "buy" && len(gs.companiesInPlay()) == 0 {
 		for _, private := range gs.privateRoster() {
 			if private.Owner == "" && !private.Closed {
-				return fmt.Sprintf("%s buy %s %d", gs.traderExample(who), private.Name, private.FaceValue)
+				return fmt.Sprintf("%s buy %s%s %d", gs.traderExample(who), gs.privateKeyword(private), private.Name, private.FaceValue)
 			}
 		}
 	}

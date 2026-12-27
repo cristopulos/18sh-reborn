@@ -160,6 +160,11 @@ func TestTypedBig4Private(t *testing.T) {
 		{"buy Big 4 ALICE", "ALICE", 800, 100},
 		{"ALICE buys Big 4", "ALICE", 800, 100},
 		{"ALICE buy Big 4 90", "ALICE", 810, 90},
+		{"ALICE buy private Big 4", "ALICE", 800, 100},
+		{"ALICE buys private Big 4", "ALICE", 800, 100},
+		{"buy private Big 4 ALICE", "ALICE", 800, 100},
+		{"buys private Big 4 ALICE", "ALICE", 800, 100},
+		{"ALICE buys private Big 4 90", "ALICE", 810, 90},
 	} {
 		t.Run(tc.line, func(t *testing.T) {
 			svc := typedGame(t, "1846", "player Alice 900", "player Bob 900")
@@ -231,35 +236,57 @@ func TestClosePrefixNamesPrivateAndRailroad(t *testing.T) {
 	}
 }
 
-// B&O is a private and a railroad in 1830, TR in 1889. `buy` stays the verb for
-// the private and `buys` the one for shares as long as both can be meant.
+// B&O is a private and a railroad in 1830, TR in 1889. With the keyword
+// `private` a line always means the private; a count before the name means
+// shares; anything else is refused and shows both working lines.
 func TestTypedNameOfPrivateAndRailroad(t *testing.T) {
 	svc := game1830(t)
-	reads(t, svc, "ALICE buy B&O 220", "ALICE buy B&O 220")
-	reads(t, svc, "ALICE buy B & O 220", "ALICE buy B&O 220")
-	refuses(t, svc, "ALICE buys B&O", "both a private and a railroad", "ALICE buy B&O 220", "B&O par ")
+	refuses(t, svc, "ALICE buy B&O 220", "both a private and a railroad", "ALICE buy private B&O 220", "ALICE buys 1 B&O")
+	refuses(t, svc, "ALICE buys B&O", "both a private and a railroad", "ALICE buy private B&O 220", "ALICE buys 1 B&O")
+	refuses(t, svc, "ALICE buy B & O 220", "ALICE buy private B&O 220", "ALICE buys 1 B&O")
+	reads(t, svc, "ALICE buy private B&O 220", "ALICE buy B&O 220")
+	reads(t, svc, "ALICE buys private B&O 220", "ALICE buy B&O 220")
+	reads(t, svc, "ALICE buy private B & O 220", "ALICE buy B&O 220")
+	reads(t, svc, "ALICE buy private B&O", "ALICE buy B&O")
+	reads(t, svc, "ALICE buys private B&O", "ALICE buy B&O")
 	refuses(t, svc, "ALICE buys 2 B&O", "B&O has not started")
 
 	svc = game1830(t, "B&O par 67 ALICE")
-	reads(t, svc, "BOB buy B&O", "BOB buy B&O")
-	reads(t, svc, "BOB buys B&O", "BOB buys 1 B&O")
+	refuses(t, svc, "BOB buy B&O", "both a private and a railroad", "BOB buy private B&O 220", "BOB buys 1 B&O")
+	refuses(t, svc, "BOB buys B&O", "both a private and a railroad", "BOB buy private B&O 220", "BOB buys 1 B&O")
+	refuses(t, svc, "BOB buy B&O from IPO", "both a private and a railroad", "BOB buy private B&O 220", "BOB buys 1 B&O")
+	reads(t, svc, "BOB buy 1 B&O", "BOB buys 1 B&O")
 	reads(t, svc, "BOB buy 2 B&O", "BOB buys 2 B&O")
-	reads(t, svc, "BOB buy B&O from IPO", "BOB buys 1 B&O from B&O")
-	refuses(t, svc, "BOB buy 1 B&O", "BOB buy B&O 220", "BOB buys 1 B&O")
+	reads(t, svc, "BOB buys 1 B&O", "BOB buys 1 B&O")
+	reads(t, svc, "BOB buys 1 B&O from the IPO", "BOB buys 1 B&O from B&O")
+	reads(t, svc, "BOB buy private B&O", "BOB buy B&O")
+	reads(t, svc, "BOB buys private B&O 200", "BOB buy B&O 200")
+	reads(t, svc, "BOB buy private BO 220", "BOB buy B&O 220")
 
-	svc = game1830(t, "B&O par 67 ALICE", "BOB buy B&O 220")
-	refuses(t, svc, "CAROL buy B&O", "CAROL buy B&O 220", "CAROL buys 1 B&O")
+	svc = game1830(t, "B&O par 67 ALICE", "BOB buy private B&O 220")
+	refuses(t, svc, "CAROL buy B&O", "both a private and a railroad", "CAROL buy private B&O 220", "CAROL buys 1 B&O")
+	refuses(t, svc, "CAROL buy B&O 250", "both a private and a railroad", "CAROL buy private B&O 250", "CAROL buys 1 B&O")
 	reads(t, svc, "CAROL buy 1 B&O", "CAROL buys 1 B&O")
-	reads(t, svc, "CAROL buy B&O 250", "CAROL buy B&O 250") // Bob sells it to Carol
+	reads(t, svc, "CAROL buy private B&O 250", "CAROL buy B&O 250") // Bob sells it to Carol
 
-	svc = typedGame(t, "1889 Shikkoku", "player Alice 420", "player Bob 420", "ALICE buy TR 20", "TR par 65 ALICE")
-	refuses(t, svc, "BOB buy TR", "already owned by ALICE", "BOB buys 1 TR")
-	reads(t, svc, "BOB buys TR", "BOB buys 1 TR")
-	reads(t, svc, "TR buy TR 20", "TR buy TR 20")
+	svc = typedGame(t, "1889 Shikkoku", "player Alice 420", "player Bob 420", "ALICE buy private TR 20", "TR par 65 ALICE")
+	refuses(t, svc, "BOB buy TR", "both a private and a railroad", "BOB buy private TR 20", "BOB buys 1 TR")
+	refuses(t, svc, "BOB buys TR", "both a private and a railroad", "BOB buy private TR 20", "BOB buys 1 TR")
+	reads(t, svc, "BOB buy 1 TR", "BOB buys 1 TR")
+	reads(t, svc, "BOB buy private TR 20", "BOB buy TR-PRIV 20")
+	reads(t, svc, "TR buy private TR 20", "TR buy TR-PRIV 20")
+	refuses(t, svc, "TR buy TR 20", "both a private and a railroad", "TR buy private TR 20", "TR buys 1 TR")
 
-	// A corporation that redeems its own shares, named like a private.
+	// TR-PRIV is the private's own ID, not any railroad's name or alias.
+	svc = typedGame(t, "1889 Shikkoku", "player Alice 420", "TR par 65 ALICE")
+	reads(t, svc, "ALICE buy TR-PRIV 20", "ALICE buy TR-PRIV 20")
+	reads(t, svc, "ALICE buys private TR-PRIV 20", "ALICE buy TR-PRIV 20")
+
+	// A railroad started under a private's name makes the name shared too.
 	svc = typedGame(t, "1846", "player Alice 600", "player Bob 600", "LSL par 112 BOB", "ALICE buys 2 LSL from LSL")
-	reads(t, svc, "LSL buy 1 LSL from the bank pool", "LSL buys 1 LSL from POOL")
+	refuses(t, svc, "ALICE buy LSL", "both a private and a railroad", "ALICE buy private LSL 40", "ALICE buys 1 LSL")
+	reads(t, svc, "ALICE buy private LSL", "ALICE buy LSL")
+	reads(t, svc, "LSL buys 1 LSL from the bank pool", "LSL buys 1 LSL from POOL")
 }
 
 func TestTypedPrivateTrades(t *testing.T) {
@@ -390,7 +417,11 @@ func TestPrivateNamesPerVariant(t *testing.T) {
 	for variant, typed := range names {
 		for name, want := range typed {
 			t.Run(variant+"/"+name, func(t *testing.T) {
-				svc := typedGame(t, variant, "player Alice 5000", "player Bob 5000", "player Carol 5000", "ALICE buy "+name+" 40")
+				line := "ALICE buy " + name + " 40"
+				if variant == "1830" && strings.EqualFold(name, "BO") {
+					line = "ALICE buy private " + name + " 40" // B&O is also the railroad's name
+				}
+				svc := typedGame(t, variant, "player Alice 5000", "player Bob 5000", "player Carol 5000", line)
 				for _, private := range svc.GetState().Privates {
 					if owned := private.Owner == "ALICE"; owned != (private.Name == want) {
 						t.Errorf("%q bought %s: owned = %v, want %s", name, private.Name, owned, want)
@@ -418,7 +449,7 @@ func TestPrivateNamesPerVariant(t *testing.T) {
 
 // `close` tells the railroad B&O from the private by the spelling, as before.
 func TestCloseByShortName(t *testing.T) {
-	setup := []string{"player Alice 900", "player Bob 900", "ALICE buy BO 220", "BOB buy MH 110", "B&O par 67 ALICE"}
+	setup := []string{"player Alice 900", "player Bob 900", "ALICE buy private BO 220", "BOB buy MH 110", "B&O par 67 ALICE"}
 	closed := func(svc *application.GameService) (names []string) {
 		for _, private := range svc.GetState().Privates {
 			if private.Closed {
