@@ -162,6 +162,7 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	if gs.rules().LastCertificate && cmd.Type != game.CmdUndo {
 		before1849 = gs.state.Clone()
 	}
+	topBefore := gs.state.EndgameTriggered
 	mustSell := gs.sellFirstReminder(cmd)
 	result := gs.executeCommand(cmd)
 	if mustSell != "" && result.Success && result.StateChanged {
@@ -178,6 +179,9 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	}
 	if result.Success && result.StateChanged && gs.rules().Chartered.Enabled && cmd.Type != game.CmdUndo {
 		gs.afterCommand1862(result)
+	}
+	if result.Success && result.StateChanged && gs.is1860() && cmd.Type != game.CmdUndo {
+		gs.afterCommand1860(cmd, topBefore, result)
 	}
 	if result.Success && result.StateChanged && cmd.Type != game.CmdUndo {
 		gs.state.ResortOperatingQueue()
@@ -308,6 +312,9 @@ var companyTokenParams = map[game.CommandType][]string{
 	game.CmdTrainless: {"company"},
 	game.CmdHudson:    {"company"},
 	game.CmdRefinance: {"company"},
+	// 1860 commands
+	game.CmdBuyTrain:     {"company", "from"},
+	game.CmdDiscardTrain: {"company"},
 }
 
 // mixedEntityTokenParams lists parameters that may name a player OR a
@@ -374,6 +381,15 @@ func (gs *GameService) resolveCompanyParams(cmd *game.Command) *game.Result {
 func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 	if res := gs.resolveCompanyParams(cmd); res != nil {
 		return res
+	}
+	if gs.is1860() {
+		return gs.execute1860(cmd)
+	}
+	if _, ok := cmd.Params["subsidy"]; ok {
+		return game.NewResult(false, "The subsidy keyword is only available in 1860", false)
+	}
+	if getBool(cmd.Params, "noroute") {
+		return game.NewResult(false, "The noroute keyword is only available in 1860", false)
 	}
 	switch cmd.Type {
 	case game.CmdInvalid:
@@ -503,6 +519,9 @@ func (gs *GameService) executeCommand(cmd *game.Command) *game.Result {
 		return gs.refinance1862(cmd.Params)
 	case game.CmdLNER:
 		return gs.lner1862(cmd.Params)
+	// 1860 engine commands
+	case game.CmdExchange, game.CmdBuyTrain, game.CmdDiscardTrain:
+		return game.NewResult(false, "This command is only available in 1860", false)
 	default:
 		return game.NewResult(false, "Unknown command", false)
 	}
@@ -1566,6 +1585,9 @@ func (gs *GameService) computeScores() map[string]int {
 				if gs.rules().Chartered.Enabled && comp.Trainless {
 					value = game.EffectivePrice1862(comp.Value, true)
 				}
+				if gs.is1860() {
+					value = gs.state.SalePrice1860(comp.Name)
+				}
 				// 1849 rules v6 14.2: each share of a corporation with an
 				// outstanding bond is worth L.100 less than the market value,
 				// to a minimum of L.0 per share.
@@ -2114,7 +2136,13 @@ func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 	if variant != gs.state.GameVariant {
 		gs.state.RemovedCorps = nil
 	}
+	was1860 := gs.is1860()
 	gs.state.GameVariant = variant
+	if was1860 != gs.is1860() {
+		// 1860 counts phases, layers and company credits its own way.
+		gs.state.Phase, gs.state.OpenLayer = "", 0
+		gs.state.CompanyCredits = gs.rules().Presets.CompanyCredits
+	}
 	gs.state.RefreshRulesProfile()
 	if currency := gs.rules().Currency; currency != "" {
 		gs.state.Currency = game.Currency(currency)

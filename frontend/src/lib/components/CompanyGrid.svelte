@@ -47,6 +47,8 @@
     <div class="dense-legend" aria-hidden="true">
       {#if variant === '1862'}
         <span class="sign-legend">C chartered · U unchartered · ● tokens · ½ no trains, half value</span>
+      {:else if variant === '1860'}
+        <span class="sign-legend">½ no trains, half value</span>
       {:else if variant === '1849' && cards.some((c) => c.company.eToken)}
         <span class="sign-legend">E E-token</span>
       {/if}

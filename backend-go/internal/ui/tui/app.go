@@ -755,6 +755,18 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]close[-] [yellow]RSA[-]                    Close a private; [aqua]close[-] [yellow]CORP[-] closes a company\n" +
 		"  [aqua]bankrupt[-] [yellow]CORP[-] / [yellow]PLAYER[-] [aqua]rescue[-]   President cash → company, company closes; rescue +$500 (−$750 score)\n" +
 		"       company at 0 closes; one that reached 377 ends after it operates; closed company restarts next SR\n\n" +
+		"[green]1860 ENGINE[-]\n" +
+		"  [aqua]buy[-] [yellow]PRIVATE PLAYER[-] [[yellow]PRICE[-]]   Auction: PRICE is value + bid (from £5); later: from the bank at its value\n" +
+		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PLAYER[-] [[aqua]bid[-] [yellow]N[-]]   Director's certificate, twice par; bid only in the auction (C&N, IOW)\n" +
+		"  [yellow]PLAYER[-] [aqua]buys[-] [yellow]1 CO[-] [aqua]from[-] [yellow]IPO|POOL[-]   One certificate a turn: IPO at par, pool at the price\n" +
+		"  [yellow]PLAYER[-] [aqua]sells[-] [yellow]n CO[-]            All shares of a company at once; half price without a train\n" +
+		"  [yellow]PLAYER[-] [aqua]exchange[-] [yellow]PRIVATE[-]         Private for its reserved share; no action. [yellow]PLAYER[-] [aqua]sells[-] [yellow]PRIVATE[-] = value − £30\n" +
+		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]N[-] [aqua]keep|dividend[-] [[aqua]subsidy[-] [yellow]N[-]]   subsidy = £10 per halt, always to the company\n" +
+		"  [yellow]NAME[-] [aqua]train[-] [yellow]2+1[-]               From the bank; [yellow]NAME[-] [aqua]train[-] [yellow]3+2 250[-] [aqua]from[-] [yellow]CO[-] = from a company\n" +
+		"  [yellow]NAME[-] [aqua]discard[-] [yellow]2+1[-]             Return a train over the limit at the start of the turn\n" +
+		"  [yellow]NAME[-] [aqua]done[-] [[aqua]noroute[-]]            No train = insolvent, unless it has no route; must buy when it can pay\n" +
+		"  [aqua]option[-] [yellow]fullvalue|anyorder|two7|notrainlimit|originallease|simplelease on|off[-]   Before the auction\n" +
+		"       phases, rust, limits, bankruptcy, Southern Railway, nationalisation and closures are automatic; C&N cash -60 pays terrain and bases\n\n" +
 		"[green]1862 ENGINE[-]\n" +
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT [[bid N] | unchartered][-]\n" +
 		"       chartered on a p cell with optional Parliament bid; unchartered on r/p cells\n" +

@@ -19,7 +19,7 @@ func main() {
 	)
 
 	flag.StringVar(&gameName, "game", "", "Game name (opens game selector if not provided)")
-	flag.StringVar(&gameVariant, "variant", "1846", "Game variant (1846, 18USA, 18Mex, 1849, 1862, 1830, '1889 Shikkoku')")
+	flag.StringVar(&gameVariant, "variant", "1846", "Game variant (1846, 18USA, 18Mex, 1849, 1860, 1862, 1830, '1889 Shikkoku')")
 	flag.IntVar(&wsPort, "ws", 8080, "WebSocket server port")
 	flag.StringVar(&webDir, "web", "../frontend/build", "Built frontend to serve")
 	flag.Parse()

@@ -728,7 +728,7 @@ func (p *argParser) parse(parts []string) *Command {
 			// decision: keep, dividend (div, d), halfdividend (half)
 			if len(parts) >= 4 {
 				decision := strings.ToLower(parts[3])
-				return &Command{
+				cmd := &Command{
 					Type: CmdPayRevenue,
 					Params: map[string]interface{}{
 						"company":  entity,
@@ -736,6 +736,11 @@ func (p *argParser) parse(parts []string) *Command {
 						"decision": decision,
 					},
 				}
+				// 1860: ... subsidy <n>, the credits for the halts visited.
+				if len(parts) >= 6 && strings.EqualFold(parts[4], "subsidy") {
+					cmd.Params["subsidy"] = p.num(parts[5])
+				}
+				return cmd
 			}
 		case "split":
 			if len(parts) >= 3 {
@@ -830,12 +835,53 @@ func (p *argParser) parse(parts []string) *Command {
 		case "done", "end":
 			// <company> done — the corporation finished its actions this OR.
 			// `end` is an unambiguous alias (the global `end_game`/`endgame`
-			// lives on the first token only).
-			return &Command{
+			// lives on the first token only). 1860 adds `noroute`: a company
+			// without a route does not become insolvent.
+			cmd := &Command{
 				Type: CmdCompanyDone,
 				Params: map[string]interface{}{
 					"company": entity,
 				},
+			}
+			if len(parts) >= 3 && strings.EqualFold(parts[2], "noroute") {
+				cmd.Params["noroute"] = true
+			}
+			return cmd
+		case "exchange":
+			// <player> exchange <private> — 1860: take the reserved share.
+			if len(parts) == 3 {
+				return &Command{
+					Type:   CmdExchange,
+					Params: map[string]interface{}{"player": entity, "private": parts[2]},
+				}
+			}
+		case "train":
+			// <company> train <type> [<price> from <company>] — 1860.
+			if len(parts) == 3 {
+				return &Command{
+					Type:   CmdBuyTrain,
+					Params: map[string]interface{}{"company": entity, "train": parts[2]},
+				}
+			}
+			if len(parts) == 6 && strings.EqualFold(parts[4], "from") {
+				return &Command{
+					Type: CmdBuyTrain,
+					Params: map[string]interface{}{
+						"company": entity, "train": parts[2], "price": p.num(parts[3]), "from": parts[5],
+					},
+				}
+			}
+			return &Command{
+				Type:   CmdInvalid,
+				Params: map[string]interface{}{"error": "use <CO> train <type> for a train of the bank, <CO> train <type> <price> from <CO> for another company's"},
+			}
+		case "discard":
+			// <company> discard <type> — 1860: return a train over the limit.
+			if len(parts) == 3 {
+				return &Command{
+					Type:   CmdDiscardTrain,
+					Params: map[string]interface{}{"company": entity, "train": parts[2]},
+				}
 			}
 		case "bankrupt":
 			// <company> bankrupt — 1862: auto-pay holders, wipe and restart.

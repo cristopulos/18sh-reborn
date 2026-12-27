@@ -24,6 +24,10 @@ const (
 const (
 	CompanyStatusRed        = "RED"
 	CompanyStatusLiquidated = "LIQUIDATED"
+	// 1860: a bankrupt company waits for a new director, a nationalised one no
+	// longer operates and keeps its price.
+	CompanyStatusBankrupt     = "BANKRUPT"
+	CompanyStatusNationalised = "NATIONALISED"
 )
 
 // LoanPoolSize returns the shared loan pool: 70 loans for every player count.

@@ -117,7 +117,7 @@ export interface CompanyFlag {
   title: string;
 }
 
-/** What is special about a 1849 or 1862 company. */
+/** What is special about a 1849, 1860 or 1862 company. */
 export function companyFlags(state: GameState | null, company: Company): CompanyFlag[] {
   const variant = state?.gameVariant ?? '';
   const out: CompanyFlag[] = [];
@@ -130,6 +130,26 @@ export function companyFlags(state: GameState | null, company: Company): Company
       add('last', `Last 20%: ${holder}`, `20%: ${holder}`, `The last 20% certificate is with ${holder}`);
     }
     if (company.eToken) add('etoken', 'E-token', 'E', 'Bought an E-token');
+  }
+  if (variant === '1860') {
+    if (company.status === 'BANKRUPT') {
+      add('restart', 'Bankrupt', 'Bankrupt', 'Bankrupt: all shares are back in the offering; it can start again at a new par');
+    }
+    if (company.status === 'NATIONALISED') {
+      add('receivership', 'Closed', 'Closed', 'Ceased to operate after nationalisation; its price stays');
+      return out;
+    }
+    if (company.receivership) {
+      add('receivership', 'Receivership', 'Receivership', 'No director: nobody holds two shares. It operates, but pays no dividends');
+    }
+    if (company.trains?.length) {
+      const trains = company.trains.join(' ');
+      add('trains', trains, trains, `Trains: ${trains}`);
+    } else if (company.insolvent) {
+      add('trainless', 'Insolvent: half value', '½ insolvent', 'No train: it leases one and keeps the revenue; its shares count at half price');
+    } else if (company.par) {
+      add('trainless', 'No trains: half value', '½', 'No trains: its shares sell and count at half price');
+    }
   }
   if (variant === '1862') {
     if (!company.par) {

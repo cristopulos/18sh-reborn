@@ -106,6 +106,7 @@ const NOISE = [
 	/ issued \d+ shares? to its treasury$/,
 	/ absorbed into .* and liquidated$/,
 	/ converts \d+→\d+ shares/,
+	/^on the map: /, // 1860: a reminder for whoever types the commands
 ];
 
 /** Games whose commands have their own wording below. */
@@ -173,6 +174,7 @@ function short(text: string, actor: string, currency: string, variant = ''): str
 		.replace(/ floats \(\d+% held\) — .*?treasury (\$\d+).*$/, ' floats with $1')
 		.replace(/^Player \S+ created with /, 'joins with ')
 		.replace(/^Company \S+ closed$/, 'closed')
+		.replace(/ \(without a route: undo .*\)$/, '') // 1860
 		.replace(/^\+\$/, 'treasury +$$')
 		.replace(/^Game over \(end_game\) — winner (.*) with /, 'Game over: $1 wins with ')
 		.replace(/\$-(\d)/g, '-$$$1')

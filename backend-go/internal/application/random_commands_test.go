@@ -46,6 +46,13 @@ var randomVariants = []randomVariant{
 		privates: []string{"SCE", "SIGI", "CNM", "SMS", "RSA"},
 	},
 	{
+		name:     "1860",
+		cash:     map[int]int{2: 1000, 3: 670, 4: 500},
+		pars:     []int{54, 58, 62, 68, 74, 82, 90, 100},
+		corps:    []string{"C&N", "IOW", "IWNJ", "FYN", "NGSTL", "BHI&R", "S&C", "VY&SC"},
+		privates: []string{"RYDE", "COWES", "YARMOUTH", "BRADING", "FISHBOURNE"},
+	},
+	{
 		name: "1862",
 		cash: map[int]int{2: 1200, 3: 800, 4: 600, 5: 480, 6: 400, 7: 345, 8: 300},
 		pars: []int{54, 58, 62, 68, 74, 82, 90, 100},
@@ -98,6 +105,9 @@ func newGenerator(v *randomVariant, seed int64) *generator {
 		for _, at := range g.r.Perm(len(v.corps))[:1+g.r.Intn(2)] {
 			g.setup = append(g.setup, "close "+v.corps[at])
 		}
+	}
+	if v.name == "1860" {
+		g.setup1860()
 	}
 	if v.name == "1849" {
 		order := g.r.Perm(len(v.corps))
@@ -351,6 +361,9 @@ func (t *tableReader) anyone() string {
 }
 
 func (t *tableReader) choices() []choice {
+	if t.v.name == "1860" {
+		return t.choices1860()
+	}
 	var list []choice
 	add := func(weight int, f func() string) { list = append(list, choice{weight, f}) }
 	name := t.v.name

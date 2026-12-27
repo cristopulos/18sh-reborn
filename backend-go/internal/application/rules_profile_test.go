@@ -10,7 +10,7 @@ import (
 
 // allVariants is the canonical variant list (the `variant` command universe).
 var allVariants = []string{
-	"1846", "18USA", "18Mex", "1849", "1862", "1830", "1889 Shikkoku",
+	"1846", "18USA", "18Mex", "1849", "1860", "1862", "1830", "1889 Shikkoku",
 }
 
 // TestRulesProfileRegistryCompleteness verifies every selectable variant
@@ -404,6 +404,7 @@ func TestRulesProfileSummaryFloatPercent(t *testing.T) {
 		"1830":          60,
 		"1846":          20,
 		"1849":          20,
+		"1860":          50,
 		"1862":          50,
 		"1889 Shikkoku": 50,
 		"18USA":         20,

@@ -473,6 +473,20 @@ type CharteredRules struct {
 	RefinanceBankMultiplier int `json:"refinanceBankMultiplier,omitempty"`
 }
 
+// IslandRules configures the 1860 module: the opening auction, company layers,
+// trains and phases, insolvency, receivership, bankruptcy and nationalisation.
+// Its printed tables are in grid_1860.go.
+type IslandRules struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// MinBid is the smallest auction bid.
+	MinBid int `json:"minBid,omitempty"`
+	// PrivateSaleFee is what the bank keeps when it buys a private back.
+	PrivateSaleFee int `json:"privateSaleFee,omitempty"`
+	// LeaseBase and LeasePerStation are the revenue of a leased train.
+	LeaseBase       int `json:"leaseBase,omitempty"`
+	LeasePerStation int `json:"leasePerStation,omitempty"`
+}
+
 // ---------------------------------------------------------------------------
 // Phases, options and 1849 modules
 // ---------------------------------------------------------------------------
@@ -540,6 +554,9 @@ type Presets struct {
 	StartingCash     map[int]int `json:"startingCash,omitempty"`
 	DefaultShareSize int         `json:"defaultShareSize,omitempty"`
 	ShareSizes       []int       `json:"shareSizes,omitempty"`
+	// CompanyCredits marks companies that use their own credits, which never
+	// come out of the bank (1860).
+	CompanyCredits bool `json:"companyCredits,omitempty"`
 }
 
 // BankFor returns the suggested bank size for a player count.
@@ -595,6 +612,8 @@ type RulesProfile struct {
 	// Chartered enables the 1862 chartered/unchartered corporation system
 	// and its corporate-action module (refinance, merger exchange, LNER).
 	Chartered CharteredRules `json:"chartered,omitempty"`
+	// Island enables the 1860 rules module.
+	Island IslandRules `json:"island,omitempty"`
 
 	LoansEnabled       bool `json:"loansEnabled"`
 	MAEnabled          bool `json:"maEnabled"`
@@ -918,6 +937,19 @@ var variantPalettes = map[string]map[string]CompanyColor{
 		"Y&N":  {"#3D4842", "#B06A5A"},
 		"W&F":  {"#4A8A5C", "#B8C59A"},
 		"WStI": {"#8A5A7A", "#E6D98A"},
+	},
+	"1860": {
+		"C&N":   {"#00BFFF", "#000000"},
+		"IOW":   {"#FF0000", "#FFFFFF"},
+		"IWNJ":  {"#000000", "#FFFFFF"},
+		"FYN":   {"#008000", "#FFFFFF"},
+		"NGSTL": {"#FFFF00", "#000000"},
+		"BHI&R": {"#8B008B", "#FFFFFF"},
+		"S&C":   {"#00008B", "#FFFFFF"},
+		"VY&SC": {"#9ACD32", "#000000"},
+		// Printed spellings as aliases of the tracker's tickers.
+		"NGStL": {"#FFFF00", "#000000"},
+		"VYSC":  {"#9ACD32", "#000000"},
 	},
 	"1830": {
 		"PRR":  {"#4A8A5C", "#3D3D3D"},
@@ -1474,6 +1506,78 @@ func Profile1862() RulesProfile {
 	})
 }
 
+// Profile1860 is 1860, Railways on the Isle of Wight: a two-tier zigzag market,
+// full capitalization in company credits once players hold 50%, companies that
+// open in four layers, trains and phases, insolvency, receivership, bankruptcy
+// and the nationalisation that ends the game.
+//
+// Source: docs/1860-rules-plan.md (third edition of the rulebook).
+func Profile1860() RulesProfile {
+	return withPalette(RulesProfile{
+		Variant: "1860",
+		Market: MarketRules{
+			Type:                  MarketLinear,
+			Layout:                "1860",
+			IPOSource:             IPOSourceTreasury,
+			DividendRule:          DividendRule1862,
+			WithholdSpaces:        1,
+			SaleMode:              SaleModePerShareDown,
+			SaleDropPerShare:      1,
+			PoolShareLimitPercent: 100,
+			NoRebuySameSR:         true,
+			NoHalfDividend:        true,
+			PlayersOnlyTrade:      true,
+			DoneWithholds:         true,
+			MinPar:                54,
+			MaxPar:                100,
+			ParPrices:             AllParPrices1860(),
+		},
+		Float: FloatRules{
+			Mode:           FloatFull,
+			Percent:        50,
+			ParMultiplier:  10,
+			AutoFloatOnBuy: true,
+		},
+		Certs: CertRules{
+			Rule:                CertRuleTable,
+			Table:               map[int]int{2: 32, 3: 21, 4: 16},
+			PrivatesCount:       true,
+			SellOverLimitFirst:  true,
+			PresidentCertShares: 2,
+		},
+		Presidency: PresidencyRules{
+			Rule:                PresidentRulePres20,
+			CertPercent:         20,
+			TransferRule:        "strict-exceed",
+			MaxOwnershipPercent: 100,
+		},
+		Island: IslandRules{
+			Enabled:         true,
+			MinBid:          5,
+			PrivateSaleFee:  30,
+			LeaseBase:       40,
+			LeasePerStation: 20,
+		},
+		GameOptions: map[string]OptionRule{
+			Option1860FullValue:     {},
+			Option1860AnyOrder:      {},
+			Option1860TwoSevens:     {},
+			Option1860NoTrainLimit:  {},
+			Option1860OriginalLease: {},
+			Option1860SimpleLease:   {},
+		},
+		EndgameTiming: "current_or",
+		Presets: Presets{
+			Bank:             10000,
+			StartingCash:     map[int]int{2: 1000, 3: 670, 4: 500},
+			DefaultShareSize: 10,
+			ShareSizes:       []int{10},
+			CompanyCredits:   true,
+		},
+		Currency: "£",
+	})
+}
+
 // withPalette attaches the variant's canonical color table.
 func withPalette(p RulesProfile) RulesProfile {
 	p.Colors = variantPalettes[p.Variant]
@@ -1490,6 +1594,7 @@ var rulesProfileRegistry = map[string]RulesProfile{
 	"18Mex":         profileTracker("18Mex"),
 	"1849":          Profile1849(),
 	"1862":          Profile1862(),
+	"1860":          Profile1860(),
 }
 
 // ProfileFor resolves the rules profile of a variant. Unknown variants get the

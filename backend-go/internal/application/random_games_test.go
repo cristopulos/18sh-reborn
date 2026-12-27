@@ -1,7 +1,7 @@
 package application_test
 
 // Random games: long games made of random commands, typed the way a player
-// types them, in 1830, 1846, 1849, 1862, 1889 Shikkoku and 18USA. After every
+// types them, in 1830, 1846, 1849, 1860, 1862, 1889 Shikkoku and 18USA. After every
 // command the test checks that
 //
 //   - shares add up, and every holder is a player, a company, the open market
@@ -444,6 +444,7 @@ func (r *randomRun) step(text string) []problem {
 	found = append(found, checkCompanies1846(r.view)...)
 	found = append(found, checkAnswer(cmd, res, before, r.view)...)
 	found = append(found, checkScores(r.view)...)
+	found = append(found, check1860(cmd, before, r.view)...)
 	if len(found) == 0 {
 		found = r.undoAndRepeat(cmd, text, tableBefore, tableAfter)
 	}
