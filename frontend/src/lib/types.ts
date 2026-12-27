@@ -255,6 +255,8 @@ export interface GameState {
   gameOver?: boolean;
   /** Final net worth per player name; only present when gameOver. Optional. */
   finalScores?: Record<string, number>;
+  /** What each player would score if the game ended now. Optional — old payloads omit it. */
+  netWorth?: Record<string, number>;
   /** True once the variant froze at the first game action. Optional — old payloads omit it. */
   variantLocked?: boolean;
   /** True once a corporation's price landed on an endgame cell. Optional. */

@@ -31,7 +31,7 @@ export interface PlayerSummary {
   cash: number;
   /** Share value net of short liability. */
   shareValue: number;
-  /** cash + shareValue − penalty — the number the ranking is built on. */
+  /** Net worth by the variant's final scoring, from the backend — the number the ranking is built on. */
   total: number;
   shorts: ShortDisplay[];
   shortLiability: number;
@@ -123,7 +123,7 @@ export function buildPlayerSummaries(state: GameState | null): PlayerSummary[] {
       player,
       cash: player.cash,
       shareValue,
-      total: player.cash + shareValue - (player.penalty ?? 0),
+      total: state.netWorth?.[name] ?? player.cash + shareValue - (player.penalty ?? 0),
       shorts,
       shortLiability,
       certCount,

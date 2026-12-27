@@ -189,6 +189,7 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 		// deal. Runs before the snapshot is pushed so undo reverts it.
 		gs.advanceSRPlayerAfterCommand(cmd, result)
 		gs.state.RefreshCertCounts()
+		gs.state.RefreshNetWorth()
 		// Single choke point for the derived loan block: every command that
 		// moves LoansTaken or the player count passes through here, so the
 		// broadcast snapshot can never go stale.
@@ -1540,69 +1541,6 @@ func (gs *GameService) moveMarketPrice(comp *entity.Company, spaces int) (string
 	return fmt.Sprintf("%s price $%d → $%d", comp.Name, old, comp.Value), true
 }
 
-// computeScores returns each player's net worth: cash + share value − short
-// liability + the face value of open privates (18USA privates are worth nothing,
-// §16). Company-held assets count for nothing.
-func (gs *GameService) computeScores() map[string]int {
-	scores := make(map[string]int, len(gs.state.Players))
-
-	bondRules := gs.rules().Bonds
-	for name, player := range gs.state.Players {
-		worth := player.Cash - player.Penalty
-		for _, share := range gs.state.Shares {
-			if share.Owner != name || share.Count <= 0 {
-				continue
-			}
-			if comp, ok := gs.state.Companies[share.Company]; ok {
-				value := comp.Value
-				// 1862: trainless corporations' shares count at half price.
-				if gs.rules().Chartered.Enabled && comp.Trainless {
-					value = game.EffectivePrice1862(comp.Value, true)
-				}
-				// 1849 rules v6 14.2: each share of a corporation with an
-				// outstanding bond is worth L.100 less than the market value,
-				// to a minimum of L.0 per share.
-				if bondRules.Enabled && comp.Loans > 0 && bondRules.LiabilityPerShare > 0 {
-					value -= comp.Loans * bondRules.LiabilityPerShare
-					if value < 0 {
-						value = 0
-					}
-				}
-				worth += share.Count * value
-			}
-		}
-		for _, short := range gs.state.Shorts {
-			if short.Owner != name || short.Count <= 0 {
-				continue
-			}
-			if comp, ok := gs.state.Companies[short.Company]; ok {
-				worth -= short.Count * comp.Value
-			}
-		}
-		for _, private := range gs.state.Privates {
-			// 1849 rules v6 section 13 scores only money and corporation
-			// stock: open privates do not count.
-			if private.Owner == name && !private.Closed && !gs.rules().MAEnabled && !gs.rules().LastCertificate {
-				// The 1846 minors (Michigan Southern, Big 4) score at their list
-				// price, recorded as Treasury (60 and 40), not the draft face
-				// value (140 and 100).
-				if private.Treasury > 0 {
-					worth += private.Treasury
-				} else {
-					worth += private.FaceValue
-				}
-			}
-		}
-		// 1849 rules v6 section 13: the L.750 rescue penalty lowers the total
-		// to a minimum of L.0.
-		if gs.rules().LastCertificate && worth < 0 {
-			worth = 0
-		}
-		scores[name] = worth
-	}
-	return scores
-}
-
 // endGame ends the game on command and freezes the command set (E6). The
 // automatic 8-train trigger is out of scope: the tracker has no trains.
 func (gs *GameService) endGame(params map[string]interface{}) *game.Result {
@@ -1619,7 +1557,7 @@ func (gs *GameService) endGame(params map[string]interface{}) *game.Result {
 // finishGame freezes the game, computes final scores and reports the winner.
 func (gs *GameService) finishGame(reason string) (string, []string) {
 	gs.state.GameOver = true
-	gs.state.FinalScores = gs.computeScores()
+	gs.state.FinalScores = gs.state.Worths()
 
 	names := make([]string, 0, len(gs.state.FinalScores))
 	for name := range gs.state.FinalScores {
@@ -1968,15 +1906,14 @@ func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result
 	// 1849: `close X` closes a private (RSA) or a company; it never deletes
 	// the record, so a closed company can start again later.
 	if gs.rules().Phases.Enabled {
-		if gs.state.GetPrivate(name) == nil {
-			if resolved, candidates, ok := gs.state.ResolveCompanyToken(name); ok {
-				name = resolved
-			} else if len(candidates) > 1 {
-				return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
-					name, strings.Join(candidates, ", ")), false)
-			}
+		private, company, refused := gs.closeTarget(name)
+		if refused != nil {
+			return refused
 		}
-		return gs.close1849(name)
+		if private != nil {
+			return gs.closePrivateResult(private.Name, private)
+		}
+		return gs.close1849(company)
 	}
 
 	// An exact corporation name wins (1830 `close B&O` closes the railroad);
@@ -1988,26 +1925,14 @@ func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result
 			return gs.removeAtSetup(printed)
 		}
 	}
-	if !companyExists {
-		if private, candidates, ok := gs.state.ResolvePrivateToken(name); ok {
-			return gs.closePrivateResult(name, private)
-		} else if len(candidates) > 1 {
-			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
-				name, strings.Join(candidates, ", ")), false)
-		}
+	private, company, refused := gs.closeTarget(name)
+	if refused != nil {
+		return refused
 	}
-	if !companyExists {
-		resolved, candidates, ok := gs.state.ResolveCompanyToken(name)
-		if !ok {
-			if len(candidates) > 1 {
-				return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
-					name, strings.Join(candidates, ", ")), false)
-			}
-			return game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
-		}
-		name = resolved
-		comp = gs.state.Companies[name]
+	if private != nil {
+		return gs.closePrivateResult(name, private)
 	}
+	name, comp = company, gs.state.Companies[company]
 
 	effects := gs.closeCorporation(comp)
 	res := game.NewResult(true, fmt.Sprintf("Company %s closed", name), true)

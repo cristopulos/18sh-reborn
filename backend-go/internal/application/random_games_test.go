@@ -300,8 +300,11 @@ func inOrder(table string) string {
 // execute types a command into a service. Commands change their parameters
 // while they run, so each call parses the text again.
 func execute(svc *application.GameService, text string) (res *game.Result, crash string) {
-	cmd, err := game.ParseCommand(text)
-	if err != nil || cmd == nil || cmd.Type == game.CmdInvalid {
+	cmd, refusal := svc.Parse(text)
+	if refusal != nil {
+		return refusal, ""
+	}
+	if cmd == nil || cmd.Type == game.CmdInvalid {
 		return game.NewResult(false, "not a command", false), ""
 	}
 	defer func() {
@@ -316,7 +319,7 @@ func execute(svc *application.GameService, text string) (res *game.Result, crash
 // only, the game goes on from the table before the command.
 func (r *randomRun) play(text string) *problem {
 	before, past, table, last := r.view, append([]string{}, r.past...), r.table, r.lastText
-	cmd, _ := game.ParseCommand(text)
+	cmd, _ := r.svc.Parse(text)
 	found := r.step(text)
 	r.last.known = ""
 	if r.last.changed {
@@ -367,12 +370,16 @@ func (r *randomRun) play(text string) *problem {
 
 func (r *randomRun) step(text string) []problem {
 	r.played++
-	cmd, _ := game.ParseCommand(text)
+	cmd, _ := r.svc.Parse(text)
 	r.last = outcome{kind: game.CmdInvalid}
 	if cmd != nil {
 		r.last.kind = cmd.Type
 	}
 	before, tableBefore := r.view, r.table
+	if misread := r.checkStrictReading(text); len(misread) > 0 {
+		return misread
+	}
+	misread := r.checkSlips(text)
 
 	res, crash := execute(r.svc, text)
 	if crash != "" {
@@ -394,6 +401,9 @@ func (r *randomRun) step(text string) []problem {
 		return r.playLoaded(text, res)
 	}
 	r.last.accepted, r.last.changed = true, true
+	if len(misread) > 0 {
+		return misread
+	}
 	if cmd.Type == game.CmdLoan || cmd.Type == game.CmdRepay {
 		// Entries of undone commands do no harm: a bond that is not there costs
 		// nothing, and an undone repayment is dropped with the next loan.

@@ -18,7 +18,8 @@ make run-ws
 ## Commands
 
 Entity form: `<entity> <action> <params>`; global commands are bare words.
-Run the TUI and press F1/`?` for the full list.
+Run the TUI and press F1/`?` for the full list. Common variants of these forms
+(`ALICE buy 2 PRR from IPO`, `pass ALICE`) are accepted where they mean one thing.
 
 - `player <name> <cash>` - Create player (short: `p`)
 - `<name> float <cash> [shareSize]` - Create/float a tracker company; market variants auto-float after `par` and the `float` command accepts only `cash 0`
@@ -77,7 +78,10 @@ Run the TUI and press F1/`?` for the full list.
 - `internal/testutil/` - test helpers
 
 `internal/domain/game/parser.go` is the command grammar reference; the TUI help
-text and this list must stay in sync with it.
+text and this list must stay in sync with it. `GameService.Parse`
+(`internal/application/typed_commands.go`, `typed_trades.go`) reads what people
+type: strict lines pass unchanged, unambiguous variants are rewritten to the
+strict grammar, and everything else is refused with an example.
 
 ## Tests
 

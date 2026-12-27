@@ -58,6 +58,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.RefreshLoanState()
 	s.GameOver = true
 	s.FinalScores = map[string]int{"ALICE": 8123, "BOB": 4567}
+	s.NetWorth = map[string]int{"ALICE": 8123, "BOB": 4567}
 	s.VariantLocked = true
 	s.EndgameTriggered = true
 	s.SaleBundles = map[string]string{"ALICE": "SR3", "BOB": "SR1"}
@@ -226,6 +227,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.OverHolding["ALICE"][0] = "ZZZ"
 	clone.Shorts[0].Count = -1
 	clone.FinalScores["ALICE"] = -1
+	clone.NetWorth["ALICE"] = -1
 	clone.ORQueue[0] = "mutated"
 	clone.LoanState.Brackets[0] = -1
 	clone.RulesProfile.Features[0] = "mutated"
@@ -259,6 +261,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 		original.OverHolding["ALICE"][0] != "PRR" ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||
+		original.NetWorth["ALICE"] != 8123 ||
 		original.ORQueue[0] != "PRR" ||
 		original.LoanState.Brackets[0] != 5 ||
 		original.RulesProfile.Features[0] != "market" ||

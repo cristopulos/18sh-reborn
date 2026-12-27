@@ -4,7 +4,6 @@
 package testutil
 
 import (
-	"strings"
 	"testing"
 
 	"18sh-backend/internal/application"
@@ -38,8 +37,11 @@ func NewContext(t *testing.T) *Context {
 // Execute parses and executes a command string.
 // Reports an error if the command fails.
 func (c *Context) Execute(cmdStr string) {
-	parts := splitCommand(cmdStr)
-	cmd := game.ParseCommandParts(parts)
+	cmd, refusal := c.service.Parse(cmdStr)
+	if refusal != nil {
+		c.t.Errorf("Command failed: %s - %s", cmdStr, refusal.Message)
+		return
+	}
 	if cmd == nil {
 		c.t.Errorf("Failed to parse command: %s", cmdStr)
 		return
@@ -56,8 +58,7 @@ func (c *Context) Execute(cmdStr string) {
 // ExecuteSilent parses and executes a command string without reporting errors.
 // Useful for setup commands where failure is expected.
 func (c *Context) ExecuteSilent(cmdStr string) bool {
-	parts := splitCommand(cmdStr)
-	cmd := game.ParseCommandParts(parts)
+	cmd, _ := c.service.Parse(cmdStr)
 	if cmd == nil {
 		return false
 	}
@@ -93,9 +94,4 @@ func (c *Context) State() *game.State {
 func (c *Context) Sync() *game.State {
 	c.state = c.service.GetState()
 	return c.state
-}
-
-// splitCommand splits a command string into parts, respecting spaces.
-func splitCommand(cmd string) []string {
-	return strings.Fields(cmd)
 }

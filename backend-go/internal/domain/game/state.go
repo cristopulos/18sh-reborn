@@ -3,6 +3,7 @@ package game
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -80,6 +81,9 @@ type State struct {
 	// Game end (E6).
 	GameOver    bool           `json:"gameOver"`
 	FinalScores map[string]int `json:"finalScores,omitempty"`
+	// NetWorth is what each player would score if the game ended now, derived
+	// like CertCounts (see Worths).
+	NetWorth map[string]int `json:"netWorth,omitempty"`
 	// Variant lock (F1): the variant freezes at the first game action so the
 	// ruleset cannot change under an in-progress game.
 	VariantLocked bool `json:"variantLocked"`
@@ -433,6 +437,7 @@ func (s *State) Migrate() {
 	s.RefreshRulesProfile()
 	s.RefreshCertLimit()
 	s.RefreshCertCounts()
+	s.RefreshNetWorth()
 	// Older saves can carry a wrong flag. 1862 does not keep one.
 	if !s.Rules().Chartered.Enabled {
 		for name := range s.Companies {
@@ -1071,6 +1076,8 @@ func (s *State) Clone() *State {
 		}
 	}
 
+	clone.NetWorth = maps.Clone(s.NetWorth)
+
 	if s.SaleBundles != nil {
 		clone.SaleBundles = make(map[string]string, len(s.SaleBundles))
 		for key, value := range s.SaleBundles {
@@ -1187,4 +1194,22 @@ func cloneMarketLayout(in *MarketLayout) *MarketLayout {
 		out.Rows[i] = append([]MarketCellPayload(nil), row...)
 	}
 	return out
+}
+
+// PlayerToMove is the player whose turn it is in a stock round, or "" when no
+// player is to move. Before the first action the priority deal starts.
+func (s *State) PlayerToMove() string {
+	if s.Round != RoundSR || s.GameOver {
+		return ""
+	}
+	if s.NextSRPlayer != "" {
+		return s.NextSRPlayer
+	}
+	if s.PriorityDeal != "" {
+		return s.PriorityDeal
+	}
+	if len(s.TurnOrder) > 0 {
+		return s.TurnOrder[0]
+	}
+	return ""
 }

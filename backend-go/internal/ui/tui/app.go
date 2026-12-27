@@ -8,6 +8,7 @@ import (
 	"18sh-backend/internal/infrastructure/serverboot"
 	"18sh-backend/internal/infrastructure/websocket"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ type App struct {
 	inputField  *tview.InputField
 	pages       *tview.Pages
 	mainLayout  *tview.Flex // Reference to main layout
+	topFlex     *tview.Flex // the player and company lists
+
+	shownActive string // company whose turn the list last scrolled to
+	revealRow   int    // company row to bring into view at the next draw, -1 = none
 
 	// Help overlay
 	helpView        *tview.TextView // scrollable help content (focused while shown)
@@ -348,14 +353,18 @@ func (a *App) setupUI() {
 			}
 		})
 
+	addScrolling(a.playerList, nil)
+	a.revealRow = -1
+	addScrolling(a.companyList, &a.revealRow)
+
 	// Layout: Top row with player and company lists side by side
-	topFlex := tview.NewFlex().
+	a.topFlex = tview.NewFlex().
 		AddItem(a.playerList, 0, 1, false).
 		AddItem(a.companyList, 0, 1, false)
 
 	// Layout: Main vertical layout
 	a.mainLayout = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(topFlex, 10, 0, false).
+		AddItem(a.topFlex, minListHeight, 0, false).
 		AddItem(a.messageLog, 0, 1, false).
 		AddItem(a.statusBar, 1, 0, false).
 		AddItem(a.inputField, 1, 0, true)
@@ -366,6 +375,13 @@ func (a *App) setupUI() {
 
 	// Global key bindings
 	a.app.SetInputCapture(a.handleGlobalKey)
+
+	// The lists take the height they need, whatever the terminal's size.
+	a.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		_, height := screen.Size()
+		a.fitLists(height)
+		return false
+	})
 }
 
 // handleGlobalKey is the application-level key filter: F1 toggles the help
@@ -391,6 +407,15 @@ func (a *App) handleGlobalKey(event *tcell.EventKey) *tcell.EventKey {
 		}
 	case tcell.KeyDown:
 		if !a.isHelpVisible() && !a.isCompanyPickerVisible() && a.navigateHistory(1) {
+			return nil
+		}
+	case tcell.KeyPgUp, tcell.KeyPgDn:
+		if page, _ := a.pages.GetFrontPage(); page == "main" {
+			if event.Key() == tcell.KeyPgUp {
+				a.scrollLists(-1)
+			} else {
+				a.scrollLists(1)
+			}
 			return nil
 		}
 	}
@@ -419,10 +444,10 @@ func (a *App) refreshData() {
 	row := 1
 	for _, player := range sortedPlayers {
 		a.playerList.SetCell(row, 0, tview.NewTableCell(player.Name))
-		a.playerList.SetCell(row, 1, tview.NewTableCell(fmt.Sprintf("$%d", player.Cash)))
+		a.playerList.SetCell(row, 1, tview.NewTableCell(money(state, player.Cash)))
 
 		if player.Income > 0 {
-			a.playerList.SetCell(row, 2, tview.NewTableCell(fmt.Sprintf("+$%d", player.Income)).SetTextColor(tcell.ColorGreen))
+			a.playerList.SetCell(row, 2, tview.NewTableCell("+"+money(state, player.Income)).SetTextColor(tcell.ColorGreen))
 		} else {
 			a.playerList.SetCell(row, 2, tview.NewTableCell("-"))
 		}
@@ -452,12 +477,17 @@ func (a *App) refreshData() {
 	a.companyList.SetCell(0, 4, tview.NewTableCell("SHARES").SetTextColor(tcell.ColorYellow).SetAttributes(tcell.AttrBold))
 
 	row = 1
-	for _, company := range state.Companies {
-		// Closed (merged-away/liquidated) shells stay in the state for the
-		// re-par flows but are not active companies — do not list them.
-		if company.Status == game.CompanyStatusLiquidated {
-			continue
-		}
+	names, operating := companiesInOrder(state)
+	title := " COMPANIES (by name) "
+	if operating {
+		title = " COMPANIES (operating order) "
+	}
+	a.companyList.SetTitle(title)
+	if i := slices.Index(names, state.ActiveCompany); state.ActiveCompany != a.shownActive {
+		a.shownActive, a.revealRow = state.ActiveCompany, i
+	}
+	for _, name := range names {
+		company := state.Companies[name]
 		nameCell := company.Name
 		if company.Done {
 			nameCell += " ✓"
@@ -465,11 +495,11 @@ func (a *App) refreshData() {
 		a.companyList.SetCell(row, 0, tview.NewTableCell(nameCell))
 		a.companyList.SetCell(row, 1, tview.NewTableCell(fmt.Sprintf("%d", company.ShareSize)))
 		if company.Value > 0 {
-			a.companyList.SetCell(row, 2, tview.NewTableCell(fmt.Sprintf("$%d", company.Value)))
+			a.companyList.SetCell(row, 2, tview.NewTableCell(money(state, company.Value)))
 		} else {
 			a.companyList.SetCell(row, 2, tview.NewTableCell("-"))
 		}
-		a.companyList.SetCell(row, 3, tview.NewTableCell(fmt.Sprintf("$%d", company.Cash)))
+		a.companyList.SetCell(row, 3, tview.NewTableCell(money(state, company.Cash)))
 
 		// Build shares string with company-held stock highlighted (IPO for
 		// the separate-IPO variants, treasury/self elsewhere).
@@ -511,25 +541,7 @@ func (a *App) refreshData() {
 	}
 
 	// Update status bar
-	bank := state.GetBankRemaining()
-	sharesMode := "SB:OFF"
-	if state.SharesToBank {
-		sharesMode = "SB:ON"
-	}
-	roundLabel := fmt.Sprintf("%s%d", state.Round, state.RoundNumber)
-	if state.Round == game.RoundOR && state.ORNumber > 0 {
-		roundLabel = fmt.Sprintf("%s%d.%d", state.Round, state.RoundNumber, state.ORNumber)
-	}
-	status := fmt.Sprintf(" %s | Bank: %s%d | %dP %dC | %s | WS: %d",
-		roundLabel,
-		state.Currency, bank,
-		len(state.Players), len(state.Companies),
-		sharesMode,
-		a.wsPort)
-	if state.ActiveCompany != "" {
-		status += fmt.Sprintf(" | Active: %s", state.ActiveCompany)
-	}
-	a.statusBar.SetText(status)
+	a.statusBar.SetText(statusText(state, a.wsPort))
 
 	// Broadcast state
 	if a.hub != nil {
@@ -554,8 +566,12 @@ func (a *App) handleCommand(input string) {
 
 	cmd := strings.ToLower(parts[0])
 
-	// Quick commands
-	switch cmd {
+	// Quick commands. `C buys 2 PRR` is about a player or company C.
+	quick := cmd
+	if len(parts) > 1 && a.service.Knows(parts[0]) {
+		quick = ""
+	}
+	switch quick {
 	case "exit":
 		a.appendMessage("Returning to game selector...", tcell.ColorYellow)
 		a.resetToGameSelector()
@@ -591,7 +607,11 @@ func (a *App) handleCommand(input string) {
 
 	// Build command. Parsing first keeps entity names that happen to match a
 	// verb intact: `<PAR> par 100` / `<F> float ...` still parse as commands.
-	command := game.ParseCommandParts(parts)
+	command, refusal := a.service.Parse(input)
+	if refusal != nil {
+		a.appendResult(refusal)
+		return
+	}
 	if command == nil {
 		// Bare `float [cash] [size]` / `par [price] [president]` opens the
 		// colored-company picker. The user may still type any custom name as
@@ -716,12 +736,15 @@ func (a *App) createHelpModal() tview.Primitive {
 		"       1846 draft: name the player; the turn does not move\n" +
 		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]    Company buys a player's private (1830/1889: half–2× face; 1846: $1–list; 1849: 1–2×)\n" +
 		"       phases not tracked (1846 I–II, 1830 and 1889 3–4); buyer must be floated with cash\n" +
+		"       names: token, printed name or their start, any case, & optional (D&H, dh, Delaware)\n" +
+		"       1830 B&O, 1889 TR: buy = the private, buys = a share of the railroad\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates; income leaves the owner once ([aqua]closeprivs[-])\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value; 1830/1889 IPO buys to par)\n" +
-		"  [yellow]NAME[-] [aqua]buys[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]     Buy shares ([aqua]b[-])\n" +
-		"  [yellow]NAME[-] [aqua]sells[-][[yellow]n[-]] [yellow]CORP[-][[yellow]@price[-]]    Sell shares ([aqua]s[-])\n" +
-		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-][[yellow]@price[-]]       Short shares (18USA/trackers)\n" +
-		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy unsold stock or pool (SRC = [yellow]CORP[-]/[aqua]BANK[-])\n" +
+		"  [yellow]NAME[-] [aqua]buys[-] [[yellow]n[-]] [yellow]CORP[-] [[yellow]@price[-]]   Buy shares ([aqua]buy[-], [aqua]b[-]): ALICE buys 2 PRR @67\n" +
+		"  [yellow]NAME[-] [aqua]sells[-] [[yellow]n[-]] [yellow]CORP[-] [[yellow]@price[-]]  Sell shares ([aqua]sell[-], [aqua]s[-])\n" +
+		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-] [[yellow]@price[-]]    Short shares (18USA/trackers)\n" +
+		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy unsold stock or pool (SRC = [yellow]CORP[-]/[aqua]IPO[-]/[aqua]treasury[-], or [aqua]BANK[-]/[aqua]POOL[-])\n" +
+		"       a price is per share; ALICE buys PRR 2 is refused: say buys 2 PRR, or buys 1 PRR @2\n" +
 		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A round)\n\n" +
 		"[green]REVENUE[-]\n" +
 		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
@@ -770,7 +793,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]next[-] [yellow]SR|OR[-]                   Stock round / operating round transition\n\n" +
 		"[green]GAME FLOW & SETTINGS[-]\n" +
 		"  [aqua]next[-] [yellow]SR|OR|MA[-]              Advance round (AR/draft retired — record results directly)\n" +
-		"  [yellow]PLAYER[-] [aqua]pass[-]              Pass in the stock round\n" +
+		"  [yellow]PLAYER[-] [aqua]pass[-]              Pass in the stock round (bare [aqua]pass[-] = whose turn it is; bare [aqua]done[-] = the active company)\n" +
 		"  [aqua]order[-] [yellow]P1 P2 ...[-]             Set stock-round rotation ([aqua]turnorder[-]; every player once)\n" +
 		"  [aqua]banksize[-] [yellow]AMOUNT[-]             Set bank size\n" +
 		"  [aqua]rounding[-] [yellow]default|up|1837[-]    Dividend rounding\n" +
@@ -780,6 +803,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]end_game[-]                   Finish game and score\n\n" +
 		"[green]NAVIGATION[-]\n" +
 		"  [yellow]↑[-]/[yellow]↓[-] arrow keys           Recall command history (last 50)\n" +
+		"  [yellow]PgUp[-]/[yellow]PgDn[-]                   Scroll the lists when rows are hidden\n" +
 		"  [yellow]F1[-] or [yellow]?[-] or [aqua]help[-]              Show/hide help\n" +
 		"  [yellow]ESC[-]                         Close help\n" +
 		"  [aqua]qr[-]                          QR code to open the game on a phone\n" +
