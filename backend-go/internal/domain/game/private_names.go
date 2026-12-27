@@ -66,6 +66,11 @@ const longNamePrefix = 3
 // Several matches return no private and the candidates' names.
 func FindPrivate(roster []*PrivateCompany, variant, typed string) (found *PrivateCompany, candidates []string, exact bool) {
 	raw := strings.ToUpper(strings.TrimSpace(typed))
+	// The bank and the pool are entities of their own. A private called
+	// "Bankrupt Railroad" must not swallow the typed name of the bank.
+	if raw == "BANK" || raw == PoolOwner {
+		return nil, nil, false
+	}
 	for _, private := range roster {
 		if private.Name == raw || private.ID != "" && private.ID == raw {
 			return private, nil, true
