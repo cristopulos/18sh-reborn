@@ -13,6 +13,7 @@ import (
 
 	"18sh-backend/internal/application"
 	"18sh-backend/internal/domain/game"
+	"18sh-backend/internal/domain/game/variants"
 )
 
 // meaning writes a command without the differences that carry no meaning.
@@ -89,7 +90,19 @@ func (r *randomRun) checkSlips(text string) []problem {
 func slipsOf(st *game.State, words []string, cmd *game.Command) []string {
 	params := args(cmd.Params)
 	line := func(parts ...string) string { return strings.Join(parts, " ") }
+	roster := st.Privates
+	if len(roster) == 0 {
+		roster = variants.GetPrivateCompaniesForPlayers(st.GameVariant, len(st.Players))
+	}
 	sharesName := func(name string) bool { // a railroad and a private in one
+		// A random game may also start a railroad under a private's name.
+		if private, _, _ := game.FindPrivate(roster, st.GameVariant, name); private != nil {
+			for company := range st.Companies {
+				if game.SameToken(name, company) {
+					return true
+				}
+			}
+		}
 		return st.GameVariant == "1830" && game.SameToken(name, "B&O") || st.GameVariant == "1889 Shikkoku" && strings.EqualFold(name, "TR")
 	}
 	switch cmd.Type {
