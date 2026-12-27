@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { bankRemaining, connectionStatus, gameState } from '../stores';
+  import { bankRemaining, bankUnlimited, connectionStatus, gameState } from '../stores';
   import { shownLoanState } from '../loanTrack';
   import { currentRoundLabel } from '../roundLabel';
   import { stageLabel, stageTitle } from '../rulesProfile';
@@ -58,7 +58,11 @@
     {#if $gameState}
       <div class="header-stats">
         <span class="hstat hstat-bank" title="Cash still in the bank">
-          Bank {currency}{$bankRemaining.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+          {#if $bankUnlimited}
+            Bank: unlimited
+          {:else}
+            Bank {currency}{$bankRemaining.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+          {/if}
         </span>
         {#if loanState}
           <span class="hstat hstat-loans loan-meter">
@@ -161,7 +165,7 @@
     padding: 0.2rem 0.7rem;
     border-radius: 4px;
     font-weight: 800;
-    font-size: 0.8rem;
+    font-size: max(0.8rem, var(--type-floor, 0px));
     letter-spacing: 2px;
     text-transform: uppercase;
   }
@@ -174,7 +178,7 @@
   }
 
   .hstat {
-    font-size: 0.8rem;
+    font-size: max(0.8rem, var(--type-floor, 0px));
     font-weight: 700;
     padding: 0.16rem 0.5rem;
     border-radius: 5px;
@@ -202,7 +206,7 @@
   }
 
   .loan-meter-label {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.7px;
     text-transform: uppercase;
@@ -217,14 +221,14 @@
   }
 
   .loan-meter-per {
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 700;
     opacity: 0.8;
   }
 
   .loan-meter-next {
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.7rem;
+    font-size: max(0.7rem, var(--type-floor, 0px));
     font-weight: 800;
     background: rgba(255, 255, 255, 0.16);
     padding: 0.04rem 0.28rem;
@@ -290,7 +294,7 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.85rem;
+    font-size: max(0.85rem, var(--type-floor, 0px));
     font-weight: 600;
     padding: 0.3rem 0.6rem;
     background: rgba(255, 255, 255, 0.1);

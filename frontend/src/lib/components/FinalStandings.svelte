@@ -1,5 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
+  import { playerInk } from '../companyColors';
   import type { FinalScoreRow } from '../playerSummary';
 
   /** The players zone once the game is over: best score first. */
@@ -13,7 +14,7 @@
   {#each rows as row, index (row.name)}
     <li class="final-row {index === 0 ? 'is-winner' : ''}">
       <span class="final-rank">{index === 0 ? '👑' : index + 1}</span>
-      <span class="final-name" style="color: {row.color};">
+      <span class="final-name" style="color: {playerInk(row.color)};">
         <span class="player-dot" style="background-color: {row.color};"></span>
         {row.name}
         {#if row.bankrupt}<span class="bankrupt-tag">bankrupt</span>{/if}
@@ -50,7 +51,7 @@
 
   .final-rank {
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.85rem;
+    font-size: max(0.85rem, var(--type-floor, 0px));
     font-weight: 800;
     color: #8a6d12;
     text-align: center;
@@ -89,7 +90,7 @@
   }
 
   .bankrupt-tag {
-    font-size: 0.55rem;
+    font-size: max(0.55rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.5px;
     text-transform: uppercase;

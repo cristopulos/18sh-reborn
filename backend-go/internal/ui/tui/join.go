@@ -42,8 +42,7 @@ func (a *App) showJoinModal() {
 		a.appendMessage("The web server is not running", tcell.ColorRed)
 		return
 	}
-	state := a.service.GetState()
-	info, err := a.hub.Join(state.GameName, state.GameVariant)
+	info, err := a.hub.Join(a.service.GetState().GameName)
 	if err != nil {
 		a.appendMessage("No QR code: "+err.Error(), tcell.ColorRed)
 		return

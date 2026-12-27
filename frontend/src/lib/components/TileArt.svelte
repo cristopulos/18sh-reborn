@@ -1,11 +1,10 @@
 <script lang="ts">
   import { SIDE, HALF, edgePoint, stopPoints, stopsOf } from '../board';
+  import type { CompanyColorEntry } from '../companyColors';
   import type { Tile } from '../types';
 
-  interface Station {
+  interface Station extends CompanyColorEntry {
     name: string;
-    background: string;
-    text: string;
     /** Reserved for a company that has not started yet. */
     faded?: boolean;
   }
@@ -113,6 +112,13 @@
         stroke={station?.faded ? station.background : '#20262d'}
         stroke-width={station?.faded ? 3 : 2}
       />
+      {#if station?.band && !station.faded}
+        <circle
+          class="band" cx={x} cy={y} r={radius - 2.2} stroke={station.band.color}
+          stroke-width={station.band.kind === 'double' ? 1 : 2.4}
+          stroke-dasharray={station.band.kind === 'striped' ? '3 3' : undefined}
+        />
+      {/if}
       {#if station}
         <text {x} y={y + (multi ? 3 : 4)} class="station" style={multi ? 'font-size:8.5px' : ''} fill={station.faded ? '#4a535d' : station.text}>{station.name}</text>
       {/if}
@@ -151,6 +157,7 @@
     pointer-events: none;
     user-select: none;
   }
+  .band { fill: none; pointer-events: none; }
   .station { font-size: 10.5px; }
   .value, .label {
     fill: #20262d;

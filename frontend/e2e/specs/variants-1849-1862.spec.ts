@@ -166,8 +166,8 @@ test.describe('1862', () => {
     await expect(card(page, 'ESR').locator('.flag-chip')).toHaveText(['Unchartered', '5 station tokens']);
     await expect(card(page, 'WVR').locator('.flag-chip')).toHaveText(['Receivership', 'Chartered', '3 station tokens']);
     await expect(card(page, 'WNR').locator('.flag-chip')).toHaveText(['Can start again']);
-    // Purple on navy is unreadable: the letters turn white.
-    await expect(card(page, 'ECR').locator('.company-name')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    // Purple on navy is unreadable: the letters keep their hue and turn light.
+    await expect(card(page, 'ECR').locator('.company-name')).toHaveCSS('color', 'rgb(220, 210, 220)');
     // Shares without trains count at 47, half of 95 rounded down.
     await expect(page.locator('.player-row', { hasText: 'ANNA' }).locator('.total-value')).toHaveText('£735');
     await expect(page.locator('.stage-badge')).toHaveCount(0);

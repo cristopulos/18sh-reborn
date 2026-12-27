@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { gameState } from '../stores';
+  import { connectionStatus, gameState } from '../stores';
+  import { companyDotStyle, resolveCompanyColors } from '../companyColors';
   import { currentRoundLabel } from '../roundLabel';
   import { stageLabel } from '../rulesProfile';
 
@@ -28,8 +29,10 @@
   let nextSRPlayer = $derived($gameState?.nextSRPlayer ?? '');
 
   let actingCompany = $derived($gameState?.activeCompany ?? '');
-  let actingCompanyColor = $derived(
-    actingCompany ? ($gameState?.companies?.[actingCompany]?.color ?? '#888888') : '#888888'
+  let actingDot = $derived(
+    companyDotStyle(
+      resolveCompanyColors($gameState?.gameVariant ?? '', actingCompany, $gameState?.companies?.[actingCompany])
+    )
   );
   let actingPresident = $derived(
     actingCompany ? ($gameState?.companies?.[actingCompany]?.president ?? '') : ''
@@ -45,19 +48,19 @@
         <span class="phone-actor">
           <span class="my-turn">Your turn</span>
           {#if $gameState?.round === 'OR'}
-            <span class="actor-dot" style="background-color: {actingCompanyColor};"></span>
+            <span class="actor-dot" style={actingDot}></span>
             <span class="actor-name">{actingCompany}</span>
           {/if}
         </span>
       {:else if actingCompany}
         <span class="phone-actor">
-          <span class="actor-dot" style="background-color: {actingCompanyColor};"></span>
+          <span class="actor-dot" style={actingDot}></span>
           <span class="actor-name">{actingCompany}</span>
           {#if actingPresident}<span class="actor-pres">{actingPresident}</span>{/if}
         </span>
       {:else if nextSRPlayer}
         <span class="phone-actor">
-          <span class="actor-label">Next SR</span>
+          <span class="actor-label">{$gameState?.round === 'SR' ? 'Turn:' : 'Next SR'}</span>
           <span class="actor-name">{nextSRPlayer}</span>
         </span>
       {/if}
@@ -68,6 +71,11 @@
       <button class="phone-me" id="ask-me" onclick={onAsk}>Who are you?</button>
     {/if}
   </div>
+  {#if $connectionStatus !== 'connected'}
+    <p class="phone-offline" role="status">
+      Offline, reconnecting… These figures may be old.
+    </p>
+  {/if}
   <div class="phone-jumps">
     <a href="#zone-players">Players</a>
     <a href="#zone-companies">Companies</a>
@@ -145,11 +153,9 @@
 
     .actor-label {
       flex-shrink: 0;
-      font-size: 0.6rem;
-      font-weight: 800;
-      letter-spacing: 0.8px;
-      text-transform: uppercase;
-      color: #b9c7d1;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #dce4ea;
     }
 
     .actor-dot {
@@ -215,6 +221,15 @@
       text-decoration: underline;
       text-underline-offset: 3px;
       cursor: pointer;
+    }
+
+    .phone-offline {
+      margin: 0;
+      padding: 0.4rem 0.7rem;
+      background: #c0392b;
+      color: #fff;
+      font-size: 0.9rem;
+      font-weight: 700;
     }
 
     .phone-jumps {

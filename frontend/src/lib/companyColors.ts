@@ -7,7 +7,17 @@
 export interface CompanyColorEntry {
   background: string;
   text: string;
+  /** Set for companies whose main color looks like another one's. */
+  band?: CompanyBand;
 }
+
+/** A band in the company's second color, as on the printed tokens. */
+export interface CompanyBand {
+  color: string;
+  kind: BandKind;
+}
+
+type BandKind = 'solid' | 'striped' | 'double';
 
 // 1846 (and others) - default game - softer palette
 const colors1846: Record<string, CompanyColorEntry> = {
@@ -300,8 +310,60 @@ function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
-/** Their printed letter colors are close to the background (purple on navy): use black or white. */
-const PLAIN_TEXT_VARIANTS = new Set(['1849', '1862']);
+/**
+ * Companies that share (nearly) the same main color. The colors stay as
+ * printed; each company in a group gets a differently drawn band in its
+ * second color, the color of its letters.
+ */
+const BANDS: Record<string, Record<string, BandKind>> = {
+  '1830': {
+    'B&O': 'solid', BO: 'solid', B_O: 'solid',
+    'C&O': 'striped', CO: 'striped', C_O: 'striped',
+  },
+  '1862': {
+    LH: 'solid', NS: 'striped',
+    NB: 'solid', NE: 'striped',
+    LE: 'striped', EUR: 'solid',
+    YN: 'solid', IB: 'striped',
+    ENR: 'solid', NGC: 'striped', EH: 'double',
+    WNR: 'solid', SVR: 'striped',
+  },
+  '18USA': { NYC: 'solid', NP: 'striped', NPR: 'striped' },
+  '18Mex': { IR: 'solid', SB: 'striped', SER: 'double' },
+};
+
+function mix(from: string, to: string, share: number): string {
+  const parts = (hex: string) => {
+    const digits = normalizeHex(hex).slice(1).replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3');
+    return [0, 2, 4].map((at) => parseInt(digits.slice(at, at + 2), 16));
+  };
+  const target = parts(to);
+  return `#${parts(from)
+    .map((c, i) => Math.round(c + (target[i] - c) * share).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+const READABLE = 4.5;
+/** Enough for black or white letters that cannot get any darker or lighter. */
+const ACCEPTABLE = 3.5;
+
+/**
+ * The text color itself when it can be read on the background, else the
+ * nearest shade of it that can: light letters get lighter, dark ones darker.
+ * Only when that does not help do they change sides.
+ */
+export function readableText(background: string, text: string): string {
+  const lighter = contrast(text, '#000000') > contrast(background, '#000000');
+  const [own, other] = lighter ? ['#FFFFFF', '#000000'] : ['#000000', '#FFFFFF'];
+  for (const end of [own, other]) {
+    for (let step = 0; step <= 20; step++) {
+      const shade = step === 0 ? text : mix(text, end, step / 20);
+      if (contrast(background, shade) >= READABLE) return shade;
+    }
+    if (contrast(background, end) >= ACCEPTABLE) return end;
+  }
+  return own;
+}
 
 /**
  * Resolve a company's display colors.
@@ -315,21 +377,48 @@ export function resolveCompanyColors(
   companyName: string,
   company?: CompanyColorInput | null
 ): CompanyColorEntry {
-  const fallback = getCompanyColor(variant, companyName) ?? defaultColors;
+  const printed = getCompanyColor(variant, companyName);
+  const fallback = printed ?? defaultColors;
   const rawBackground = company?.color;
   const rawText = company?.textColor;
   const hasBackground = isUsableHex(rawBackground);
   const background = hasBackground ? normalizeHex(rawBackground) : fallback.background;
-  const text = isUsableHex(rawText)
+  const second = isUsableHex(rawText)
     ? normalizeHex(rawText)
     : hasBackground
       ? contrastText(background)
       : fallback.text;
-  if (PLAIN_TEXT_VARIANTS.has(variant) && contrast(background, text) < 4.5) {
-    const plain = contrast(background, '#FFFFFF') >= contrast(background, '#1F1F1F') ? '#FFFFFF' : '#1F1F1F';
-    return { background, text: plain };
-  }
-  return { background, text };
+  const text = readableText(background, second);
+
+  const kind = BANDS[variant]?.[companyName.toUpperCase()];
+  // A color set by hand no longer looks like the other company's.
+  if (!kind || background.toLowerCase() !== printed?.background.toLowerCase()) return { background, text };
+  return { background, text, band: { kind, color: contrast(background, second) >= 2 ? second : text } };
+}
+
+/** Inline style of a chip, card or button in the company's colors. `--band` is the width to keep free. */
+export function companyStyle({ background, text, band }: CompanyColorEntry, width = 6): string {
+  const base = `background-color: ${background}; color: ${text};`;
+  if (!band) return base;
+  const third = width / 3;
+  const image = {
+    solid: `linear-gradient(${band.color}, ${band.color})`,
+    striped: `repeating-linear-gradient(180deg, ${band.color} 0 ${width / 2}px, transparent 0 ${width}px)`,
+    double: `linear-gradient(90deg, ${band.color} ${third}px, transparent 0 ${2 * third}px, ${band.color} 0)`,
+  }[band.kind];
+  return `${base} background-image: ${image}; background-size: ${width}px 100%; background-repeat: no-repeat; --band: ${width}px;`;
+}
+
+/** A player's color dark enough for their name on the light tables. */
+export function playerInk(color: string): string {
+  return readableText('#e4e8eb', isUsableHex(color) ? normalizeHex(color) : defaultColors.text);
+}
+
+/** Inline style of a small dot: two halves for a company with a band. */
+export function companyDotStyle({ background, band }: CompanyColorEntry): string {
+  return band
+    ? `background: linear-gradient(90deg, ${background} 50%, ${band.color} 50%);`
+    : `background-color: ${background};`;
 }
 
 /**

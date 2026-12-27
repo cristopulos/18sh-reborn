@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import { page } from '$app/state';
   import { backendOf } from '$lib/endpoint';
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
-  import { resolveCompanyColors } from '$lib/companyColors';
+  import { companyStyle, resolveCompanyColors } from '$lib/companyColors';
   import { SIDE, HALF, bonusesOf, candidates, center, edgePoint, edgeSide, homeStop, neighbor, parentOf, redAreas, areaOf, routeColors, segmentPath, stopsOf, tileOn, type Candidate } from '$lib/board';
   import TileArt from '$lib/components/TileArt.svelte';
   import RoutesPanel from '$lib/components/RoutesPanel.svelte';
@@ -31,6 +33,13 @@
   /** Who earns a bonus added next; '' for everyone. */
   let bonusFor = $state('');
   let picked = $state.raw<MapTurn | null>(null);
+  let showMissed = $state(false);
+
+  let mapEl = $state<HTMLDivElement | null>(null);
+  /** The one hex Tab stops at; the arrow keys move it. */
+  let cursor = $state('');
+  /** The game whose map has been scrolled to its starting place. */
+  let placedFor = '';
 
   /** The company whose best routes are drawn; '' when none has floated. */
   let routing = $state<string | null>(null);
@@ -47,6 +56,8 @@
     routes = null;
     board = null;
     open = null;
+    cursor = '';
+    placedFor = '';
     gameState.set(null);
     const connection = new GameWebSocketClient(host, port, wanted, (payload, message) => {
       error = message;
@@ -94,15 +105,112 @@
   let turn = $derived(missed.find((t) => picked && sameTurn(t, picked)) ?? activeTurn);
 
   let view = $derived.by(() => {
-    if (!def) return '0 0 1 1';
+    if (!def) return { box: '0 0 1 1', width: 1, height: 1 };
     const points = def.hexes.map((h) => center(h.coord, def!.pointy, def!.swapAxes));
     const [wide, high] = def.pointy ? [HALF, SIDE] : [SIDE, HALF];
     const left = Math.min(...points.map((p) => p.x)) - wide - 4;
     const top = Math.min(...points.map((p) => p.y)) - high - 4;
     const right = Math.max(...points.map((p) => p.x)) + wide + 4;
     const bottom = Math.max(...points.map((p) => p.y)) + high + 4;
-    return `${left} ${top} ${right - left} ${bottom - top}`;
+    return { box: `${left} ${top} ${right - left} ${bottom - top}`, width: right - left, height: bottom - top };
   });
+
+  // The window decides the scale, not the room a sheet leaves: a hex keeps its
+  // size and place when it is opened. Small screens scroll.
+  const HEADER = 64;
+  const NOTICES = 60;
+  let unvalued = $derived(def?.values && board ? redAreas(def).filter((h) => !board!.values[areaOf(h)]).length : 0);
+  let noticed = $derived(missed.length > 0 || unvalued > 0);
+  let scale = $derived.by(() => {
+    const [w, h] = [innerWidth.current ?? 1280, innerHeight.current ?? 800];
+    const smallest = w <= 900 ? 0.77 : Math.min(0.77, 560 / view.height);
+    return Math.max(smallest, Math.min(w / view.width, (h - HEADER - (noticed ? NOTICES : 0)) / view.height));
+  });
+
+  /** The hex to start at: the home or first station of the company that is operating. */
+  function startHex(): string {
+    const company = activeTurn?.company ?? (game?.round === 'OR' ? game.activeCompany : '') ?? '';
+    const station = Object.keys(board?.tokens ?? {}).find((at) => board!.tokens[at].includes(company));
+    const coord = (company && (def?.homes[company] ?? station?.split('/')[0])) || '';
+    if (coord) return coord;
+    const middle = def!.hexes
+      .map((h) => ({ coord: h.coord, at: center(h.coord, def!.pointy, def!.swapAxes) }))
+      .sort((a, b) => fromMiddle(a.at) - fromMiddle(b.at));
+    return middle[0]?.coord ?? '';
+  }
+
+  function fromMiddle(at: { x: number; y: number }): number {
+    const [left, top] = view.box.split(' ').map(Number);
+    return Math.hypot(at.x - left - view.width / 2, at.y - top - view.height / 2);
+  }
+
+  const hexEl = (coord: string) => mapEl?.querySelector<SVGGElement>(`[data-hex="${coord}"]`) ?? null;
+
+  $effect(() => {
+    if (!mapEl || !def || !board || !game || placedFor === gameName) return;
+    placedFor = gameName;
+    cursor = startHex();
+    tick().then(() => hexEl(cursor)?.scrollIntoView({ block: 'center', inline: 'center' }));
+  });
+
+  // Opening a hex shows its tiles below the map: keep the hex itself in view.
+  $effect(() => {
+    if (open) hexEl(open.hex.coord)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+
+  const ARROWS: Record<string, [number, number]> = {
+    ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+  };
+
+  function onHexKey(event: KeyboardEvent, hex: MapHex) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openHex(hex);
+      return;
+    }
+    const arrow = ARROWS[event.key];
+    if (!arrow || !def) return;
+    event.preventDefault();
+    const from = center(hex.coord, def.pointy, def.swapAxes);
+    let next = '';
+    let shortest = Infinity;
+    for (const other of def.hexes) {
+      const to = center(other.coord, def.pointy, def.swapAxes);
+      const along = (to.x - from.x) * arrow[0] + (to.y - from.y) * arrow[1];
+      const aside = Math.abs((to.x - from.x) * arrow[1]) + Math.abs((to.y - from.y) * arrow[0]);
+      if (along < 1 || aside > along * 1.8) continue;
+      if (along + aside * 1.5 < shortest) [next, shortest] = [other.coord, along + aside * 1.5];
+    }
+    if (!next) return;
+    cursor = next;
+    const el = hexEl(next);
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  /** What had the focus before a sheet opened. */
+  let before: HTMLElement | SVGElement | null = null;
+
+  /** Moves the focus into a sheet, and back when it closes. */
+  function sheetFocus(node: HTMLElement) {
+    before = document.activeElement as HTMLElement | null;
+    node.querySelector<HTMLElement>('section')?.focus({ preventScroll: true });
+    return {
+      destroy() {
+        if (node.contains(document.activeElement) || document.activeElement === document.body) {
+          before?.focus({ preventScroll: true });
+        }
+      },
+    };
+  }
+
+  function onEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    if (open) open = null;
+    else if (setup) setup = false;
+    else if (routing !== null) { routing = null; routes = null; }
+    else showMissed = false;
+  }
 
   let choices = $derived(def && board && open ? candidates(def, board, open.hex, open.base, showAll) : []);
   let lying = $derived(open ? board?.tiles[open.hex.coord] : undefined);
@@ -116,7 +224,7 @@
     client?.send(JSON.stringify({ type: 'map_edit', payload: edit }));
   }
 
-  const money = (value: number) => `${game?.currency ?? '¥'}${value.toLocaleString()}`;
+  const money = (value: number) => `${game?.currency ?? '$'}${value.toLocaleString()}`;
   let companies = $derived(
     Object.keys(def?.homes ?? {}).length
       ? Object.keys(def!.homes)
@@ -132,7 +240,6 @@
   let privates = $derived(
     Object.values(game?.privates ?? {}).filter((p) => p.owner === routing && !p.closed).map((p) => p.name)
   );
-  let unvalued = $derived(def?.values && board ? redAreas(def).filter((h) => !board!.values[areaOf(h)]).length : 0);
   let quakeReady = $derived.by(() => {
     if (!def?.quakeHex || !board?.newest) return false;
     const newest = def.trains.findIndex((t) => t.name === board!.newest);
@@ -220,6 +327,7 @@
     setup = false;
     bonusFor = '';
     sent = [];
+    cursor = hex.coord;
     open = { hex, base: board?.tiles[hex.coord], turn, wasEntered: turn?.entered ?? false };
   }
 
@@ -272,6 +380,7 @@
   const turnName = (t: MapTurn) => `${t.company} · OR ${t.round}.${t.or}`;
 </script>
 
+<svelte:window onkeydown={onEscape} />
 <svelte:head><title>{gameName} map</title></svelte:head>
 
 <div class="screen">
@@ -302,20 +411,33 @@
     {#if !online}<span class="offline">Offline, reconnecting…</span>{/if}
   </header>
 
-  {#if missed.length}
+  {#if missed.length || (unvalued && !setup)}
+    <div class="notices">
+    {#if missed.length}
     <div class="missed" data-testid="missed">
-      <span>No tile entered:</span>
-      {#each missed as t (turnName(t))}
-        <button
-          class:selected={picked && sameTurn(t, picked)}
-          onclick={() => (picked = picked && sameTurn(t, picked) ? null : t)}
-        >{turnName(t)}</button>
-      {/each}
+      {#if missed.length > 1}
+        <button aria-expanded={showMissed} onclick={() => (showMissed = !showMissed)}>
+          {missed.length} turns without a tile {showMissed ? '▴' : '▾'}
+        </button>
+      {:else}
+        <span>No tile entered:</span>
+      {/if}
+      {#if missed.length === 1 || showMissed}
+        {#each missed as t (turnName(t))}
+          <button
+            class:selected={picked && sameTurn(t, picked)}
+            onclick={() => {
+              picked = picked && sameTurn(t, picked) ? null : t;
+              showMissed = false;
+            }}
+          >{turnName(t)}</button>
+        {/each}
+      {/if}
     </div>
   {/if}
-  {#if unvalued && !setup}
-    <div class="missed">
+    {#if unvalued && !setup}
       <span>{unvalued} red {unvalued === 1 ? 'area has' : 'areas have'} no value yet. Enter them under Setup.</span>
+    {/if}
     </div>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -323,21 +445,27 @@
   {#if unsupported}
     <p class="note">This game has no map yet. 1889, 18USA, 1830, 1846, 1849 and 1862 have maps.</p>
   {:else if def && board}
-    <div class="map">
-      <svg viewBox={view} style={`min-width:${Math.round(Number(view.split(' ')[2]) * 0.77)}px`} role="group" aria-label="Map">
+    <div class="map" bind:this={mapEl}>
+      <svg
+        viewBox={view.box}
+        style={`width:${Math.round(view.width * scale)}px;height:${Math.round(view.height * scale)}px`}
+        role="group"
+        aria-label="Map. Arrow keys move between hexes, Enter opens one."
+      >
         {#each def.hexes as hex (hex.coord)}
           {@const at = center(hex.coord, def.pointy, def.swapAxes)}
           {@const placed = board.tiles[hex.coord]}
           {@const tile = tileOn(def, hex, placed, board.values)}
           {@const ew = hex.ew ?? tile.ew ?? 0}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
           <g
             transform={`translate(${at.x} ${at.y})`}
             role="button"
-            tabindex="-1"
+            tabindex={hex.coord === cursor ? 0 : -1}
+            data-hex={hex.coord}
             aria-label={`${hex.coord} ${hex.name ?? ''}`.trim()}
             data-tile={placed ? `${placed.tile}/${placed.rot}` : ''}
             onclick={() => openHex(hex)}
+            onkeydown={(e) => onHexKey(e, hex)}
           >
             <TileArt {tile} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} stations={stopsOf(tile).map((_, i) => stations(hex.coord, tile, i))} />
             {#if ew > 0}
@@ -363,6 +491,7 @@
               </g>
             {/each}
             <text class="name" y={def.pointy ? 30 : 37}>{hex.name ?? (hex.group ? '' : hex.coord)}</text>
+            <circle class="cursor" r={HALF - 3} />
             {#if open?.hex.coord === hex.coord}
               <circle r={HALF - 3} fill="none" stroke="#d6336c" stroke-width="4" />
             {/if}
@@ -390,21 +519,26 @@
   {/if}
 
   {#if setup && !open && def && board}
-    <SetupPanel {def} {board} {online} {send} onclose={() => (setup = false)} />
+    <div class="sheet-holder" use:sheetFocus>
+      <SetupPanel {def} {board} {online} {send} onclose={() => (setup = false)} />
+    </div>
   {/if}
 
   {#if routing !== null && !open && def && board}
-    <RoutesPanel
-      {def} {board} {routes} {privates} {money} {online} {send}
-      companies={floated}
-      company={routing}
-      onpick={showRoutes}
-      onclose={() => { routing = null; routes = null; }}
-    />
+    <div class="sheet-holder" use:sheetFocus>
+      <RoutesPanel
+        {def} {board} {routes} {privates} {money} {online} {send}
+        companies={floated}
+        company={routing}
+        onpick={showRoutes}
+        onclose={() => { routing = null; routes = null; }}
+      />
+    </div>
   {/if}
 
   {#if open && def && board}
-    <section class="sheet" aria-label="Edit hex">
+    <div class="sheet-holder" use:sheetFocus>
+    <section class="sheet" aria-label="Edit hex" tabindex="-1">
       <div class="row">
         <strong>{open.hex.coord} {open.hex.name ?? ''}</strong>
         {#if changed && currentChoice && lying && currentChoice.rots.length > 1}
@@ -471,7 +605,7 @@
                 class:acting={company === open.turn?.company}
                 aria-pressed={on}
                 disabled={!online}
-                style={on ? `background:${c.background};color:${c.text}` : `border-color:${c.background}`}
+                style={on ? companyStyle(c) : `border-color:${c.background}`}
                 onclick={() => send({ op: 'token', hex: open!.hex.coord, company, on: !on, stop: i })}
               >{company}</button>
             {/each}
@@ -523,17 +657,18 @@
         </div>
       {/if}
     </section>
+    </div>
   {/if}
 </div>
 
 <style>
   .screen { display: flex; flex-direction: column; height: 100dvh; background: #eef1f3; }
-  header, .missed, .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  header, .notices, .missed, .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   header { padding: 0.5rem 0.75rem; background: #2c3e50; color: #fff; }
   header a { color: #fff; text-decoration: none; font-size: 1.4rem; padding: 0 0.4rem; }
   .turn { font-weight: 600; }
   .offline { color: #ffd479; }
-  .missed { padding: 0.4rem 0.75rem; background: #fff3cd; }
+  .notices { column-gap: 1rem; padding: 0.4rem 0.75rem; background: #fff3cd; }
   .error { margin: 0; padding: 0.4rem 0.75rem; background: #f8d7da; color: #842029; }
   .note { padding: 1rem; }
   button {
@@ -545,7 +680,11 @@
   button:disabled { opacity: 0.5; cursor: default; }
   button.selected { border-color: #d6336c; }
   .map { flex: 1; min-height: 0; overflow: auto; }
-  .map svg { display: block; width: 100%; max-height: 100%; min-height: 560px; }
+  .map svg { display: block; margin: 0 auto; max-width: none; }
+  .map .cursor { display: none; fill: none; stroke: #1d5c8a; stroke-width: 5; }
+  .map g:focus-visible > .cursor { display: block; }
+  .sheet-holder { flex-shrink: 0; }
+  .sheet:focus { outline: none; }
   .map g { cursor: pointer; outline: none; }
   .map text { text-anchor: middle; font-size: 9px; font-weight: 600; pointer-events: none; }
   .map .route { fill: none; stroke-width: 6; stroke-linecap: round; pointer-events: none; }
@@ -576,6 +715,6 @@
   .tile svg { display: block; width: 100%; }
   .tile small { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem; }
   .tile .hint { color: #5b6470; font-size: 0.78em; }
-  .company { min-width: 3rem; }
+  .company { min-width: 3rem; padding-left: calc(0.75rem + var(--band, 0px)); }
   .company.acting { box-shadow: 0 0 0 3px #d6336c; }
 </style>

@@ -279,7 +279,7 @@ test('built pages join by QR on one port', async ({ page }) => {
   await page.goto('http://localhost:9998/?game=maptest');
   await page.getByRole('button', { name: 'Join' }).click();
   await expect(page.getByRole('img', { name: 'QR code' })).toBeVisible();
-  await expect(page.getByRole('link', { name: /^http:.*:9998\/map\?game=maptest$/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^http:.*:9998\/\?game=maptest$/ })).toBeVisible();
   await page.screenshot({ path: 'test-results/join.png' });
   await page.goto('http://localhost:9998/map?game=maptest');
   await expect(hex(page, 'E2 Matsuyama')).toBeVisible();

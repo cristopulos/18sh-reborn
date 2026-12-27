@@ -305,7 +305,7 @@
             title={row.full}
           >
             <span class="entry-head">
-              <span class="entry-dot" style="background-color: {row.dotColor};"></span>
+              <span class="entry-dot" style={row.dotStyle}></span>
               {#if row.actor}<span class="entry-actor">{row.actor}</span>{/if}
               {#if row.lines.length === 1}<span class="entry-summary">{row.lines[0].text}</span>{/if}
               {#if row.price}
@@ -423,7 +423,7 @@
     gap: 0.5rem;
     color: #2c3e50;
     font-weight: 700;
-    font-size: 0.72rem;
+    font-size: max(0.72rem, var(--type-floor, 0px));
     letter-spacing: 0.4px;
     white-space: nowrap;
     user-select: none;
@@ -540,7 +540,7 @@
   .entry-effects {
     min-width: 0;
     color: #65747c;
-    font-size: 0.8rem;
+    font-size: max(0.8rem, var(--type-floor, 0px));
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -563,7 +563,7 @@
     background: rgba(44, 62, 80, 0.92);
     color: #f2f6f8;
     font-family: inherit;
-    font-size: 0.8rem;
+    font-size: max(0.8rem, var(--type-floor, 0px));
     font-weight: 700;
     letter-spacing: 0.02em;
     line-height: 1;
@@ -594,6 +594,12 @@
     to {
       opacity: 1;
       transform: translate(-50%, 0);
+    }
+  }
+
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .log-entry {
+      font-size: 1rem;
     }
   }
 

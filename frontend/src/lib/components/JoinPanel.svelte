@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from '../modal';
   import type { JoinInfo } from '../types';
 
   let { info, onClose }: { info: JoinInfo | null; onClose: () => void } = $props();
@@ -11,9 +12,6 @@
   );
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
-
-<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="overlay"
   role="dialog"
@@ -21,6 +19,8 @@
   aria-label="Join on your phone"
   tabindex="-1"
   onclick={(e) => e.target === e.currentTarget && onClose()}
+  onkeydown={(e) => e.key === 'Escape' && onClose()}
+  use:modal
 >
   <div class="panel">
     <h2>Scan to join</h2>

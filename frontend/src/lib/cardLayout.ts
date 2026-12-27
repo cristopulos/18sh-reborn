@@ -42,6 +42,14 @@ const TIERS: Tier[] = [
   { key: 'dense', minWidth: 160, minHeight: 60, maxHeight: 88, maxColumns: 5 },
 ];
 
+/** For the larger type of a big screen (`--type-floor` in app.css). */
+const BIG_TIERS: Tier[] = [
+  { key: 'full', minWidth: 226, minHeight: 166, maxHeight: 240, maxColumns: 4 },
+  { key: 'compact', minWidth: 212, minHeight: 134, maxHeight: 166, maxColumns: 4 },
+  { key: 'slim', minWidth: 180, minHeight: 92, maxHeight: 134, maxColumns: 4 },
+  { key: 'dense', minWidth: 160, minHeight: 74, maxHeight: 104, maxColumns: 5 },
+];
+
 const GAP = 6;
 // Conservative height held back for the one-line dense legend (it measures
 // 10px); the slack only recentres the grid, and keeping 16 leaves every
@@ -62,7 +70,8 @@ export function solveCardLayout(
   count: number,
   width: number,
   height: number,
-  byWidthOnly: boolean
+  byWidthOnly: boolean,
+  big = false
 ): CardLayout {
   const budget = Math.max(120, (height || 0) - LEGEND_HEIGHT);
 
@@ -83,7 +92,7 @@ export function solveCardLayout(
     return { density: tier.key, columns, cardHeight: tier.minHeight };
   }
 
-  for (const tier of TIERS) {
+  for (const tier of big ? BIG_TIERS : TIERS) {
     const columns = Math.max(
       1,
       Math.min(tier.maxColumns, Math.floor((width + GAP) / (tier.minWidth + GAP)))

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
-  import { resolveCompanyColors } from '../companyColors';
+  import { companyStyle, resolveCompanyColors } from '../companyColors';
 
   /**
    * Bank-pool block of the players zone: shares owned by the bank ('POOL'),
@@ -66,7 +66,7 @@
         )}
         <span
           class="pool-chip"
-          style="background-color: {cc.background}; color: {cc.text};"
+          style={companyStyle(cc)}
           title="{entry.company}: {entry.count} shares in the bank pool · {currency}{entry.value.toLocaleString()} each · {currency}{(entry.count * entry.value).toLocaleString()} total"
         >
           <span class="p-company">{entry.company}</span>
@@ -100,7 +100,7 @@
 
   .bank-head h3 {
     margin: 0;
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.2px;
     text-transform: uppercase;
@@ -108,8 +108,8 @@
   }
 
   .bank-hint {
-    font-size: 0.6rem;
-    color: #a7b3b9;
+    font-size: max(0.6rem, var(--type-floor, 0px));
+    color: #65747c;
     white-space: nowrap;
   }
 
@@ -128,11 +128,11 @@
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
-    padding: 0.05rem 0.32rem;
+    padding: 0.05rem 0.32rem 0.05rem calc(0.32rem + var(--band, 0px));
     border-radius: 999px;
     border: 1px solid rgba(0, 0, 0, 0.18);
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.7rem;
+    font-size: max(0.7rem, var(--type-floor, 0px));
     line-height: 1.3;
   }
 
@@ -151,5 +151,22 @@
     font-weight: 600;
     color: inherit;
     opacity: 0.78;
+  }
+
+  @media (min-width: 901px) and (max-height: 840px) {
+    .bank-pool {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 0.5rem;
+    }
+
+    .bank-head h3 {
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+
+    .bank-hint {
+      display: none;
+    }
   }
 </style>

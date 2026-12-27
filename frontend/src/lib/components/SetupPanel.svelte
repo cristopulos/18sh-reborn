@@ -14,7 +14,7 @@
   const name = (coord: string) => def.hexes.find((h) => h.coord === coord)?.name ?? coord;
 </script>
 
-<section class="sheet" aria-label="Setup">
+<section class="sheet" aria-label="Setup" tabindex="-1">
   <div class="row">
     <strong>Metropolises</strong>
     <button class="close" onclick={onclose}>Close</button>
@@ -54,6 +54,7 @@
     display: flex; flex-direction: column; gap: 0.6rem; max-height: 50dvh; overflow-y: auto;
     padding: 0.75rem; background: #fff; box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2);
   }
+  .sheet:focus { outline: none; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.5rem 1.5rem; }
   label { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }

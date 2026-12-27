@@ -30,6 +30,9 @@ export function flashHighlight(kind: 'player' | 'company', name: string): void {
   highlightTimer = setTimeout(() => highlightTarget.set(null), 2500);
 }
 
+/** 18USA: the bank cannot run out. */
+export const bankUnlimited = derived(gameState, ($state) => $state?.bankSize === 0);
+
 export const bankRemaining = derived(gameState, ($state) => {
   if (!$state || $state.bankSize === 0) return 0;
 

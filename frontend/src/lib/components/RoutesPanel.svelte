@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { companyStyle, type CompanyColorEntry } from '../companyColors';
   import { routeColors } from '../board';
   import type { Board, MapDef, MapEdit, Routes } from '../types';
 
   let { def, board, companies, company, routes, privates, money, online, send, onpick, onclose }: {
     def: MapDef;
     board: Board;
-    companies: { name: string; background: string; text: string }[];
+    companies: ({ name: string } & CompanyColorEntry)[];
     company: string;
     routes: Routes | null;
     /** Private companies the company owns in the tracker. */
@@ -33,6 +34,11 @@
     )
   );
   let cars = $derived(def.trains.filter((t) => t.car && !owned.includes(t.name)));
+  // A printed home counts by itself; other companies start where their first station lies.
+  let hasStation = $derived(
+    Object.values(board.tokens).some((names) => names.includes(company)) ||
+      (!!def.homes[company] && !['free', 'removed'].includes(board.homes?.[company] ?? ''))
+  );
   const powerNames: Record<string, string> = {
     P17: 'Great Northern', P19: 'Union Switch', P30: 'Double Heading', MAIL: 'Mail Contract',
     LONDON: 'London rail link',
@@ -50,12 +56,12 @@
   };
 </script>
 
-<section class="sheet" aria-label="Best routes">
+<section class="sheet" aria-label="Best routes" tabindex="-1">
   <div class="row">
     {#each companies as c (c.name)}
       <button
         aria-pressed={c.name === company}
-        style={c.name === company ? `background:${c.background};color:${c.text}` : `border-color:${c.background}`}
+        style={c.name === company ? companyStyle(c) : `border-color:${c.background}`}
         onclick={() => onpick(c.name)}
       >{c.name}</button>
     {:else}
@@ -102,7 +108,12 @@
       </div>
     {/if}
 
-    {#if routes && owned.length}
+    {#if !hasStation}
+      <p class="missing" role="status">
+        <strong>{company} has no home station on the map, so it cannot run a route.</strong>
+        Close this, tap the hex of its home city, then tap {company} next to “Stations”.
+      </p>
+    {:else if routes && owned.length}
       <ol>
         {#each routes.routes as route, i (i)}
           <li>
@@ -151,9 +162,11 @@
     display: flex; flex-direction: column; gap: 0.6rem; max-height: 50dvh; overflow-y: auto;
     padding: 0.75rem; background: #fff; box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2);
   }
+  .sheet:focus { outline: none; }
+  .missing { padding: 0.6rem 0.75rem; border-radius: var(--border-radius); background: #fff3cd; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   button, select {
-    min-height: 2.5rem; min-width: 2.75rem; padding: 0 0.6rem; border: 2px solid #aeb8c2;
+    min-height: 2.5rem; min-width: 2.75rem; padding: 0 0.6rem 0 calc(0.6rem + var(--band, 0px)); border: 2px solid #aeb8c2;
     border-radius: var(--border-radius); background: #fff; color: #333; font: inherit;
     cursor: pointer; touch-action: manipulation;
   }

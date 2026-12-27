@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"18sh-backend/internal/domain/board"
-
 	"rsc.io/qr"
 )
 
@@ -21,17 +19,10 @@ type JoinInfo struct {
 	Warning string `json:"warning,omitempty"`
 }
 
-// Join returns the link for a game: its map, or the dashboard for a variant
-// without one. While the TUI has the game open the map link names no game, so
-// it keeps working for later ones.
-func (h *Hub) Join(gameName, variant string) (JoinInfo, error) {
+// Join returns the link for a game: its dashboard, where a phone asks who you
+// are and has a button for the map.
+func (h *Hub) Join(gameName string) (JoinInfo, error) {
 	path := "/?game=" + url.QueryEscape(gameName)
-	if board.For(variant) != nil {
-		path = "/map"
-		if h.currentGame() != gameName {
-			path += "?game=" + url.QueryEscape(gameName)
-		}
-	}
 	info := JoinInfo{}
 	ip := lanAddress()
 	if ip == "" {
@@ -92,12 +83,7 @@ func (h *Hub) setCurrent(gameName string) {
 }
 
 func (c *Client) handleJoin() {
-	state, err := c.hub.repo.Load(c.gameName)
-	variant := ""
-	if err == nil {
-		variant = state.GameVariant
-	}
-	info, err := c.hub.Join(c.gameName, variant)
+	info, err := c.hub.Join(c.gameName)
 	if err != nil {
 		info.Warning = err.Error()
 	}
