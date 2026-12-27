@@ -209,15 +209,20 @@ func TestDressedRoutesInTime(t *testing.T) {
 }
 
 func TestDressedRoutesMatchBruteForce(t *testing.T) {
-	fleets := [][]string{{"2", "2+", "3"}, {"4", "3"}, {"5", "4"}, {"6"}, {"3", "2", "2"}, {"5", "5"}}
+	fleets := [][]string{{"2", "2+", "3"}, {"4", "3"}, {"5", "4"}, {"6"}, {"3", "2", "2"}, {"5", "5"}, {"2", "2"}}
 	helped := map[string]int{}
 	for seed := range 150 {
 		r := rand.New(rand.NewSource(int64(seed)))
 		b := grownBoard(r, usa, 28+seed%14, []string{"yellow", "yellow", "green"})
-		for _, train := range fleets[seed%len(fleets)] {
+		fleet := fleets[seed%len(fleets)]
+		for _, train := range fleet {
 			_ = b.setTrain(usa, "A", train, true)
 		}
 		powers := dress(r, usa, b)
+		// Equal trains must be able to take different kinds of help.
+		if len(fleet) > 1 && fleet[0] == fleet[1] && seed%2 == 0 {
+			powers = []string{GreatNorthern, DoubleHeading}
+		}
 		got := b.BestRoutes(context.Background(), usa, "A", nil, powers...)
 		if want := bruteForce(b, usa, "A", powers...); got.Total != want || !got.Proven {
 			t.Errorf("seed %d %v: got %d, want %d", seed, powers, got.Total, want)
@@ -280,6 +285,132 @@ func TestSpecialRoutes(t *testing.T) {
 	b.Values["Mexico"] = "20/30/40/50"
 	b.Trains["A"], b.Newest = []string{"2", "2", "2"}, "2"
 	expect("third train to Mexico", total(b), 2*60)
+
+	// Two equal trains may take different helps: Great Northern and Double Heading.
+	b = New()
+	b.Tiles = map[string]Placed{
+		"B8": {"57", 1}, "B10": {"9", 1}, "B12": {"9", 1}, "B14": {"57", 1},
+		"E15": {"57", 1}, "E17": {"57", 1}, "E19": {"9", 1}, "E21": {"9", 1}, "E23": {"57", 1},
+	}
+	b.Tokens["B8"] = []string{"A"}
+	b.Tokens["E15"] = []string{"A"}
+	b.Trains["A"], b.Newest = []string{"2", "2"}, "2"
+	expect("two 2-trains with P17 and P30", total(b, GreatNorthern, DoubleHeading), 130)
+	b.Trains["A"], b.Newest = []string{"4", "4", "P"}, "5"
+	expect("two 4-trains and Pullman with P17 and P30", total(b, GreatNorthern, DoubleHeading), 190)
+}
+
+func TestExpressFreightBonusOnRedArea(t *testing.T) {
+	board := func(value string) *Board {
+		b := New()
+		b.Tiles = map[string]Placed{"I13": {"57", 1}}
+		b.Tokens["I13"] = []string{"A"}
+		b.Values["Mexico"] = "20/30/40/50"
+		b.Trains["A"], b.Newest = []string{"2"}, "2"
+		if value != "" {
+			b.Bonuses = map[string][]Bonus{"I9": {{Value: value, Company: "A"}}}
+		}
+		return b
+	}
+	total := func(b *Board) int {
+		t.Helper()
+		got := b.BestRoutes(context.Background(), usa, "A", nil)
+		if want := bruteForce(b, usa, "A"); want != got.Total {
+			t.Errorf("brute force finds %d, not %d", want, got.Total)
+		}
+		return got.Total
+	}
+
+	b := board("")
+	if err := b.Apply(usa, Edit{Op: "bonus", Hex: "I9", Value: "10", Company: "A", On: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Bonuses["Mexico"]; len(got) != 1 {
+		t.Fatalf("want the bonus stored under Mexico, got %v", b.Bonuses)
+	}
+	if got := total(b); got != 50 {
+		t.Errorf("bonus on Mexico: got %d, want 50", got)
+	}
+	if err := b.Apply(usa, Edit{Op: "bonus", Hex: "I11", Value: "10", Company: "A", On: false}); err != nil {
+		t.Fatal(err)
+	}
+	if got := total(b); got != 40 {
+		t.Errorf("after removing from another hex of the area: got %d, want 40", got)
+	}
+
+	// An old save stored the bonus on one hex of the group.
+	old := board("10")
+	if got := total(old); got != 50 {
+		t.Errorf("old save: got %d, want 50", got)
+	}
+	if err := old.Apply(usa, Edit{Op: "bonus", Hex: "I11", Value: "10", Company: "A", On: false}); err != nil {
+		t.Fatal(err)
+	}
+	if len(old.Bonuses["I9"]) != 0 || len(old.Bonuses["Mexico"]) != 0 {
+		t.Errorf("old bonus must be removed from any hex of the area: %v", old.Bonuses)
+	}
+	if got := total(old); got != 40 {
+		t.Errorf("old save after removal: got %d, want 40", got)
+	}
+
+	// The maximum is for the whole area, not for one hex.
+	full := board("")
+	for _, coord := range []string{"I5", "I7", "I9", "I11", "J12", "K13"} {
+		if err := full.Apply(usa, Edit{Op: "bonus", Hex: coord, Value: "10", Company: "A", On: true}); err != nil {
+			t.Fatalf("%s: %v", coord, err)
+		}
+	}
+	if err := full.Apply(usa, Edit{Op: "bonus", Hex: "I5", Value: "10", Company: "A", On: true}); err == nil {
+		t.Error("a seventh bonus in the area must be refused")
+	}
+	if err := full.Apply(usa, Edit{Op: "bonus", Hex: "I11", Value: "10", Company: "A", On: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := full.Apply(usa, Edit{Op: "bonus", Hex: "I5", Value: "10", Company: "A", On: true}); err != nil {
+		t.Errorf("after removing one bonus the area has room again: %v", err)
+	}
+}
+
+func TestNewYorkRestoresEachCity(t *testing.T) {
+	for _, earlier := range []Placed{{}, {"X12", 0}} {
+		name := earlier.Tile
+		if name == "" {
+			name = "printed"
+		}
+		t.Run(name, func(t *testing.T) {
+			b := New()
+			b.Tokens = map[string][]string{"D28": {"A"}, "D28/2": {"B"}}
+			if earlier.Tile != "" {
+				b.Tiles = map[string]Placed{"D28": earlier}
+			}
+			if err := b.Apply(usa, Edit{Op: "tile", Hex: "D28", Tile: "X16"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Apply(usa, Edit{Op: "tile", Hex: "D28", Tile: earlier.Tile, Rot: earlier.Rot}); err != nil {
+				t.Fatal(err)
+			}
+			if got := b.Tokens["D28"]; !slices.Equal(got, []string{"A"}) {
+				t.Errorf("first city: got %v, want [A]", got)
+			}
+			if got := b.Tokens["D28/2"]; !slices.Equal(got, []string{"B"}) {
+				t.Errorf("second city: got %v, want [B]", got)
+			}
+		})
+	}
+
+	// Two tokens saved on the one city must not overflow a one-slot city.
+	b := New()
+	b.Tokens = map[string][]string{"D28": {"A", "B"}}
+	b.Tiles = map[string]Placed{"D28": {"X16", 0}}
+	if err := b.Apply(usa, Edit{Op: "tile", Hex: "D28", Tile: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Tokens["D28"]; !slices.Equal(got, []string{"A"}) {
+		t.Errorf("overflow first city: got %v, want [A]", got)
+	}
+	if got := b.Tokens["D28/2"]; !slices.Equal(got, []string{"B"}) {
+		t.Errorf("overflow second city: got %v, want [B]", got)
+	}
 }
 
 func TestNewYorkStations(t *testing.T) {

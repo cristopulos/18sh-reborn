@@ -477,16 +477,27 @@ func bruteForce(b *Board, def *Def, company string, powers ...string) int {
 		if newest.EndsBonuses {
 			return 0
 		}
-		for _, bonus := range b.Bonuses[coord] {
-			if bonus.Company == "" || bonus.Company == company {
-				if bonus.Value == "10/20" {
-					sum += 10
-					if slices.Contains([]string{"5", "6", "7", "8"}, b.Newest) {
+		area := coord
+		if h := def.Hex(coord); h != nil {
+			area = h.area()
+		}
+		for key, bonuses := range b.Bonuses {
+			if key != area {
+				if h := def.Hex(key); h == nil || h.area() != area {
+					continue
+				}
+			}
+			for _, bonus := range bonuses {
+				if bonus.Company == "" || bonus.Company == company {
+					if bonus.Value == "10/20" {
 						sum += 10
+						if slices.Contains([]string{"5", "6", "7", "8"}, b.Newest) {
+							sum += 10
+						}
+					} else {
+						v, _ := strconv.Atoi(bonus.Value)
+						sum += v
 					}
-				} else {
-					v, _ := strconv.Atoi(bonus.Value)
-					sum += v
 				}
 			}
 		}

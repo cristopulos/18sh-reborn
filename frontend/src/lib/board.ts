@@ -1,5 +1,5 @@
 // board.ts - hex geometry and tile rules for the map page
-import type { Board, MapDef, MapHex, Placed, Tile, TileStop } from './types';
+import type { Board, Bonus, MapDef, MapHex, Placed, Tile, TileStop } from './types';
 
 /** Hex side length in SVG units, and half the height of a hex. */
 export const SIDE = 50;
@@ -153,6 +153,15 @@ export function redAreas(def: MapDef): MapHex[] {
   return def.hexes.filter((h) => h.tile.color === 'red' && h.name);
 }
 
+/** The bonus tokens of a hex's area, including old saves kept per hex. */
+export function bonusesOf(def: MapDef, board: Board, hex: MapHex): Bonus[] {
+  const area = areaOf(hex);
+  if (!hex.group) return board.bonuses[hex.coord] ?? [];
+  const keys = new Set([area]);
+  for (const h of def.hexes) if (areaOf(h) === area) keys.add(h.coord);
+  return [...keys].flatMap((k) => board.bonuses[k] ?? []);
+}
+
 /** Where each stop of a tile is drawn. */
 export function stopPoints(tile: Tile, pointy = false): { x: number; y: number }[] {
   const stops = stopsOf(tile);
@@ -216,10 +225,21 @@ function nextColors(def: MapDef, board: Board, from: Tile): string[] {
     const next = nextColor[from.color];
     return next && newest.colors.includes(next) ? [next] : [];
   }
+  if (!def.values) return [nextColor[from.color]];
   const step = def.trains.find((t) => t.name === board.newest)?.step ?? 0;
-  if (!def.values || step < 2) return [nextColor[from.color]];
-  if (from.kind === 'city') return [from.color === 'white' ? 'green' : nextColor[from.color]];
-  return colorOrder.slice(colorOrder.indexOf(from.color) + 1, step + 2);
+  // Green is available from phase 3, brown from phase 5 and gray from phase 7.
+  const available = (color: string) =>
+    color === 'yellow' ||
+    (color === 'green' && step >= 1) ||
+    (color === 'brown' && step >= 2) ||
+    (color === 'gray' && step >= 3);
+  if (from.kind === 'city') {
+    if (from.color === 'white') return step >= 2 ? ['green'] : ['yellow'];
+    const next = nextColor[from.color];
+    return next && available(next) ? [next] : [];
+  }
+  const at = colorOrder.indexOf(from.color);
+  return colorOrder.filter((c, i) => i > at && available(c) && (step >= 2 || i === at + 1));
 }
 
 /** Whether a closed border prevents track crossing between a hex and its neighbour. */
@@ -388,6 +408,18 @@ export function candidates(
     const left = (total ?? Infinity) - used;
     if (!all && left <= 0) continue;
     result.push({ tile, rots: fits.map((f) => f.rot), left, score: fits[0].score });
+  }
+  if (!all && def.values && from.kind === 'city' && !from.label) {
+    // 18USA 12.2.2: normal cities upgraded to brown use the brown city tile
+    // with as many exits as will fit.
+    const brown = result.filter((c) => c.tile.kind === 'city' && c.tile.color === 'brown' && !c.tile.label);
+    if (brown.length > 1) {
+      const most = Math.max(...brown.map((c) => exits(c.tile).size));
+      for (let i = result.length - 1; i >= 0; i--) {
+        const tile = result[i].tile;
+        if (tile.kind === 'city' && tile.color === 'brown' && !tile.label && exits(tile).size < most) result.splice(i, 1);
+      }
+    }
   }
   return result.sort((a, b) => b.score - a.score);
 }

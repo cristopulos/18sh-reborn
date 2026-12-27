@@ -339,35 +339,61 @@ func (b *Board) moveStations(def *Def, coord string, homes map[string]int, from,
 	if len(newStops) == 1 {
 		return // one city: stationsOn already lists every saved stop there
 	}
-	type group struct {
-		old      TileStop
-		list     []string
-		fallback int
-	}
-	var groups []group
-	if len(oldStops) == 1 {
-		var list []string
-		for _, key := range b.tokenKeys(coord, 8) {
-			list = append(list, b.Tokens[key]...)
+	capacity := func(i int) int {
+		if slots := newStops[i].Slots; slots > 0 {
+			return slots
 		}
-		groups = append(groups, group{oldStops[0], list, 0})
+		return 1
+	}
+	moved := make([][]string, len(newStops))
+	place := func(old TileStop, list []string, fallback int) {
+		for _, company := range list {
+			target := matchStop(old, newStops, fallback)
+			if len(moved[target]) >= capacity(target) {
+				target = -1
+				best := -1
+				for i := range newStops {
+					if len(moved[i]) >= capacity(i) {
+						continue
+					}
+					if n := commonEdges(old.Edges, newStops[i].Edges); n > best {
+						target, best = i, n
+					}
+				}
+				if target < 0 {
+					target = matchStop(old, newStops, fallback)
+				}
+			}
+			moved[target] = append(moved[target], company)
+		}
+	}
+	if len(oldStops) == 1 {
+		// Keep the saved stations of each city where they still fit, and
+		// place only the rest by matching the old city's track.
+		var rest []string
+		for i := 0; i < 8; i++ {
+			list := b.Tokens[cityKey(coord, i)]
+			if len(list) == 0 {
+				continue
+			}
+			if i < len(newStops) {
+				fit := min(len(list), capacity(i))
+				moved[i] = append(moved[i], list[:fit]...)
+				rest = append(rest, list[fit:]...)
+			} else {
+				rest = append(rest, list...)
+			}
+		}
+		place(oldStops[0], rest, 0)
 	} else {
 		for i := range oldStops {
-			groups = append(groups, group{oldStops[i], slices.Clone(b.Tokens[cityKey(coord, i)]), i})
+			place(oldStops[i], slices.Clone(b.Tokens[cityKey(coord, i)]), i)
 		}
 		for i := len(oldStops); i < 8; i++ {
 			if there := b.Tokens[cityKey(coord, i)]; len(there) > 0 {
-				groups = append(groups, group{TileStop{}, slices.Clone(there), i})
+				place(TileStop{}, slices.Clone(there), i)
 			}
 		}
-	}
-	moved := make([][]string, len(newStops))
-	for _, g := range groups {
-		if len(g.list) == 0 {
-			continue
-		}
-		target := matchStop(g.old, newStops, g.fallback)
-		moved[target] = append(moved[target], g.list...)
 	}
 	for _, key := range b.tokenKeys(coord, 8) {
 		delete(b.Tokens, key)

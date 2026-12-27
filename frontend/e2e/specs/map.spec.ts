@@ -225,6 +225,55 @@ test('plays 18USA with its setup, bonuses and private companies', async ({ page 
   await expect(page.getByRole('button', { name: 'Tile 14' })).toBeVisible();
 });
 
+test('offers 18USA tiles by phase and around Norfolk', async ({ page }) => {
+  createTestGame('usaoffer', {
+    gameVariant: '18USA', currency: '$', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { PRR: company('PRR') }, orQueue: ['PRR'], activeCompany: 'PRR',
+  } as never);
+  const opened = new Promise<{ def: MapDef; board: Board }>((resolve) => {
+    page.on('websocket', (ws) =>
+      ws.on('framereceived', ({ payload }) => {
+        const message = JSON.parse(String(payload));
+        if (message.type === 'map' && message.payload.def) resolve(message.payload);
+      })
+    );
+  });
+  await page.goto('/map?game=usaoffer&host=localhost&port=9998');
+  const { def, board } = await opened;
+  const offer = (coord: string, newest: string, tiles: Board['tiles'] = {}, base = tiles[coord]) =>
+    Object.fromEntries(
+      candidates(def, { ...board, newest, tiles }, def.hexes.find((h) => h.coord === coord)!, base)
+        .map((c) => [c.tile.id, [...c.rots].sort()])
+    );
+
+  // Norfolk G27 has its zero-revenue edge at F28, so green city tiles fit.
+  expect(Object.keys(offer('G27', '5'))).toContain('15');
+  const yellow = offer('G27', '2');
+  expect(yellow['5']).toEqual(expect.arrayContaining([0, 1]));
+  expect(yellow['6']).toEqual(expect.arrayContaining([0]));
+  for (const [tile, rot] of [['5', 0], ['5', 1], ['6', 0]]) {
+    expect(offer('G27', '5', { G27: { tile, rot } })).toHaveProperty('15');
+  }
+
+  // 18USA: green from phase 3, brown from phase 5, and brown normal cities
+  // use the tile with the most exits that fits.
+  const yellowCity = { C17: { tile: '57', rot: 0 } };
+  expect(Object.keys(offer('C17', '2', yellowCity))).not.toContain('14');
+  expect(offer('C17', '3', yellowCity)).toHaveProperty('14');
+  const greenCity = { C17: { tile: '14', rot: 0 } };
+  expect(offer('C17', '4', greenCity)).not.toHaveProperty('63');
+  expect(Object.keys(offer('C17', '5', greenCity))).toEqual(['63']);
+  const empty = offer('C17', '5');
+  expect(Object.keys(empty).sort()).toEqual(['14', '15', '619']);
+  expect(Object.keys(empty)).not.toContain('57');
+
+  // The metropolis and New York keep their own labelled tiles.
+  expect(offer('D28', '3')).toHaveProperty('X12');
+  expect(offer('D28', '3')).not.toHaveProperty('X16');
+  expect(offer('D28', '5', { D28: { tile: 'X12', rot: 0 } })).toHaveProperty('X16');
+  expect(offer('D20', '3', { D20: { tile: 'X02', rot: 1 } })).toHaveProperty('592');
+});
+
 test('built pages join by QR on one port', async ({ page }) => {
   // The backend itself serves these, without ?host or ?port.
   await page.goto('http://localhost:9998/?game=maptest');
