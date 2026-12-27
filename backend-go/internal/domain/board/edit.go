@@ -197,6 +197,8 @@ func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 		b.Powers[e.Company] = slices.DeleteFunc(b.Powers[e.Company], func(p string) bool { return p == e.Value })
 		if e.On {
 			b.Powers[e.Company] = append(b.Powers[e.Company], e.Value)
+		} else if len(b.Powers[e.Company]) == 0 {
+			delete(b.Powers, e.Company)
 		}
 	case "train":
 		if err := b.setTrain(def, e.Company, e.Train, e.On); err != nil {
@@ -457,7 +459,12 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, 
 	if !on {
 		for _, key := range b.tokenKeys(coord, 8) {
 			if at := slices.Index(b.Tokens[key], company); at >= 0 {
-				b.Tokens[key] = slices.Delete(b.Tokens[key], at, at+1)
+				left := slices.Delete(b.Tokens[key], at, at+1)
+				if len(left) == 0 {
+					delete(b.Tokens, key)
+				} else {
+					b.Tokens[key] = left
+				}
 			}
 		}
 		return nil
