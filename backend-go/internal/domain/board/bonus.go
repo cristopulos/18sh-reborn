@@ -15,7 +15,20 @@ type Bonus struct {
 	Company string `json:"company,omitempty"`
 }
 
-const maxBonuses = 6 // on one hex
+const maxBonuses = 6 // on one area
+
+// areaKeys lists the key of an area and the hex keys where old saves may have
+// put its bonuses before they were kept per area.
+func areaKeys(def *Def, area string) []string {
+	keys := []string{area}
+	for i := range def.Hexes {
+		h := &def.Hexes[i]
+		if h.area() == area && h.Coord != area {
+			keys = append(keys, h.Coord)
+		}
+	}
+	return keys
+}
 
 func (b *Board) setBonus(def *Def, hex *Hex, bonus Bonus, on bool) error {
 	if !slices.Contains(def.BonusValues, bonus.Value) {
@@ -24,41 +37,64 @@ func (b *Board) setBonus(def *Def, hex *Hex, bonus Bonus, on bool) error {
 	if on && bonus.Company != "" && !def.known(bonus.Company) {
 		return fmt.Errorf("no company %q on this map", bonus.Company)
 	}
-	there := b.Bonuses[hex.Coord]
+	area := hex.area()
+	keys := areaKeys(def, area)
 	if !on {
-		if at := slices.Index(there, bonus); at >= 0 {
-			there = slices.Delete(there, at, at+1)
+		for _, key := range keys {
+			there := b.Bonuses[key]
+			if at := slices.Index(there, bonus); at >= 0 {
+				there = slices.Delete(there, at, at+1)
+				if len(there) == 0 {
+					delete(b.Bonuses, key)
+				} else {
+					b.Bonuses[key] = there
+				}
+				break
+			}
 		}
-	} else if len(there) < maxBonuses {
-		there = append(there, bonus)
-	} else {
-		return fmt.Errorf("%s has too many bonuses", hex.Coord)
+		return nil
 	}
-	b.Bonuses[hex.Coord] = there
+	count := 0
+	for _, key := range keys {
+		count += len(b.Bonuses[key])
+	}
+	if count >= maxBonuses {
+		return fmt.Errorf("%s has too many bonuses", area)
+	}
+	b.Bonuses[area] = append(b.Bonuses[area], bonus)
 	return nil
 }
 
-// bonus is what the tokens on a hex add to each of a company's trains.
+// bonus is what the tokens on a hex's area add to each of a company's trains.
 func (b *Board) bonus(def *Def, coord, company string) int {
+	if len(b.Bonuses) == 0 {
+		return 0
+	}
 	newest := def.Trains[b.newest(def)]
 	if newest.EndsBonuses {
 		return 0
 	}
+	keys := []string{coord}
+	if h := def.Hex(coord); h != nil && h.Group != "" {
+		keys = areaKeys(def, h.area())
+	}
 	sum := 0
-	for _, bonus := range b.Bonuses[coord] {
-		if bonus.Company != "" && bonus.Company != company {
-			continue
-		}
-		switch bonus.Value {
-		case "10/20":
-			if newest.Step >= 2 {
-				sum += 20
-			} else {
-				sum += 10
+	for _, key := range keys {
+		for _, bonus := range b.Bonuses[key] {
+			if bonus.Company != "" && bonus.Company != company {
+				continue
 			}
-		default:
-			v, _ := strconv.Atoi(bonus.Value)
-			sum += v
+			switch bonus.Value {
+			case "10/20":
+				if newest.Step >= 2 {
+					sum += 20
+				} else {
+					sum += 10
+				}
+			default:
+				v, _ := strconv.Atoi(bonus.Value)
+				sum += v
+			}
 		}
 	}
 	return sum

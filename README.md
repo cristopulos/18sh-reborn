@@ -690,9 +690,13 @@ the TUI's `undo`.
 - **Bonus** in a hex's panel adds +10, +20 or +10/20 (20 from phase 5) for
   every train through that hex. Use it for coal, oil, ore, bridges and city
   subsidies. For Express Freight (P8), choose the company under **for** and put
-  +10 on the red area.
+  +10 on the red area; the bonus belongs to the whole area and shows on all its
+  hexes.
 - **Show all tiles** also offers Rural Junction (P26), Company Town (P27) and
-  Regional Headquarters (P16).
+  Regional Headquarters (P16). The free brown home-city tile in a company's
+  first operating round and Denver's metropolis orientation choice are under
+  **Show all tiles**.
+- A station beside a full city (P20, Free Station) is not supported.
 - **Best routes** has the Pullman car and switches for P17, P19 and P30. Turn
   them on for the company that has the private: the tracker records privates for
   players only. "+" trains stay after rusting,

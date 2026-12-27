@@ -126,6 +126,8 @@ var usa = &Def{
 		{Coord: "F22", Cost: 15, Tile: Tile{Color: "white"}},
 		{Coord: "F24", Cost: 15, Tile: Tile{Color: "white"}},
 		{Coord: "F26", Name: "Baltimore", Tile: Tile{Color: "white", Kind: "city", Slots: 1}},
+		// A zero-revenue edge facing Norfolk, for tile placement only.
+		{Coord: "F28", Tile: Tile{Color: "blue", Paths: [][2]int{{0, 0}}}},
 		{Coord: "G3", Name: "Los Angeles", Tile: Tile{Color: "white", Kind: "city", Slots: 1}},
 		{Coord: "G5", Cost: 15, Tile: Tile{Color: "white"}},
 		{Coord: "G7", Name: "Phoenix", Tile: Tile{Color: "white", Kind: "city", Slots: 1}},

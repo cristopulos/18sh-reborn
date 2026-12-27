@@ -4,7 +4,7 @@
   import { GameWebSocketClient } from '$lib/websocket';
   import { gameState, connectionStatus } from '$lib/stores';
   import { resolveCompanyColors } from '$lib/companyColors';
-  import { SIDE, HALF, candidates, center, edgePoint, edgeSide, homeStop, neighbor, parentOf, redAreas, areaOf, routeColors, segmentPath, stopsOf, tileOn, type Candidate } from '$lib/board';
+  import { SIDE, HALF, bonusesOf, candidates, center, edgePoint, edgeSide, homeStop, neighbor, parentOf, redAreas, areaOf, routeColors, segmentPath, stopsOf, tileOn, type Candidate } from '$lib/board';
   import TileArt from '$lib/components/TileArt.svelte';
   import RoutesPanel from '$lib/components/RoutesPanel.svelte';
   import SetupPanel from '$lib/components/SetupPanel.svelte';
@@ -355,7 +355,7 @@
               <text class="edge-cost" x={at.x * 0.72} y={at.y * 0.72 + 3}>{cost}</text>
             {/each}
             {#if !placed && hex.cost}<text class="cost" x={def.pointy ? 0 : 20} y={def.pointy ? -33 : -31}>▲{hex.cost}</text>{/if}
-            {#each board.bonuses[hex.coord] ?? [] as bonus, i (i)}
+            {#each bonusesOf(def, board, hex) as bonus, i (i)}
               {@const c = bonus.company ? colors(bonus.company) : { background: '#fff8d6', text: '#20262d' }}
               <g class="bonus" transform={`translate(27 ${-9 + 13 * i})`}>
                 <rect x="-14" y="-6" width="28" height="12" rx="3" fill={c.background} stroke="#20262d" />
@@ -495,7 +495,7 @@
       {#if def.bonusValues?.length || def.values}
         <div class="row">
           <span>Bonus:</span>
-          {#each board.bonuses[open.hex.coord] ?? [] as bonus, i (i)}
+          {#each bonusesOf(def, board, open.hex) as bonus, i (i)}
             <button
               class="placed"
               disabled={!online}

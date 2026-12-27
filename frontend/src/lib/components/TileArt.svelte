@@ -45,7 +45,7 @@
     tile.narrowPaths?.some(([x, y]) => (x === a && y === b) || (x === b && y === a)) ? 'narrow'
       : tile.dualPaths?.some(([x, y]) => (x === a && y === b) || (x === b && y === a)) ? 'dual' : 'normal';
   let tracks = $derived([
-    ...(tile.paths ?? []).map(([a, b]) => {
+    ...(tile.paths ?? []).filter(([a, b]) => a !== b).map(([a, b]) => {
       const from = edgePoint(a, pointy);
       const to = edgePoint(b, pointy);
       return { d: `M${from.x} ${from.y}Q0 0 ${to.x} ${to.y}`, gauge: gaugeOfPath(a, b) };

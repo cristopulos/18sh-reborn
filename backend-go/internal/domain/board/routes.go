@@ -165,7 +165,7 @@ func (b *Board) plans(def *Def, company string, trains []Train, powers []string)
 		for _, p := range plans {
 			given := false
 			for i := range p {
-				if i > 0 && p[i].Train.Name == p[i-1].Train.Name {
+				if i > 0 && p[i].Train.Name == p[i-1].Train.Name && p[i].help == p[i-1].help {
 					continue // the same as giving it to the train before
 				}
 				with := slices.Clone(p)
