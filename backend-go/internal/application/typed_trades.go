@@ -203,10 +203,7 @@ func (gs *GameService) tradesPrivate(trade typedTrade) (*game.PrivateCompany, bo
 
 // privateTrade rewrites a trade of a private to `BUYER buy PRIVATE PRICE`.
 func (gs *GameService) privateTrade(trade typedTrade, private *game.PrivateCompany) ([]string, string) {
-	name := private.Name
-	if private.ID != "" {
-		name = private.ID
-	}
+	name := gs.privateTicker(private)
 	price := private.FaceValue
 	if trade.price != "" {
 		price, _ = strconv.Atoi(trade.price)
@@ -214,6 +211,9 @@ func (gs *GameService) privateTrade(trade typedTrade, private *game.PrivateCompa
 	who := strings.ToUpper(trade.who)
 	if n, err := strconv.Atoi(trade.count); err == nil && n != 1 || trade.count == "all" {
 		return nil, fmt.Sprintf("%s is a private company, there is only one — example: %s buy %s %d", private.Name, gs.traderExample(trade.who), private.Name, price)
+	}
+	if trade.verb == "sell" && gs.is1860() {
+		return gs.sellPrivateTrade1860(trade, private)
 	}
 	if trade.verb == "sell" {
 		buyer := trade.to
@@ -242,6 +242,15 @@ func (gs *GameService) privateTrade(trade typedTrade, private *game.PrivateCompa
 		out = append(out, "by", trade.starter)
 	}
 	return out, ""
+}
+
+// privateTicker is the unmistakable name of a private: its ID where a
+// corporation may have the same ticker (1889 TR).
+func (gs *GameService) privateTicker(private *game.PrivateCompany) string {
+	if private.ID != "" && !gs.is1860() {
+		return private.ID
+	}
+	return private.Name
 }
 
 func (gs *GameService) privateOwnership(private *game.PrivateCompany) string {
@@ -398,9 +407,9 @@ func (gs *GameService) unknownName(typed, verb string) string {
 	}
 	kind := "player or company"
 	switch verb {
-	case "sell", "pass", "rescue", "remove", "par":
+	case "sell", "pass", "rescue", "remove", "par", "exchange":
 		kind, names = "player", players
-	case "done", "revenue", "withhold", "dividends", "halfdividends", "loan", "repay", "issue", "value", "split", "interest", "convert":
+	case "done", "revenue", "withhold", "dividends", "halfdividends", "loan", "repay", "issue", "value", "split", "interest", "convert", "train", "discard":
 		kind, names = "company", companies
 	}
 	text := fmt.Sprintf("There is no %s %s", kind, typed)
@@ -580,6 +589,11 @@ func (gs *GameService) usage(verb, subject, player string) string {
 		player = gs.playerExample()
 	}
 	player = strings.ToUpper(player)
+	if gs.is1860() {
+		if example := gs.usage1860(verb, company, player); example != "" {
+			return example
+		}
+	}
 	price := 100
 	if menu := gs.rules().ParMenu(); len(menu) > 0 {
 		price = menu[len(menu)/2]
@@ -646,7 +660,7 @@ func another(names []string, not, fallback string) string {
 }
 
 // nearestVerb returns the one verb that a typed word is a letter away from.
-func nearestVerb(typed string) string {
+func (gs *GameService) nearestVerb(typed string) string {
 	found := ""
 	for word, verb := range typedVerbs {
 		if len(word) <= 2 || slips(typed, word) > 1 || verb == found {
@@ -666,13 +680,13 @@ func (gs *GameService) explain(words []string, strict *game.Command) string {
 	if len(words) < 2 {
 		return ""
 	}
-	verb, subject := typedVerbs[strings.ToLower(words[1])], words[0]
+	verb, subject := gs.typedVerb(words[1]), words[0]
 	if verb == "" {
 		if !gs.Knows(subject) {
 			return ""
 		}
 		text := fmt.Sprintf("%q is not a command", words[1])
-		if example := gs.usage(nearestVerb(strings.ToLower(words[1])), subject, ""); example != "" {
+		if example := gs.usage(gs.nearestVerb(strings.ToLower(words[1])), subject, ""); example != "" {
 			return fmt.Sprintf("%s — did you mean: %s", text, example)
 		}
 		return text + " — type help for the commands"

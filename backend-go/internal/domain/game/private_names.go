@@ -32,6 +32,11 @@ var privateAliases = map[string]map[string][]string{
 		"CNM":  {"Navale Mediterranea"},
 		"SMS":  {"Marittima Siciliana"},
 	},
+	"1860": { // the names 18xx.games uses
+		"YARMOUTH": {"Yarmouth Harbour Company"},
+		"COWES":    {"Cowes Marina and Harbour"},
+		"RYDE":     {"Ryde Pier & Shipping Company"},
+	},
 	"1889 Shikkoku": {
 		"DR": {"Dogo Railway"},
 	},

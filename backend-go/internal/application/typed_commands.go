@@ -119,10 +119,18 @@ func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
 // a player or company and a verb is about them, even when the name is also a
 // command word (a player P: `P buys 2 PRR`).
 func (gs *GameService) parseWords(words []string) *game.Command {
-	if len(words) >= 2 && typedVerbs[strings.ToLower(words[1])] != "" && gs.Knows(words[0]) {
-		return game.ParseEntityCommandParts(words)
+	if len(words) >= 2 && gs.typedVerb(words[1]) != "" && gs.Knows(words[0]) {
+		return gs.strict(words, game.ParseEntityCommandParts(words))
 	}
-	return game.ParseCommandParts(words)
+	return gs.strict(words, game.ParseCommandParts(words))
+}
+
+// strict drops a strict reading that lost words of an 1860 line.
+func (gs *GameService) strict(words []string, cmd *game.Command) *game.Command {
+	if gs.lostWords1860(words, cmd) {
+		return nil
+	}
+	return cmd
 }
 
 // Knows reports whether a word is the exact name of a player or company.
@@ -167,6 +175,11 @@ func (gs *GameService) understood(cmd *game.Command) bool {
 	}
 	str := func(key string) string { return getString(cmd.Params, key) }
 	player := func(key string) bool { return str(key) == "" || gs.isPlayer(str(key)) }
+	if gs.is1860() {
+		if ok, known := gs.understood1860(cmd); known {
+			return ok
+		}
+	}
 	switch cmd.Type {
 	case game.CmdAddPlayer, game.CmdAddCompany, game.CmdBuyToken:
 		return true
@@ -261,7 +274,7 @@ func (gs *GameService) twoMeanings(words []string) string {
 	if len(words) != 4 || !gs.isEntity(words[0]) || !gs.inPlay(words[2]) {
 		return ""
 	}
-	verb := typedVerbs[strings.ToLower(words[1])]
+	verb := gs.typedVerb(words[1])
 	n, err := strconv.Atoi(words[3])
 	company, _, ok := gs.state.ResolveCompanyToken(words[2])
 	if err != nil || !ok || n < 1 || verb != "sell" && (verb != "buy" || !gs.exactCompany(words[2])) {
@@ -307,7 +320,7 @@ func (gs *GameService) tidy(words []string) []string {
 		}
 	}
 	for i := 0; i+1 < len(out); i++ {
-		if out[i] == "@" || (out[i] == "+" || out[i] == "-") && i > 0 && typedVerbs[strings.ToLower(out[i-1])] == "cash" {
+		if out[i] == "@" || (out[i] == "+" || out[i] == "-") && i > 0 && gs.typedVerb(out[i-1]) == "cash" {
 			out = slices.Replace(out, i, i+2, out[i]+strings.TrimPrefix(out[i+1], "@"))
 		}
 	}
@@ -324,7 +337,7 @@ func (gs *GameService) tidy(words []string) []string {
 func (gs *GameService) joinPrivateNames(words []string) []string {
 	start := -1
 	for i := 0; i < min(2, len(words)); i++ {
-		if verb := typedVerbs[strings.ToLower(words[i])]; verb == "buy" || verb == "sell" || verb == "close" {
+		if verb := gs.typedVerb(words[i]); verb == "buy" || verb == "sell" || verb == "close" {
 			start = i + 1
 		}
 	}
@@ -348,11 +361,7 @@ func (gs *GameService) joinPrivateNames(words []string) []string {
 			if private == nil || gs.numberNotName(words[i:end], exact) {
 				continue
 			}
-			name := private.Name
-			if private.ID != "" {
-				name = private.ID
-			}
-			return slices.Replace(slices.Clone(words), i, end, name)
+			return slices.Replace(slices.Clone(words), i, end, gs.privateTicker(private))
 		}
 	}
 	return words
@@ -375,12 +384,17 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 	if out, why := gs.interpretGameCommand(words); out != nil || why != "" {
 		return out, why
 	}
+	if gs.is1860() {
+		if out, why := gs.interpret1860(words); out != nil || why != "" {
+			return out, why
+		}
+	}
 	if len(words) < 2 {
 		return nil, ""
 	}
 	subject, rest := words[0], words[2:]
-	verb := typedVerbs[strings.ToLower(words[1])]
-	if first := typedVerbs[strings.ToLower(words[0])]; first != "" && !gs.Knows(words[0]) && (verb == "" || gs.Knows(words[1])) {
+	verb := gs.typedVerb(words[1])
+	if first := gs.typedVerb(words[0]); first != "" && !gs.Knows(words[0]) && (verb == "" || gs.Knows(words[1])) {
 		verb, subject, rest = first, "", words[1:]
 		switch company := gs.printed(words[1]); {
 		case verb == "buy" && !gs.isPlayer(words[1]):
@@ -393,7 +407,7 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 	case verb == "" && len(words) == 2 && gs.isEntity(subject) && signedCashOnly.MatchString(words[1]):
 		return []string{subject, "cash", words[1]}, ""
 	case verb == "" && len(words) >= 3 && !gs.isEntity(subject) && !gs.Knows(words[1]) && slices.ContainsFunc(words[2:min(4, len(words))], func(w string) bool {
-		v := typedVerbs[strings.ToLower(w)]
+		v := gs.typedVerb(w)
 		return v == "buy" || v == "sell" || v == "pass"
 	}):
 		return nil, gs.unknownName(words[0]+" "+words[1], "")

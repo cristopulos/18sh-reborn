@@ -64,6 +64,10 @@ const (
 	CmdHudson    CommandType = "hudson"    // <CO> hudson <revenue>
 	CmdRefinance CommandType = "refinance" // <CO> refinance
 	CmdLNER      CommandType = "lner"      // lner
+	// 1860 engine commands.
+	CmdExchange     CommandType = "exchange"      // <player> exchange <private>
+	CmdBuyTrain     CommandType = "buy_train"     // <CO> train <type> [<price> from <CO>]
+	CmdDiscardTrain CommandType = "discard_train" // <CO> discard <type>
 	// CmdInvalid is a recognised command with a malformed argument; it carries
 	// the reason in Params["error"] and is always rejected.
 	CmdInvalid CommandType = "invalid"

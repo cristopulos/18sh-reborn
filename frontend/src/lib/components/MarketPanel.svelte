@@ -64,7 +64,7 @@
   // (¥100). Absent → the cells keep printing plain numbers.
   let priceSymbol = $derived(marketCurrency($gameState?.rulesProfile));
 
-  // 1849 and 1862: every zone carries a mark, and some open later in the game.
+  // 1849, 1860 and 1862: every zone carries a mark, and some open later in the game.
   let notes = $derived(zoneNotes($gameState));
   let marked = $derived(Object.keys(notes).length > 0);
 
@@ -204,7 +204,7 @@
     const zone = zoneOf(cell);
     const companies = companiesOnMarket.get(`${row}:${col}`) ?? [];
     const parts = [`${where}: ${cellValue(cell)}`];
-    if (zone) parts.push(zoneTitle(zone));
+    if (zone) parts.push(notes[zone]?.title ?? zoneTitle(zone));
     if (zone && notes[zone]?.closed) parts.push('not open yet');
     if (companies.length) parts.push(companies.map((c) => c.name).join(', '));
     return parts.join(' — ');
@@ -290,7 +290,7 @@
           class="legend-item legend-{zone}"
           class:is-closed={note?.closed}
           data-zone={zone}
-          title={zoneTitle(zone)}
+          title={note?.title ?? zoneTitle(zone)}
         >
           <span class="legend-swatch {note ? `zone-${zone}` : ''}" aria-hidden="true">{note?.mark ?? ''}</span>
           <span class="legend-label">{note?.label ?? zoneLabel(zone)}</span>

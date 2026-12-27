@@ -73,7 +73,7 @@ Commands are parsed in `backend-go/internal/domain/game/parser.go`:
 4. Add test in `internal/application/` (co-located, `package application_test`)
 
 ### Game Variants & Colors
-- 7 variants: 1846, 18USA, 18Mex, 1849, 1862, 1830, 1889 Shikkoku
+- 8 variants: 1846, 18USA, 18Mex, 1849, 1860, 1862, 1830, 1889 Shikkoku
 - Colors defined in TWO places (must match!):
   - `backend-go/internal/domain/game/rules_profile.go`
   - `frontend/src/lib/companyColors.ts`

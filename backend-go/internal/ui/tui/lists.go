@@ -140,6 +140,8 @@ func turnText(state *game.State) string {
 // variants have no size only until `banksize` sets one.
 func bankText(state *game.State) string {
 	switch {
+	case state.Nationalised: // 1860: "the bank is now considered to be infinite"
+		return "unlimited"
 	case state.BankSize > 0:
 		return money(state, state.GetBankRemaining())
 	case state.Rules().MAEnabled:

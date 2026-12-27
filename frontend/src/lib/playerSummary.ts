@@ -48,7 +48,8 @@ export interface PlayerSummary {
 
 /** What one share adds to a player's score, which can differ from its market price. */
 function scoreValue(state: GameState, company: Company): number {
-  if (state.gameVariant === '1862' && company.trainless) return Math.floor(company.value / 2);
+  if (state.gameVariant === '1860' && state.options?.fullvalue && !company.operated) return company.value;
+  if (['1860', '1862'].includes(state.gameVariant) && company.trainless) return Math.floor(company.value / 2);
   if (hasBond(state, company)) return company.value - BOND.perShare;
   return company.value;
 }

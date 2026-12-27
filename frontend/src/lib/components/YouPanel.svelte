@@ -28,11 +28,12 @@
 
   let variant = $derived($gameState?.gameVariant ?? '');
 
-  /** What is special about a share you hold (1849, 1862). */
+  /** What is special about a share you hold (1849, 1860, 1862). */
   function shareNote(ticker: string): string {
     const company = $gameState?.companies?.[ticker];
     if (variant === '1849' && company?.lastCert === name) return 'with the last 20%';
-    if (variant === '1862' && company?.trainless) return 'counts half';
+    if (variant === '1860' && $gameState?.options?.fullvalue && !company?.operated) return '';
+    if (['1860', '1862'].includes(variant) && company?.trainless) return 'counts half';
     return '';
   }
 
@@ -187,6 +188,10 @@
                 <span class="tag">{company.chartered ? 'Chartered' : 'Unchartered'}</span>
                 {#if company.trainless}<span class="tag is-warn">No trains: half value</span>{/if}
               {/if}
+              {#if variant === '1860'}
+                {#if company.status === 'NATIONALISED'}<span class="tag">Closed</span>{/if}
+                {#if company.trainless}<span class="tag is-warn">{company.insolvent ? 'Insolvent: half value' : 'No trains: half value'}</span>{/if}
+              {/if}
               {#if company.eToken}<span class="tag">E-token</span>{/if}
               {#if company.status === 'RED'}<span class="tag is-red">Red zone</span>{/if}
             </div>
@@ -195,6 +200,9 @@
               <div><dt>Share price</dt><dd>{money(company.value)}</dd></div>
               {#if company.lastRevenue > 0}
                 <div><dt>Last revenue</dt><dd>{money(company.lastRevenue)}</dd></div>
+              {/if}
+              {#if company.trains?.length}
+                <div><dt>Trains</dt><dd>{company.trains.join(', ')}</dd></div>
               {/if}
               {#if company.tokens}
                 <div><dt>Tokens</dt><dd>{company.tokens}</dd></div>

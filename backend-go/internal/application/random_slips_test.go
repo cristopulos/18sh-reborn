@@ -28,6 +28,9 @@ func meaning(cmd *game.Command) string {
 		}
 		params[key] = value
 	}
+	if params["source"] == "IPO" { // 1860 takes both words for the unsold shares
+		params["source"] = params["company"]
+	}
 	if decision, ok := params["decision"].(string); ok {
 		params["decision"] = map[string]string{"DIV": "DIVIDEND", "D": "DIVIDEND", "HALFDIVIDEND": "HALF", "HALFDIV": "HALF"}[decision]
 		if params["decision"] == "" {
@@ -53,6 +56,13 @@ func (r *randomRun) checkStrictReading(text string) []problem {
 	}
 	if refusal != nil && (strings.HasPrefix(refusal.Message, "Is ") || strings.HasPrefix(refusal.Message, "Name the round")) {
 		return nil
+	}
+	if refusal != nil && r.svc.GetState().GameVariant == "1860" && (strict.Type == game.CmdCompanyDone || strict.Type == game.CmdPayRevenue || strict.Type == game.CmdPayDividends) {
+		// The strict grammar drops a word too many; 1860 asks what it means,
+		// because `noroute` and `subsidy` stand there.
+		if usual := map[game.CommandType]int{game.CmdCompanyDone: 2, game.CmdPayRevenue: 4, game.CmdPayDividends: 3}; len(strings.Fields(text)) > usual[strict.Type] {
+			return nil
+		}
 	}
 	data, err := json.Marshal(r.svc.GetState())
 	if err != nil {
@@ -104,6 +114,11 @@ func slipsOf(st *game.State, words []string, cmd *game.Command) []string {
 			}
 		}
 		return st.GameVariant == "1830" && game.SameToken(name, "B&O") || st.GameVariant == "1889 Shikkoku" && strings.EqualFold(name, "TR")
+	}
+	if st.GameVariant == "1860" {
+		if slips := slips1860(st, words, cmd); slips != nil {
+			return slips
+		}
 	}
 	switch cmd.Type {
 	case game.CmdBuyShares, game.CmdSellShares:

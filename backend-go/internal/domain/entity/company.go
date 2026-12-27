@@ -1,6 +1,8 @@
 // internal/domain/entity/company.go
 package entity
 
+import "slices"
+
 // Company represents a company in the game
 type Company struct {
 	Name        string `json:"name"`
@@ -74,6 +76,13 @@ type Company struct {
 	// operating turn even if its price has fallen back. Manual `value` sets or
 	// clears it; closing the company clears it.
 	Reached377 bool `json:"reached377,omitempty"`
+	// Trains lists the trains an 1860 company owns, smallest first.
+	Trains []string `json:"trains,omitempty"`
+	// Insolvent marks an 1860 company that leases trains until it buys one.
+	Insolvent bool `json:"insolvent,omitempty"`
+	// Dividend is what an 1860 company paid out this operating round; after
+	// nationalisation the lowest ones close.
+	Dividend int `json:"dividend,omitempty"`
 }
 
 // MarketCoords is a row/column pair on a two-dimensional stock market.
@@ -163,5 +172,8 @@ func (c *Company) Clone() *Company {
 		OriginalPar:   c.OriginalPar,
 		LastPresident: c.LastPresident,
 		Reached377:    c.Reached377,
+		Trains:        slices.Clone(c.Trains),
+		Insolvent:     c.Insolvent,
+		Dividend:      c.Dividend,
 	}
 }

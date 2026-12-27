@@ -24,6 +24,9 @@ type PrivateCompany struct {
 	// revenue off the owner's Income. Legacy saves kept closed privates
 	// without this flag; payIncome still subtracts them when it is false.
 	IncomeRemoved bool `json:"incomeRemoved,omitempty"`
+	// ExchangeFor is the 1860 company whose reserved share the owner may take
+	// for this private.
+	ExchangeFor string `json:"exchangeFor,omitempty"`
 }
 
 // legacyAuctionState is the retired pre-manual-buy save layout. Old saves

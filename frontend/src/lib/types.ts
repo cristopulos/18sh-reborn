@@ -124,7 +124,8 @@ export interface Player {
   penalty?: number;
 }
 
-export type CompanyStatus = '' | 'RED' | 'LIQUIDATED';
+/** BANKRUPT and NATIONALISED only in 1860. */
+export type CompanyStatus = '' | 'RED' | 'LIQUIDATED' | 'BANKRUPT' | 'NATIONALISED';
 
 export interface Company {
   name: string;
@@ -171,10 +172,16 @@ export interface Company {
   operatedTurns?: number;
   /** 1862: started in Parliament; absent for an unchartered company. */
   chartered?: boolean;
-  /** 1862: no trains, so its shares count at half price. */
+  /** 1860 and 1862: no trains, so its shares count at half price. */
   trainless?: boolean;
-  /** 1862: no president; the director certificate is in the pool. */
+  /** 1860 and 1862: no president; the director certificate is in the pool. */
   receivership?: boolean;
+  /** 1860: the trains the company owns, like '2+1'. */
+  trains?: string[];
+  /** 1860: no train; it leases one and keeps the revenue. */
+  insolvent?: boolean;
+  /** 1860: dividend paid in this operating round; the lowest ones close after nationalisation. */
+  dividend?: number;
   /** 1862: station tokens bought. */
   tokens?: number;
   /** 1862: the par a refinancing pays out on. */
@@ -201,6 +208,8 @@ export interface PrivateCompany {
   revenue: number;
   owner: string;   // "" if unsold
   soldFor: number; // 0 if unsold
+  /** 1860: company whose reserved share the owner can take for it. */
+  exchangeFor?: string;
 }
 
 /** One command executed in the game, mirrored from backend State.Log (ring-capped at 500 backend-side, newest last). */
@@ -290,9 +299,9 @@ export interface GameState {
   takeovers?: { company: string; by?: string }[];
   /** 1846 corporations taken out of the game at setup. */
   removedCorps?: string[];
-  /** 1849: current phase, '4H' to '16H'. */
+  /** Current phase: '4H' to '16H' in 1849, '2' to '9' in 1860. */
   phase?: string;
-  /** 1849: optional rules, false when off. */
+  /** 1849 and 1860: optional rules, false when off. */
   options?: Record<string, boolean>;
   /** 1849: order in which companies may start. Absent when the players track it themselves. */
   startOrder?: string[];
@@ -302,6 +311,22 @@ export interface GameState {
   bankBroken?: boolean;
   /** 1862: the LNER has formed. */
   lnerFormed?: boolean;
+  /** 1860: the opening auction is over. */
+  auctionOver?: boolean;
+  /** 1860: companies of layers 1 to this one may start. */
+  openLayer?: number;
+  /** 1860: holder of the priority deal at the start of the stock round. */
+  dealCard?: string;
+  /** 1860: new trains sold, by type. */
+  trainsSold?: Record<string, number>;
+  /** 1860: returned trains the bank sells again. */
+  bankTrains?: string[];
+  /** 1860: operating rounds in this set. */
+  orsInSet?: number;
+  /** 1860: stock round number in which the Southern Railway formed. */
+  southernRound?: number;
+  /** 1860: the railways are nationalised. */
+  nationalised?: boolean;
 }
 
 /** One company's turn in an operating round, as tracked for the map. */

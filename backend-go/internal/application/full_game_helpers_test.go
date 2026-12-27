@@ -162,7 +162,9 @@ func (g *fullGame) conserved(where string) {
 		outside += p.Cash
 	}
 	for _, c := range st.Companies {
-		outside += c.Cash
+		if st.GameVariant != "1860" { // 1860: company credits are not the bank's money
+			outside += c.Cash
+		}
 	}
 	if got := g.size - outside; got != g.bank {
 		g.t.Errorf("%s: the bank holds %d, want %d", where, got, g.bank)

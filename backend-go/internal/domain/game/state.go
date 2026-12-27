@@ -141,6 +141,20 @@ type State struct {
 	// final OR set (0 = legacy save: any OR set counts).
 	LNERFormed     bool `json:"lnerFormed,omitempty"`
 	LNERFinalRound int  `json:"lnerFinalRound,omitempty"`
+	// 1860: the opening auction is over; the highest layer of companies that
+	// may start; who held the priority deal card when the stock round began (a
+	// bankruptcy counts from there); the new trains sold by type and the trains
+	// returned to the bank; the operating rounds of the current set; the round
+	// number in which the Southern Railway formed; and whether the railways are
+	// nationalised.
+	AuctionOver   bool           `json:"auctionOver,omitempty"`
+	OpenLayer     int            `json:"openLayer,omitempty"`
+	DealCard      string         `json:"dealCard,omitempty"`
+	TrainsSold    map[string]int `json:"trainsSold,omitempty"`
+	BankTrains    []string       `json:"bankTrains,omitempty"`
+	ORsInSet      int            `json:"orsInSet,omitempty"`
+	SouthernRound int            `json:"southernRound,omitempty"`
+	Nationalised  bool           `json:"nationalised,omitempty"`
 	// Event log (ring-capped at LogCap, persisted)
 	Log []LogEntry `json:"log"`
 
@@ -197,6 +211,7 @@ func NewState(gameName string, gameVariant string) *State {
 		Options:        make(map[string]bool),
 		Log:            make([]LogEntry, 0),
 	}
+	state.CompanyCredits = state.Rules().Presets.CompanyCredits
 	state.RefreshRulesProfile()
 	state.RefreshLoanState()
 	return state
@@ -218,6 +233,12 @@ func (s *State) RefreshRulesProfile() {
 	profile := s.Rules()
 	if profile.Phases.Enabled && s.Phase == "" {
 		s.Phase = profile.Phases.Start
+	}
+	if profile.Island.Enabled {
+		if s.Phase == "" {
+			s.Phase = Trains1860[0].Phase
+		}
+		s.OpenLayer = max(1, s.OpenLayer)
 	}
 	// 1849: materialise every game option so the state JSON always carries the
 	// options map (false = off) once the variant is known.
@@ -308,7 +329,7 @@ func (s *State) Migrate() {
 	// applies. A save that already carries stamps keeps them: a missing stamp
 	// on one corporation (an unfloated 1862 chartered company) is legitimate.
 	stampable := func(comp *entity.Company) bool {
-		return comp.MarketPos != NotOnMarket && (comp.Floated || !comp.Chartered)
+		return comp.MarketPos != NotOnMarket && (comp.Floated || !comp.Chartered && !s.Is1860())
 	}
 	hasStamp, hasUnstamped := false, false
 	for _, comp := range s.Companies {
@@ -389,7 +410,7 @@ func (s *State) Migrate() {
 	// E1: cert limits arrived later. A legacy save has no playerCount, which
 	// means "never locked" → unlimited certificates (CertLimit stays 0).
 	// Once the 1862 LNER has formed, 0 is the limit it set (nobody held a share).
-	if s.PlayerCount > 0 && s.CertLimit == 0 && !s.LNERFormed {
+	if s.PlayerCount > 0 && s.CertLimit == 0 && !s.certLimitLifted() {
 		s.CertLimit = s.Rules().Certs.LimitFor(s.PlayerCount)
 	}
 
@@ -768,7 +789,7 @@ func (s *State) buildOperatingQueue() []string {
 		if !comp.Floated {
 			continue
 		}
-		if comp.Status == CompanyStatusRed || comp.Status == CompanyStatusLiquidated {
+		if comp.Status == CompanyStatusRed || comp.Status == CompanyStatusLiquidated || comp.Status == CompanyStatusNationalised {
 			continue
 		}
 		queue = append(queue, name)
@@ -901,7 +922,7 @@ func (s *State) canOperate(name string) bool {
 	if !ok || !comp.Floated || comp.Done {
 		return false
 	}
-	return comp.Status != CompanyStatusRed && comp.Status != CompanyStatusLiquidated
+	return comp.Status != CompanyStatusRed && comp.Status != CompanyStatusLiquidated && comp.Status != CompanyStatusNationalised
 }
 
 // GetPoolShares returns the number of shares of a company sitting in the bank
@@ -1055,6 +1076,14 @@ func (s *State) Clone() *State {
 	clone.BankBroken = s.BankBroken
 	clone.LNERFormed = s.LNERFormed
 	clone.LNERFinalRound = s.LNERFinalRound
+	clone.AuctionOver = s.AuctionOver
+	clone.OpenLayer = s.OpenLayer
+	clone.DealCard = s.DealCard
+	clone.TrainsSold = maps.Clone(s.TrainsSold)
+	clone.BankTrains = slices.Clone(s.BankTrains)
+	clone.ORsInSet = s.ORsInSet
+	clone.SouthernRound = s.SouthernRound
+	clone.Nationalised = s.Nationalised
 	clone.StartOrder = slices.Clone(s.StartOrder)
 	if s.Options != nil {
 		clone.Options = make(map[string]bool, len(s.Options))
@@ -1146,6 +1175,7 @@ func (s *State) Clone() *State {
 			Treasury:      c.Treasury,
 			Closed:        c.Closed,
 			IncomeRemoved: c.IncomeRemoved,
+			ExchangeFor:   c.ExchangeFor,
 		})
 	}
 

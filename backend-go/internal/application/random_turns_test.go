@@ -219,7 +219,7 @@ func checkAnswer(cmd *game.Command, res *game.Result, before, after *tableView) 
 		for _, name := range before.queue {
 			c, there := before.companies[name]
 			decided := before.decided[name]
-			if before.variant == "1849" || before.variant == "1862" { // other commands take the decision too
+			if before.variant == "1849" || before.variant == "1860" || before.variant == "1862" { // other commands take the decision too
 				decided = before.decidedIn[name] == strings.Replace(before.now(), " ", "", 1)
 			}
 			if there && before.round == game.RoundOR && before.variant != "18USA" && !c.Done && !decided {
@@ -240,7 +240,7 @@ func checkAnswer(cmd *game.Command, res *game.Result, before, after *tableView) 
 // checkOldSave loads the game as a version without the marks of the revenue
 // decisions saved it: they are found again.
 func checkOldSave(st *game.State, data []byte) []problem {
-	if st.Round != game.RoundOR {
+	if st.Round != game.RoundOR || st.GameVariant == "1860" { // 1860 has had the marks from the start
 		return nil
 	}
 	old := &game.State{}

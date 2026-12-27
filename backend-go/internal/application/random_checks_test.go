@@ -61,6 +61,7 @@ type tableView struct {
 	seats, certLimit     int                // players at the start and the limit shown
 	bonds                map[string]string  // 1849: the operating round a company issued its bond in
 	priority, nextInTurn string
+	isle                 isleView          // 1860
 	startOrder           []string          // 1849: the companies that take part, in order
 	decidedIn            map[string]string // 1849: the round a company last typed its revenue in
 }
@@ -81,6 +82,7 @@ func viewOf(st *game.State) *tableView {
 		priority: st.PriorityDeal, nextInTurn: st.NextSRPlayer,
 		startOrder: slices.Clone(st.StartOrder), decidedIn: map[string]string{},
 	}
+	v.isle = isleOf(st)
 	for name := range st.Companies {
 		v.decidedIn[name] = st.SaleBundles["revdecision|"+name]
 	}
@@ -90,7 +92,7 @@ func viewOf(st *game.State) *tableView {
 	for _, e := range st.Log {
 		if e.Round == string(v.round) && e.RoundNumber == v.roundNumber && e.ORNumber == v.or {
 			switch game.CommandType(e.Command) {
-			case game.CmdPayRevenue, game.CmdPayDividends, game.CmdHudson:
+			case game.CmdPayRevenue, game.CmdPayDividends, game.CmdHudson, game.CmdBuyTrain:
 				v.ran[e.Actor] = true
 			case game.CmdCompanyDone: // 18USA and 18Mex: the turn ends without a decision
 				if c := st.Companies[e.Actor]; c != nil && c.Floated && v.variant != "18USA" {
@@ -110,7 +112,7 @@ func viewOf(st *game.State) *tableView {
 		v.players[name] = *p
 	}
 	for name, c := range st.Companies {
-		v.companies[name] = *c
+		v.companies[name] = *c.Clone()
 	}
 	for _, s := range st.Shares {
 		if s.Count < 0 {
@@ -484,6 +486,7 @@ var (
 var certificateLimits = map[string]map[int]int{
 	"1830":          {2: 28, 3: 20, 4: 16, 5: 13, 6: 11},
 	"1849":          {3: 12, 4: 11, 5: 9},
+	"1860":          {2: 32, 3: 21, 4: 16},
 	"1862":          {2: 25, 3: 18, 4: 13, 5: 11, 6: 10, 7: 9, 8: 8},
 	"1889 Shikkoku": {2: 25, 3: 19, 4: 14, 5: 12, 6: 11},
 	"18USA":         {2: 32, 3: 21, 4: 16, 5: 16, 6: 13, 7: 11},
@@ -511,6 +514,9 @@ func checkLimits(cmd *game.Command, before, after *tableView) []problem {
 		return nil
 	}
 	limit := after.certLimit
+	if after.variant == "1860" && before.phase >= "8" {
+		return nil // no limit any more
+	}
 	if table := certificateLimits[after.variant]; table != nil && !after.lner {
 		players := after.seats
 		if after.variant == "18USA" { // bankrupt players no longer count (15)
@@ -540,7 +546,7 @@ func checkLimits(cmd *game.Command, before, after *tableView) []problem {
 		// 1849 9.1, 1862 6.5.2: a player at the limit buys nothing, even if the
 		// exchange for a president's certificate lowers the number afterwards.
 		if n := countCertificates(before, name); n >= limit && cmd.Type == game.CmdBuyShares &&
-			(after.variant == "1849" || after.variant == "1862") {
+			(after.variant == "1849" || after.variant == "1860" || after.variant == "1862") {
 			out = append(out, problem{key: "certificates: bought at the limit", text: fmt.Sprintf("%s held %d certificates and still bought, the limit is %d", name, n, limit)})
 		}
 		if n := countCertificates(after, name); n > limit && n > countCertificates(before, name) {
@@ -885,6 +891,10 @@ func expectedMoney(kind game.CommandType, a args, before, after *tableView) *led
 	l := &ledger{want: map[string]int{}, free: map[string]bool{}, paid: map[string]int{}}
 	company := a.str("company")
 	comp := before.companies[company]
+	if before.variant == "1860" {
+		money1860(l, kind, a, before, after)
+		return l
+	}
 	switch kind {
 	case game.CmdAddPlayer:
 		l.pay(a.str("name"), a.num("cash"))
@@ -1546,6 +1556,9 @@ func checkRough(cmd *game.Command, before, after *tableView) []problem {
 
 // checkSharesMoved checks that the shares moved are the ones the command names.
 func checkSharesMoved(cmd *game.Command, before, after *tableView) []problem {
+	if before.variant == "1860" {
+		return shares1860(cmd, before, after)
+	}
 	a := args(cmd.Params)
 	company := a.str("company")
 	want := map[string]map[string]int{}
@@ -1670,6 +1683,9 @@ func checkScores(v *tableView) []problem {
 			}
 			if v.variant == "1862" && c.Trainless { // half, rounded down (6.4.1)
 				price /= 2
+			}
+			if v.variant == "1860" {
+				price = share1860(v, c)
 			}
 			want += owners[name] * price
 		}

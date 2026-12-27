@@ -111,6 +111,24 @@ const colors1849: Record<string, CompanyColorEntry> = {
   SFA: { background: '#A86A8A', text: '#3D3D3D' },
 };
 
+// 1860 (Isle of Wight) - colors of the printed companies.
+// Must stay in sync with backend-go/internal/domain/game/rules_profile.go
+// (variantPalettes["1860"]).
+const colors1860: Record<string, CompanyColorEntry> = {
+  'C&N': { background: '#00BFFF', text: '#000000' },
+  IOW: { background: '#FF0000', text: '#FFFFFF' },
+  IWNJ: { background: '#000000', text: '#FFFFFF' },
+  FYN: { background: '#008000', text: '#FFFFFF' },
+  NGSTL: { background: '#FFFF00', text: '#000000' },
+  'BHI&R': { background: '#8B008B', text: '#FFFFFF' },
+  'S&C': { background: '#00008B', text: '#FFFFFF' },
+  'VY&SC': { background: '#9ACD32', text: '#000000' },
+
+  // Printed spellings.
+  NGStL: { background: '#FFFF00', text: '#000000' },
+  VYSC: { background: '#9ACD32', text: '#000000' },
+};
+
 // 1862 - softer palette
 const colors1862: Record<string, CompanyColorEntry> = {
   LH: { background: '#A8C5D9', text: '#9A4A5A' },
@@ -182,6 +200,7 @@ export const companyColorMaps: Record<string, Record<string, CompanyColorEntry>>
   '18USA': colors18USA,
   '18Mex': colors18Mex,
   '1849': colors1849,
+  '1860': colors1860,
   '1862': colors1862,
   '1830': colors1830,
   '1889 Shikkoku': colors1889,
@@ -320,6 +339,7 @@ const BANDS: Record<string, Record<string, BandKind>> = {
     'B&O': 'solid', BO: 'solid', B_O: 'solid',
     'C&O': 'striped', CO: 'striped', C_O: 'striped',
   },
+  '1860': { IWNJ: 'solid', 'S&C': 'striped' },
   '1862': {
     LH: 'solid', NS: 'striped',
     NB: 'solid', NE: 'striped',

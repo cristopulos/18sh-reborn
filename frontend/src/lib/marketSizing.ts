@@ -13,7 +13,7 @@
 //    that is left, stepping down (or into a two-column mini-grid, then a
 //    "+N" badge) so a pile never crosses the cell border.
 //
-// `marked` boards (1849 and 1862) print a mark in every zone and have small
+// `marked` boards (1849, 1860 and 1862) print a mark in every zone and have small
 // cells with short tickers, so some limits differ.
 
 import type { PlacedCompany } from './marketPlacement';

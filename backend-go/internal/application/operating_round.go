@@ -265,8 +265,8 @@ func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) strin
 // advanceSRPlayerAfterCommand moves the turn and the priority deal to the left
 // of the player who just acted in a stock round (§11.8).
 func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *game.Result) {
-	if gs.state.Round != game.RoundSR {
-		return
+	if gs.state.Round != game.RoundSR || gs.is1860() {
+		return // the 1860 handlers pass the turn themselves
 	}
 	gs.noteSaleTurnActor1849(cmd, result)
 	// 1862 4.1: the priority deal does not move during Parliament rounds; a

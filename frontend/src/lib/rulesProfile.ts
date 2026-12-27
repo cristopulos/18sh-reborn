@@ -117,21 +117,31 @@ export function zoneTitle(zone: ZoneKind): string {
   return zone ? ZONE_TITLES[zone] : '';
 }
 
-// --- 1849 and 1862 ----------------------------------------------------------
+// --- 1849, 1860 and 1862 ----------------------------------------------------------
 
 /** 1849 phases, in order. */
 const PHASES = ['4H', '6H', '8H', '10H', '12H', '16H'];
 
-/** The phase, or that the LNER has formed; '' when the game has neither. */
+/** The phase, or the last stage of 1860 and 1862; '' when the game has neither. */
 export function stageLabel(state: GameState | null | undefined): string {
   if (state?.gameVariant === '1849' && state.phase) return `Phase ${state.phase}`;
   if (state?.gameVariant === '1862' && state.lnerFormed) return 'LNER formed';
+  if (state?.gameVariant === '1860') {
+    if (state.nationalised) return 'Nationalised';
+    if (state.phase) return `Phase ${state.phase}`;
+  }
   return '';
 }
 
 export function stageTitle(state: GameState | null | undefined): string {
   if (state?.gameVariant === '1862') {
     return 'The LNER has formed: selling no longer moves prices, and the game ends after operating round 3 of this set';
+  }
+  if (state?.gameVariant === '1860' && state.nationalised) {
+    return 'No more stock rounds: everything is paid out, and the lowest dividends close after each round';
+  }
+  if (state?.gameVariant === '1860' && state.phase === '9') {
+    return 'The Southern Railway has formed: no track, bases or halts from the next stock round on';
   }
   return 'Current phase';
 }
@@ -149,11 +159,13 @@ export function lastCertHolder(company: Company): string {
   return company.lastCert === 'POOL' ? 'bank pool' : company.lastCert;
 }
 
-/** How a market zone looks on the 1849 and 1862 boards. */
+/** How a market zone looks on the 1849, 1860 and 1862 boards. */
 export interface ZoneNote {
   /** Short text in the cell and in the legend, so color is never the only sign. */
   mark: string;
   label: string;
+  /** Tooltip, when the general one does not fit the game. */
+  title?: string;
   /** Not open in the current phase. */
   closed?: boolean;
 }
@@ -178,6 +190,23 @@ export function zoneNotes(
       endgame,
     };
   }
+  if (state?.gameVariant === '1860') {
+    return {
+      par: { mark: 'P', label: 'Par' },
+      repar: {
+        mark: 'R',
+        label: 'Par after a bankruptcy',
+        title: 'Only a company that went bankrupt can start here',
+      },
+      'ignore-one': {
+        mark: '•',
+        label: ZONE_LABELS['ignore-one'],
+        title: 'The first share sold here does not move the price',
+      },
+      close: { mark: '✕', label: 'Bankrupt', title: 'The company goes bankrupt' },
+      endgame,
+    };
+  }
   if (state?.gameVariant === '1862') {
     return {
       par: { mark: 'C', label: 'Par, any company' },
@@ -199,15 +228,25 @@ const OPTION_BADGES: Record<string, { label: string; title: string }> = {
   lateift: { label: 'IFT later', title: 'IFT is never among the first three companies to start' },
 };
 
-/** The 1849 optional rules that are on, or the 1846 corporations removed at setup. */
+const OPTION_BADGES_1860: Record<string, { label: string; title: string }> = {
+  fullvalue: { label: 'Full value', title: 'Shares of a company that has not operated sell at the full price' },
+  anyorder: { label: 'Any order', title: 'Companies may start in any order; only one may wait for its first turn' },
+  two7: { label: 'Two 7+4', title: 'The bank has two 7+4 trains' },
+  notrainlimit: { label: 'No train limit', title: 'A company may own any number of trains' },
+  originallease: { label: 'Half-revenue lease', title: 'An insolvent company earns half of the normal revenue' },
+  simplelease: { label: 'Fixed lease', title: 'A leased train always earns the most it can' },
+};
+
+/** The 1849 and 1860 optional rules that are on, or the 1846 corporations removed at setup. */
 export function buildOptionBadges(state: GameState | null | undefined): FeatureBadge[] {
   if (state?.gameVariant === '1846' && state.removedCorps?.length) {
     const names = state.removedCorps.join(', ');
     return [{ key: 'removed', label: `Not in this game: ${names}`, title: 'Removed at setup; trains cannot run through their home cities' }];
   }
-  if (state?.gameVariant !== '1849') return [];
-  return Object.entries(OPTION_BADGES)
-    .filter(([key]) => state.options?.[key])
+  const badges = { '1849': OPTION_BADGES, '1860': OPTION_BADGES_1860 }[state?.gameVariant ?? ''];
+  if (!badges) return [];
+  return Object.entries(badges)
+    .filter(([key]) => state?.options?.[key])
     .map(([key, badge]) => ({ key, ...badge }));
 }
 
@@ -371,6 +410,13 @@ export function certRuleInfo(profile: RulesProfile | null | undefined): CertRule
         'Certificates held / limit — 12 with 3 players, 11 with 4 (9 when four players use five companies), 9 with 5; privates count, 20% certificates count once',
     };
   }
+  if (variant === '1860') {
+    return {
+      badge: 'by count',
+      title:
+        "Certificates held / limit — 32, 21 or 16 with 2, 3 or 4 players; privates count, the director's certificate counts once; no limit after the first 8+4 train",
+    };
+  }
   if (variant === '1862') {
     return {
       badge: 'by count',
@@ -401,6 +447,7 @@ const LEGACY_FLOAT_PERCENT: Record<string, number> = {
   '1830': 60,
   '1846': 20,
   '1849': 20,
+  '1860': 50,
   '1862': 50,
   '1889 Shikkoku': 50,
 };
@@ -426,6 +473,13 @@ function floatFact(profile: RulesProfile): RuleFact | null {
       key: 'float',
       label,
       title: `Incremental capitalization — ${floats}; it is paid for its shares as they are bought`,
+    };
+  }
+  if (profile.variant === '1860') {
+    return {
+      key: 'float',
+      label,
+      title: 'Full capitalization — the company floats when players hold 50% and receives 10× par in company credits',
     };
   }
   if (profile.variant === '1862') {
@@ -486,6 +540,13 @@ function certFact(profile: RulesProfile): RuleFact | null {
 }
 
 function presidencyFact(profile: RulesProfile): RuleFact | null {
+  if (profile.variant === '1860') {
+    return {
+      key: 'presidency',
+      label: "20% director's cert",
+      title: "The director holds a 20% certificate; when nobody has two shares the company is in receivership",
+    };
+  }
   if (profile.variant === '1862') {
     return {
       key: 'presidency',

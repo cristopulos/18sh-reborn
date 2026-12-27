@@ -19,6 +19,10 @@ func (s *State) Worths() map[string]int {
 				if rules.Chartered.Enabled && comp.Trainless {
 					value = EffectivePrice1862(comp.Value, true)
 				}
+				// 1860: half, rounded down for each share, without a train.
+				if rules.Island.Enabled {
+					value = s.SalePrice1860(comp.Name)
+				}
 				// 1849 rules v6 14.2: each share of a corporation with an
 				// outstanding bond is worth L.100 less than the market value,
 				// to a minimum of L.0 per share.

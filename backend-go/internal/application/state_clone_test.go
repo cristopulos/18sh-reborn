@@ -75,6 +75,14 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.BankBroken = true
 	s.LNERFormed = true
 	s.LNERFinalRound = 5
+	s.AuctionOver = true
+	s.OpenLayer = 3
+	s.DealCard = "BOB"
+	s.TrainsSold = map[string]int{"2+1": 4}
+	s.BankTrains = []string{"3+2"}
+	s.ORsInSet = 2
+	s.SouthernRound = 9
+	s.Nationalised = true
 
 	s.Players = map[string]*entity.Player{
 		"ALICE": {Name: "ALICE", Cash: 1234, Income: 90, Color: "#C45C5C", Bankrupt: true, Penalty: 750},
@@ -114,6 +122,9 @@ func newCloneFixture(t *testing.T) *game.State {
 			Tokens:        3,
 			OriginalPar:   68,
 			LastPresident: "BOB",
+			Trains:        []string{"2+1", "4+2"},
+			Insolvent:     true,
+			Dividend:      120,
 		},
 	}
 
@@ -137,6 +148,7 @@ func newCloneFixture(t *testing.T) *game.State {
 			Treasury:      70,
 			Closed:        true,
 			IncomeRemoved: true,
+			ExchangeFor:   "PRR",
 		},
 	}
 
@@ -237,6 +249,9 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.LNERFormed = false
 	clone.ETokenSold = 0
 	clone.LNERFinalRound = 0
+	clone.TrainsSold["2+1"] = -1
+	clone.BankTrains[0] = "mutated"
+	clone.Companies["PRR"].Trains[0] = "mutated"
 
 	if original.Players["ALICE"].Cash != 1234 ||
 		original.Log[0].Effects[0] != "PRR.cash +250" ||
@@ -257,6 +272,9 @@ func TestStateCloneIsFaithful(t *testing.T) {
 		original.LNERFormed != true ||
 		original.ETokenSold != 2 ||
 		original.LNERFinalRound != 5 ||
+		original.TrainsSold["2+1"] != 4 ||
+		original.BankTrains[0] != "3+2" ||
+		original.Companies["PRR"].Trains[0] != "2+1" ||
 		original.CertCounts["ALICE"] != 6 ||
 		original.OverHolding["ALICE"][0] != "PRR" ||
 		original.Shorts[0].Count != 2 ||

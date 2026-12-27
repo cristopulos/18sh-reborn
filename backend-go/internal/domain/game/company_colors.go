@@ -77,6 +77,7 @@ var variantCompanyOrder = map[string][]string{
 	"18Mex":         {"NRM", "CPR", "PR", "MCR", "MR", "SPRM", "TMR", "URY", "IR", "SB", "SER"},
 	"1849":          {"AFG", "ATA", "CTL", "IFT", "RCS", "SFA"},
 	"1862":          {"LH", "NB", "WVR", "YN", "LE", "ESR", "LD", "ECR", "EUR", "ENR", "FDR", "NGC", "EH", "WSTI", "NS", "IB", "NE", "WF", "WNR", "SVR"},
+	"1860":          {"C&N", "IOW", "IWNJ", "FYN", "NGSTL", "BHI&R", "S&C", "VY&SC"},
 	"1830":          {"PRR", "NYC", "CPR", "B&O", "C&O", "ERIE", "NYNH", "B&M"},
 	"1889 Shikkoku": {"AR", "IR", "SR", "KO", "TR", "KU", "UR"},
 }
@@ -101,6 +102,7 @@ var variantColorAliases = map[string]map[string]string{
 		"BO": "B&O", "B_O": "B&O",
 		"NNH": "NYNH", // the ticker in the rulebook
 	},
+	"1860": {"VYSC": "VY&SC"},
 	"1889 Shikkoku": {
 		"SAN": "SR", "IYO": "IR", "TAKA": "KO", "TER": "TR", "TKR": "KU",
 		"AWA": "AR", "UWA": "UR",
@@ -116,6 +118,7 @@ var variantColorAliases = map[string]map[string]string{
 // tracker names differently. They never replace a company of that very name.
 var typedCompanyAliases = map[string]map[string]string{
 	"1830": {"NNH": "NYNH"},
+	"1860": {"VYSC": "VY&SC"},
 }
 
 // CompanyAlias returns the tracker's ticker for another printed one.

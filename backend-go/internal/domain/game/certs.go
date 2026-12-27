@@ -262,7 +262,7 @@ func (s *State) overHolding(player string) []string {
 // when within the limits or when no such rule applies, as in 1862 once the LNER
 // has formed.
 func (s *State) MustSellFirst(player string, certLimit int) []string {
-	if !s.Rules().Certs.SellOverLimitFirst || s.LNERFormed {
+	if !s.Rules().Certs.SellOverLimitFirst || s.certLimitLifted() {
 		return nil
 	}
 	var reasons []string
