@@ -71,10 +71,10 @@ effects of skipped phases also apply). The tracker does not know the trains.
   start. The order is optional: without one the players watch it themselves.
 - Par needs the president to have twice the par in cash; the president buys the
   20% certificate, the company receives that and pays its token fee.
-- RSA: while no company has started and a player owns the open RSA, only that
+- RSA: while no company has ever started and a player owns the open RSA, only that
   player may start the first company (the first in the order, if one is set).
   They pay nothing; the bank pays the
-  company twice the par. RSA closes when that company buys its first train:
+  company twice the par. A company that closes does not bring this back. RSA closes when that company buys its first train:
   `close RSA`.
 - A closed company goes to the end of the order and may start again beginning
   with the next stock round, whether it closed in a stock round or an operating
@@ -102,7 +102,9 @@ effects of skipped phases also apply). The tracker does not know the trains.
   10% certificates.
 - `lastcert ATA ALICE` moves the last certificate to another holder with enough
   shares, for the cases where players may choose.
-- Holding limit 60%, pool limit 50%. No sale before the company has operated.
+- Holding limit 60%, pool limit 50%. No sale before the company
+  has finished its first operating turn, and no sale in an operating round that
+  changes the president of the operating company.
 - A player who sold a certificate of a company may not buy stock of that
   company until the next stock round (9.3).
 - No short selling.
@@ -141,7 +143,8 @@ effects of skipped phases also apply). The tracker does not know the trains.
 
 `option <name> on|off`, before the first par; saved with the game; undoable.
 
-- `bonds`: from 8H each company may issue one bond of 500 (`ATA loan 1`): 1
+- `bonds`: from 8H each company may, in its own operating turn, issue one bond
+  of 500 (`ATA loan 1`): 1
   left. `ATA repay 1`: 1 right, needs 500 plus the 50 interest due this turn
   (interest is paid before the bond is repaid). Not both in one turn. Interest
   of 50 per operating round is due when the company's turn ends, also in the

@@ -170,7 +170,7 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 		}
 	}
 	if result.Success && result.StateChanged && gs.rules().Phases.Enabled && cmd.Type != game.CmdUndo {
-		gs.afterCommand1849(result)
+		gs.afterCommand1849(cmd, before1849, result)
 	}
 	if result.Success && result.StateChanged && gs.rules().Chartered.Enabled && cmd.Type != game.CmdUndo {
 		gs.afterCommand1862(result)
@@ -550,6 +550,7 @@ func (gs *GameService) addPlayer(params map[string]interface{}) *game.Result {
 		return game.NewResult(false, fmt.Sprintf("Players are locked at %d (the game has started)", gs.state.PlayerCount), false)
 	}
 
+	oldLimit := gs.companyLimitNow1849()
 	player := entity.NewPlayer(name, cash)
 	player.Color = gs.assignPlayerColor()
 	gs.state.AddPlayer(player)
@@ -561,7 +562,7 @@ func (gs *GameService) addPlayer(params map[string]interface{}) *game.Result {
 	}
 
 	res := game.NewResult(true, fmt.Sprintf("Player %s created with $%d", name, cash), true)
-	res.Effects = gs.followRosterBank()
+	res.Effects = append(gs.followRosterBank(), gs.refitStartOrder1849(oldLimit)...)
 	return res
 }
 
@@ -586,6 +587,7 @@ func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result 
 	}
 
 	seats := gs.state.TurnOrder
+	oldLimit := gs.companyLimitNow1849()
 	gs.state.RemovePlayer(name)
 
 	// 1862: the 30% presidency threshold replaces the generic holder refresh.
@@ -596,12 +598,10 @@ func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result 
 	}
 
 	// POOL move: shares leaving a player can change presidencies.
-	// 1846 5.24: a tie goes clockwise from the leaving president, so their seat
-	// still counts while the presidencies move.
+	// A tie goes clockwise from the leaving president (1846 5.24, 1830 4.4), so
+	// their seat still counts while the presidencies move.
 	remaining := gs.state.TurnOrder
-	if gs.is1846() {
-		gs.state.TurnOrder = seats
-	}
+	gs.state.TurnOrder = seats
 	var effects []string
 	for companyName := range gs.state.Companies {
 		effects = append(effects, gs.refreshCompanyHoldings(companyName)...)
@@ -611,6 +611,7 @@ func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result 
 	if gs.rules().LastCertificate {
 		// 1849: a removed last-certificate holder hands the designation on.
 		gs.state.RepairLastCert()
+		effects = append(effects, gs.refitStartOrder1849(oldLimit)...)
 	}
 
 	res := game.NewResult(true, fmt.Sprintf("Player %s removed", name), true)
@@ -859,6 +860,9 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 			// whether the corrected price is 377, so a mistyped 377 corrected
 			// down does not doom the game and setting 377 by hand counts.
 			comp.Reached377 = ops.Zones(pos).Endgame
+		}
+		if gs.is1862() && !ops.Zones(pos).Endgame {
+			gs.correctTopReached1862(company)
 		}
 		res := game.NewResult(true, fmt.Sprintf("%s value manually set $%d → $%d (market position %d)",
 			company, old, snapped, pos), true)
@@ -1713,6 +1717,13 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	// 1849: an empty bank ends the game when the next stock round would start.
 	if roundType == game.RoundSR && gs.state.BankBroken && gs.rules().Phases.Enabled {
 		line, effects := gs.finishGame("the bank is empty")
+		res := game.NewResult(true, line, true)
+		res.Effects = effects
+		return res
+	}
+
+	if gs.onePlayerLeft1849() {
+		line, effects := gs.finishGame("only one player is left")
 		res := game.NewResult(true, line, true)
 		res.Effects = effects
 		return res

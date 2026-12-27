@@ -59,6 +59,8 @@ type tableView struct {
 	seats, certLimit     int                // players at the start and the limit shown
 	bonds                map[string]string  // 1849: the operating round a company issued its bond in
 	priority, nextInTurn string
+	startOrder           []string          // 1849: the companies that take part, in order
+	decidedIn            map[string]string // 1849: the round a company last typed its revenue in
 }
 
 func viewOf(st *game.State) *tableView {
@@ -75,6 +77,10 @@ func viewOf(st *game.State) *tableView {
 		eTokenSold: st.ETokenSold, roundingMethod: st.RoundingMethod, layout: st.MarketLayout,
 		seats: st.PlayerCount, certLimit: st.CertLimit,
 		priority: st.PriorityDeal, nextInTurn: st.NextSRPlayer,
+		startOrder: slices.Clone(st.StartOrder), decidedIn: map[string]string{},
+	}
+	for name := range st.Companies {
+		v.decidedIn[name] = st.SaleBundles["revdecision|"+name]
 	}
 	for _, t := range st.Takeovers {
 		v.gone = append(v.gone, t.Company)
@@ -519,6 +525,12 @@ func checkLimits(cmd *game.Command, before, after *tableView) []problem {
 		if _, ok := after.players[name]; !ok {
 			continue // companies have no limit
 		}
+		// 1849 9.1, 1862 6.5.2: a player at the limit buys nothing, even if the
+		// exchange for a president's certificate lowers the number afterwards.
+		if n := countCertificates(before, name); n >= limit && cmd.Type == game.CmdBuyShares &&
+			(after.variant == "1849" || after.variant == "1862") {
+			out = append(out, problem{key: "certificates: bought at the limit", text: fmt.Sprintf("%s held %d certificates and still bought, the limit is %d", name, n, limit)})
+		}
 		if n := countCertificates(after, name); n > limit && n > countCertificates(before, name) {
 			out = append(out, problem{key: "certificates: over the limit", text: fmt.Sprintf("%s bought up to %d certificates, the limit is %d", name, n, limit)})
 		}
@@ -667,6 +679,59 @@ func checkClosures(cmd *game.Command, before, after *tableView) []problem {
 		}
 		if now.Loans != 0 {
 			out = append(out, problem{key: "closing: loans", text: fmt.Sprintf("%s closed but still has %d loans", name, now.Loans)})
+		}
+	}
+	return out
+}
+
+// checkCompanyTurns checks what the rules of 1849 and 1862 tie to the turn of a company.
+func checkCompanyTurns(cmd *game.Command, before, after *tableView) []problem {
+	var out []problem
+	wrong := func(key, format string, values ...any) {
+		out = append(out, problem{key: key, text: fmt.Sprintf(format, values...)})
+	}
+	a := args(cmd.Params)
+	company := a.str("company")
+	was, now := before.companies[company], after.companies[company]
+	switch {
+	case after.variant == "1862" && cmd.Type == game.CmdMerge: // 7.5.6, 7.14: the trains go along
+		absorbed, survivor := before.companies[a.str("absorbed")], before.companies[a.str("survivor")]
+		if want := absorbed.Trainless && survivor.Trainless; after.companies[survivor.Name].Trainless != want {
+			wrong("merger: trains", "%s (trainless %v) took over %s (trainless %v) and is trainless: %v",
+				survivor.Name, survivor.Trainless, absorbed.Name, absorbed.Trainless, !want)
+		}
+	case after.variant != "1849":
+	case cmd.Type == game.CmdSellShares:
+		if was.OperatedTurns == 0 && (!was.Operated || before.decidedIn[company] == fmt.Sprintf("OR%d.%d", before.roundNumber, before.or)) { // 9.2
+			wrong("sale: before the first turn ended", "%s was sold before it had completed an operating turn", company)
+		}
+		if before.round == game.RoundOR && before.active == company && now.Status != liquidated && now.President != was.President { // 10.7
+			wrong("sale: president of the operating company", "a sale moved %s from %s to %s in its own turn", company, was.President, now.President)
+		}
+	case cmd.Type == game.CmdLoan || cmd.Type == game.CmdRepay: // 14.2
+		if before.round != game.RoundOR || before.active != company || was.Done {
+			wrong("bond: outside the own turn", "%s of %s while %s was operating (%s)", cmd.Type, company, before.active, before.now())
+		}
+	case cmd.Type == game.CmdNextRound: // 13
+		left := 0
+		for _, p := range before.players {
+			if !p.Bankrupt {
+				left++
+			}
+		}
+		if before.seats > 1 && left < 2 && !after.gameOver {
+			wrong("end: one player left", "%d of %d players are left and the game goes on", left, before.seats)
+		}
+	}
+	if after.variant == "1849" {
+		for _, p := range after.privates { // 11
+			if !p.Closed && after.companies[p.Owner].Status == liquidated {
+				wrong("closing: privates", "%s closed but %s is still open", p.Owner, p.Name)
+			}
+		}
+		// 2.2: five companies for three players, or for four with the option.
+		if n := after.seats; (n == 3 || n == 4 && after.options["fivecorps"]) && len(after.startOrder) > 5 {
+			wrong("company order: too long", "%d players start %v", n, after.startOrder)
 		}
 	}
 	return out
@@ -1052,8 +1117,9 @@ func moneyOfPar(l *ledger, a args, before, after *tableView) {
 		home := map[string]int{"AFG": 40, "ATA": 30, "CTL": 40, "IFT": 90, "RCS": 130, "SFA": 40}[company]
 		l.pay(company, bought*now.Par-home)
 		for _, p := range before.privates {
-			if p.Name == "RSA" && !p.Closed && p.Owner == buyer {
-				l.free[buyer], l.free[company] = true, true
+			// Only the first company ever: a closed one stays in the list.
+			if p.Name == "RSA" && !p.Closed && p.Owner == buyer && len(before.companies) == 0 {
+				cost = 0
 			}
 		}
 	case "1846", "18USA":

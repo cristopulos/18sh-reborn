@@ -189,7 +189,7 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 	// F2: profile-driven certificate and ownership limits (18USA / 1830 /
 	// 1846). 1830 o/b market cells exempt the buyer.
 	if buyerIsPlayer && longCount > 0 {
-		if msg := gs.checkPurchaseLimits(buyer, company, longCount); msg != "" {
+		if msg := gs.checkPurchaseLimits(buyer, company, longCount, buysLastCert); msg != "" {
 			return game.NewResult(false, msg, false)
 		}
 	}
@@ -788,7 +788,7 @@ func (gs *GameService) transferShares(params map[string]interface{}) *game.Resul
 		}
 	}
 	if longs := count - gs.state.GetShortCountFor(to, company); longs > 0 {
-		if msg := gs.checkPurchaseLimits(to, company, longs); msg != "" {
+		if msg := gs.checkPurchaseLimits(to, company, longs, false); msg != "" {
 			return game.NewResult(false, msg, false)
 		}
 	}
