@@ -1104,6 +1104,25 @@ listed in `knownIssues` in `random_regressions_test.go` with a skipped
 `knownBug` test of its own (`KNOWN_ISSUES=1 go test ./internal/application
 -run KnownIssue` runs those tests); the list is currently empty.
 
+`TestRandomMapRoutesAndEdits` builds seeded random map states for 1830, 1846,
+1849, 1860, 1862, 1889 Shikkoku and 18USA by offering random tile and station
+edits to `Board.Apply` (keeping only accepted ones, including upgrades, plain
+hexes, double villages and 1860 halts). After every accepted edit it checks
+that undo restores the exact prior board snapshot, that encoding/decoding and
+saving/loading the map round trips, and that a refused edit changes nothing.
+On each state it compares the production best-route revenue with a slow,
+independent exhaustive oracle written from the variant rules. The normal run
+uses 50 states per variant and fixed seeds in about five seconds. For a longer
+run:
+
+```bash
+MAP_RANDOM_STATES=200 MAP_RANDOM_SEED=1 \
+  go test ./internal/domain/board -run TestRandomMapRoutesAndEdits -v -timeout 0
+```
+
+`MAP_RANDOM_STATES` sets the states per variant, `MAP_RANDOM_SEED` the first
+seed, and `MAP_RANDOM_VARIANTS=1846,18USA` limits the variants.
+
 From the repository root, `./test.sh` builds everything and runs the Go tests
 with a summary. `./test_integration.sh` starts the server on a spare port and
 checks that the web pages and the WebSocket respond.
