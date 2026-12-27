@@ -1,22 +1,19 @@
 <script lang="ts">
   import { gameState, highlightTarget } from '../stores';
   import { certRuleInfo } from '../rulesProfile';
-  import { hexToRgbaBackground, playerInk } from '../companyColors';
   import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
   /**
    * The players zone of the wall display: one line per player, sorted by net
-   * worth. Cash and net worth are the big numbers; certificates sit as a small
-   * badge next to the name and open shorts as chips in the last column, so a
-   * short position never adds a second line to the table.
+   * worth. Cash is the biggest number on the page. Certificates sit beside the
+   * name and open shorts in the last column.
    *
    * The table is `table-layout: fixed` with a measured column width, so the
    * number of short chips is derived from the space actually available — no
    * horizontal overflow and no clipped chips.
    *
-   * `nextPlayer` (only set during a stock round) marks that player's row with a
-   * gold accent and a "Next" chip under the name: the name cell is too narrow in
-   * the 1280px layout for an inline chip beside the certificates.
+   * `nextPlayer` marks who acts in the stock round, or starts the next one. The
+   * mark goes to a second line when the name leaves no room.
    */
 
   let { nextPlayer = '' }: { nextPlayer?: string } = $props();
@@ -35,18 +32,33 @@
     $highlightTarget?.kind === 'player' ? $highlightTarget.name : ''
   );
 
-  // Measured table width drives the short-chip budget (the last column is 30%).
+  // The measured table width decides how large the money can be printed and how
+  // many shorts fit, so nothing is ever cut off.
   let tableWidth = $state(0);
-  const CHIP_PX = 54;
-  let visibleShorts = $derived(
-    Math.max(1, Math.floor((tableWidth * 0.28 - 8) / CHIP_PX))
-  );
+  const CELL_PADDING = 12;
 
-  // Money type scales with the measured column so the widest realistic figure
-  // ("$100,000") never has to be truncated.
-  let moneySize = $derived(
-    Math.max(0.9, Math.min(1.06, tableWidth / 400))
-  );
+  /** Largest type (px) at which the longest amount fits its column. */
+  function fitSize(amounts: number[]): number {
+    const longest = Math.max(1, ...amounts.map((amount) => formatMoney(currency, amount).length));
+    return (tableWidth * (showShorts ? 0.18 : 0.26) - CELL_PADDING) / (longest * 0.54);
+  }
+  let cashFit = $derived(fitSize(summaries.map((s) => s.cash)));
+  let totalFit = $derived(fitSize(summaries.map((s) => s.total)));
+
+  type Short = (typeof summaries)[number]['shorts'][number];
+  function visibleShorts(shorts: Short[]): Short[] {
+    const room = tableWidth * 0.26 - CELL_PADDING;
+    const chip = (short: Short) => short.company.length * 8 + 23;
+    let used = 0;
+    let count = 0;
+    while (count < shorts.length) {
+      used += chip(shorts[count]) + (count > 0 ? 3 : 0);
+      const more = count < shorts.length - 1 ? 18 : 0;
+      if (count > 0 && used + more > room) break;
+      count++;
+    }
+    return shorts.slice(0, count);
+  }
 
   function shortTitle(name: string, summary: (typeof summaries)[number]): string {
     const parts = summary.shorts.map((s) => `${s.company} short ${s.count}`);
@@ -57,7 +69,7 @@
   }
 </script>
 
-<div class="players-table-wrap" bind:clientWidth={tableWidth} style="--money-size: {moneySize.toFixed(2)}rem;">
+<div class="players-table-wrap" class:is-few={summaries.length <= 4} class:is-many={summaries.length >= 6} class:has-shorts={showShorts} style={tableWidth > 0 ? `--cash-fit: ${cashFit}px; --total-fit: ${totalFit}px;` : undefined} bind:clientWidth={tableWidth}>
   <table class="players-table">
     <thead>
       <tr>
@@ -72,27 +84,21 @@
     <tbody>
       {#each summaries as summary (summary.name)}
         {@const player = summary.player}
-        {@const bgColor = hexToRgbaBackground(player.color || '#888888')}
-        {@const dotColor = player.color || '#666666'}
-        {@const textColor = playerInk(dotColor)}
         {@const isHighlighted = highlightedPlayer === summary.name}
         {@const isBankrupt = player.bankrupt === true}
         {@const isNext = nextPlayer !== '' && nextPlayer === summary.name}
-        {@const shortList = summary.shorts.slice(0, visibleShorts)}
+        {@const shortList = visibleShorts(summary.shorts)}
         {@const extraShorts = summary.shorts.length - shortList.length}
         <tr
           class="player-row {isHighlighted ? 'card-flash' : ''} {isBankrupt ? 'is-bankrupt' : ''} {isNext ? 'is-next' : ''}"
-          style="background-color: {bgColor};"
         >
-          <td class="col-name player-name" style="color: {textColor};"><span class="player-dot" style="background-color: {dotColor};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts && !isBankrupt}<span
+          <td class="col-name player-name"><span class="player-dot" style="background-color: {player.color || '#888888'};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts && !isBankrupt}<span
                 class="cert-badge {summary.overCertLimit ? 'is-over' : ''}"
                 title="{certTitle} — {summary.certCount} of {summary.certLimit}"
               >{summary.certCount}/{summary.certLimit}</span>{/if}{#each summary.overHolding as company}<span
                 class="cert-badge is-over"
                 title="Holds more than 60% of {company}: must sell first"
-              >{company} &gt; 60%</span>{/each}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}{#if isNext}<span class="next-badge">
-              <span class="next-arrow" aria-hidden="true">▶</span>{$gameState?.round === 'SR' ? 'Turn' : 'Next SR'}
-            </span>{/if}</td>
+              >{company} &gt; 60%</span>{/each}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}{#if isNext}<span class="next-badge">{$gameState?.round === 'SR' ? 'Turn' : 'Next SR'}</span>{/if}</td>
           <td class="col-money cash-value">{formatMoney(currency, summary.cash)}</td>
           <td class="col-money total-value">{formatMoney(currency, summary.total)}</td>
           {#if showShorts}
@@ -102,7 +108,7 @@
                   <span class="shorts-none">—</span>
                 {:else}
                   {#each shortList as short}
-                    <span class="short-chip" style="border-color: {textColor}; color: {textColor};">
+                    <span class="short-chip">
                       {short.company}<span class="short-x">×{short.count}</span>
                     </span>
                   {/each}
@@ -121,188 +127,192 @@
 
 <style>
   .players-table-wrap {
+    --cash: 17px;
+    --total: 15px;
+    --name: 15px;
     min-height: 0;
     flex-shrink: 0;
+  }
+
+  /* The big screen: the fewer players, the larger their money. */
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .players-table-wrap {
+      --cash: 27px;
+      --total: 21px;
+      --name: 20px;
+    }
+
+    :global(:root:not(.font-size-small)) .is-few {
+      --cash: 32px;
+      --total: 23px;
+      --name: 21px;
+    }
+
+    :global(:root:not(.font-size-small)) .is-many {
+      --cash: 23px;
+      --total: 19px;
+      --name: 18px;
+    }
   }
 
   .players-table {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
-    background: white;
-  }
-
-  thead {
-    background: #eef1f3;
   }
 
   th {
-    padding: 0.3rem 0.35rem;
+    padding: 0 6px 2px;
     text-align: left;
-    font-size: max(0.68rem, var(--type-floor, 0px));
-    font-weight: 800;
-    color: #5a6a70;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
+    font-size: var(--t-label);
+    font-weight: 500;
+    color: var(--muted);
     white-space: nowrap;
-    border-bottom: 2px solid #dde3e7;
+  }
+
+  th.col-name {
+    padding-left: 14px;
   }
 
   .col-name {
-    width: 28%;
+    width: 48%;
   }
 
   .col-money {
-    width: 22%;
+    width: 26%;
     text-align: right;
   }
 
+  .has-shorts .col-name {
+    width: 38%;
+  }
+
+  .has-shorts .col-money {
+    width: 18%;
+  }
+
   .col-shorts {
-    width: 28%;
+    width: 26%;
     text-align: left;
   }
 
   td {
-    padding: 0.45rem 0.3rem;
-    border-bottom: 1px solid #eceff1;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--line);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    line-height: 1.15;
   }
 
-  tbody tr:last-child td {
-    border-bottom: none;
+  tbody tr:nth-child(odd) {
+    background: var(--stripe);
   }
 
   .player-name {
-    font-family: inherit;
-    font-size: 0.9rem;
-    font-weight: 700;
-    color: #333;
+    font-size: var(--name);
+    font-weight: 600;
+    white-space: normal;
   }
 
+  /* The player's colour as a bar at the start of the row. */
   .player-dot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    margin-right: 0.22rem;
-    vertical-align: 1px;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22);
+    width: 6px;
+    height: 1.4em;
+    margin-right: 8px;
+    vertical-align: middle;
   }
 
   .player-name-text {
     vertical-align: middle;
   }
 
-  /* Certificates as a compact badge beside the name */
-  .cert-badge {
-    display: inline-block;
-    margin-left: 0.22rem;
-    padding: 0.02rem 0.2rem;
-    border-radius: 4px;
-    background: rgba(44, 62, 80, 0.09);
-    color: #55636a;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    font-weight: 700;
-    vertical-align: 1px;
-  }
-
-  .cert-badge.is-over {
-    background: #e74c3c;
-    color: #fff;
-  }
-
-  .cash-value {
-    font-size: var(--money-size, 1.02rem);
-    font-weight: 700;
-    color: #2c3e50;
-  }
-
-  .total-value {
-    font-size: var(--money-size, 1.02rem);
-    font-weight: 800;
-    color: #8e44ad;
-  }
-
-  /* Shorts: inline chips only, never a sub-row.
-     The flex container lives inside the cell — a `display:flex` on the <td>
-     itself would take it out of the fixed table layout and collapse the column. */
-  .shorts-cell {
-    font-family: inherit;
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-    overflow: hidden;
-  }
-
-  .short-chip {
-    display: inline-block;
-    flex-shrink: 0;
-    padding: 0.04rem 0.28rem;
-    border: 1px solid;
-    border-radius: 999px;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.68rem, var(--type-floor, 0px));
-    font-weight: 700;
-    line-height: 1.25;
-    background: rgba(255, 255, 255, 0.75);
-  }
-
-  .short-x {
-    font-weight: 800;
-    margin-left: 0.1rem;
-  }
-
-  .short-more {
-    flex-shrink: 0;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.66rem, var(--type-floor, 0px));
-    font-weight: 700;
-    color: #b35c00;
-    background: rgba(243, 156, 18, 0.16);
-    border-radius: 999px;
-    padding: 0.04rem 0.28rem;
-  }
-
-  .shorts-none {
-    color: #b6c0c5;
-  }
-
-  .player-row.is-bankrupt {
-    opacity: 0.55;
-  }
-
-  /* Stock-round pointer: a gold edge on the row plus a compact "Next" chip
-     under the name. The chip has its own line because the 1280px name column
-     has no room beside the certificate badge. */
-  .player-row.is-next {
-    background-image: linear-gradient(90deg, #ffd54a 0 4px, transparent 4px);
-  }
-
+  .cert-badge,
+  .bankrupt-tag,
   .next-badge {
-    display: block;
-    width: fit-content;
-    margin: 2px 0 0 0.22rem;
-    padding: 0.04rem 0.3rem;
-    border-radius: 3px;
-    background: #ffd54a;
-    color: #241c00;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.56rem, var(--type-floor, 0px));
-    font-weight: 900;
-    letter-spacing: 0.6px;
-    line-height: 1.2;
-    text-transform: uppercase;
+    display: inline-block;
+    margin-left: 7px;
+    vertical-align: middle;
+    font-size: var(--t-body);
+    font-weight: 500;
+    line-height: 1.25;
     white-space: nowrap;
   }
 
-  .next-arrow {
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    line-height: 1;
+  .cert-badge {
+    color: var(--muted);
+  }
+
+  .cert-badge.is-over,
+  .bankrupt-tag {
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--bad);
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .bankrupt-tag {
+    background: var(--edge);
+    color: var(--page);
+  }
+
+  .next-badge {
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
+    font-size: max(12.5px, calc(var(--t-label) - 1px));
+    font-weight: 700;
+  }
+
+  .cash-value {
+    font-size: min(var(--cash), var(--cash-fit, 99px));
+    font-weight: 700;
+  }
+
+  .total-value {
+    font-size: min(var(--total), var(--total-fit, 99px));
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  /* The flex container lives inside the cell: a `display:flex` on the <td>
+     itself would take it out of the fixed table layout. */
+  .shorts-cell {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    overflow: hidden;
+  }
+
+  .short-chip,
+  .short-more {
+    flex-shrink: 0;
+    font-size: max(12px, calc(var(--t-label) - 1px));
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .short-chip {
+    padding: 0 3px;
+    border: 1px solid var(--down);
+    border-radius: 2px;
+    color: var(--down);
+  }
+
+  .short-x {
+    margin-left: 0.1rem;
+  }
+
+  .short-more,
+  .shorts-none {
+    color: var(--muted);
+  }
+
+  .player-row.is-bankrupt {
+    opacity: 0.88;
   }
 
   .player-row.is-bankrupt .player-name-text,
@@ -312,42 +322,45 @@
     text-decoration-thickness: 1px;
   }
 
-  .bankrupt-tag {
-    display: inline-block;
-    margin-left: 0.25rem;
-    vertical-align: 1px;
-    font-family: inherit;
-    font-size: max(0.56rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.4px;
-    text-transform: uppercase;
-    color: #fff;
-    background: #7f8c8d;
-    border-radius: 4px;
-    padding: 0.04rem 0.24rem;
-  }
-
-  /* Narrower desktops: give the name column the extra room it needs. */
-  @media (max-width: 1400px) {
-    .col-name {
-      width: 30%;
+  @media (max-width: 900px) {
+    .players-table-wrap {
+      --cash: 23px;
+      --total: 18px;
+      --name: 18px;
     }
 
-    .col-shorts {
-      width: 26%;
+    td,
+    th {
+      padding-inline: 4px;
+    }
+
+    .cert-badge,
+    .next-badge,
+    .bankrupt-tag {
+      margin-left: 5px;
     }
   }
 
   @keyframes card-flash {
-    0%, 100% {
-      box-shadow: none;
+    0%,
+    100% {
+      outline-color: transparent;
     }
+
     40% {
-      box-shadow: inset 0 0 0 2px rgba(52, 152, 219, 0.7);
+      outline-color: var(--focus);
     }
   }
 
   .card-flash {
+    outline: 3px solid var(--focus);
+    outline-offset: -3px;
     animation: card-flash 1.2s ease-in-out 2;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card-flash {
+      animation: none;
+    }
   }
 </style>

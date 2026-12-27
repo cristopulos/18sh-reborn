@@ -366,18 +366,18 @@ test.describe('Company colors from the payload', () => {
 
     // PRR: explicit background + text color from the payload.
     const prr = page.locator('.company-card', { hasText: 'PRR' });
-    await expect(prr).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    await expect(prr.locator('.company-name')).toHaveCSS('background-color', 'rgb(18, 52, 86)');
     await expect(prr.locator('.company-name')).toHaveCSS('color', 'rgb(255, 238, 221)');
 
     // NYC: only a background color → dark text is picked for contrast.
     const nyc = page.locator('.company-card', { hasText: 'NYC' });
-    await expect(nyc).toHaveCSS('background-color', 'rgb(245, 245, 245)');
+    await expect(nyc.locator('.company-name')).toHaveCSS('background-color', 'rgb(245, 245, 245)');
     await expect(nyc.locator('.company-name')).toHaveCSS('color', 'rgb(61, 61, 61)');
 
     // SP: no payload color → the local 18USA palette is still the fallback
     // (official livery: SP = #f48221, see 9c9da84).
     const sp = page.locator('.company-card', { hasText: 'SP' });
-    await expect(sp).toHaveCSS('background-color', 'rgb(244, 130, 33)');
+    await expect(sp.locator('.company-name')).toHaveCSS('background-color', 'rgb(244, 130, 33)');
 
     // Market chips use the same payload-driven colors.
     await expect(
@@ -431,6 +431,6 @@ test.describe('Tracker mode (no rules profile)', () => {
     // Colors still come from the local 18USA palette (PRR = #9ACD32,
     // official liveries since 9c9da84).
     const prr = page.locator('.company-card', { hasText: 'PRR' });
-    await expect(prr).toHaveCSS('background-color', 'rgb(154, 205, 50)');
+    await expect(prr.locator('.company-name')).toHaveCSS('background-color', 'rgb(154, 205, 50)');
   });
 });

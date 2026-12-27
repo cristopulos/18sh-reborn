@@ -1,4 +1,88 @@
-/* app.css - Global styles */
+/* app.css - fonts, colours and type sizes shared by every page */
+
+/* Barlow Semi Condensed, SIL Open Font License 1.1 (lib/fonts/OFL-Barlow.txt) */
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 500;
+  font-display: swap;
+  src: url('./lib/fonts/BarlowSemiCondensed-Medium.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 600;
+  font-display: swap;
+  src: url('./lib/fonts/BarlowSemiCondensed-SemiBold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 700;
+  font-display: swap;
+  src: url('./lib/fonts/BarlowSemiCondensed-Bold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 800;
+  font-display: swap;
+  src: url('./lib/fonts/BarlowSemiCondensed-ExtraBold.woff2') format('woff2');
+}
+
+:root {
+  color-scheme: dark;
+
+  --font-board: 'Barlow Semi Condensed', 'Liberation Sans Narrow', 'Arial Narrow', system-ui, sans-serif;
+  /* The map keeps the type its board and tiles were drawn for. */
+  --font-map: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+
+  /* The board: blue steel, so every company colour stands off it. */
+  --page: #1a2836;
+  --panel: #243646;
+  --stripe: #2c4052;
+  --line: #40576b;
+  --ink: #f2f6f9;
+  --muted: #b7c6d2;
+  /* Thin edge around company colours: keeps the black ones visible. */
+  --edge: #dfe8ee;
+  /* The lamp: who acts now, and nothing else. */
+  --lamp: #ffd54a;
+  --lamp-ink: #1c2530;
+  --up: #8fdcab;
+  --down: #ffb0a0;
+  --bad: #b3321f;
+  --focus: #8cc8ff;
+
+  --border-radius: 8px;
+
+  /* Type sizes: laptop first, then the big screen and the phone. */
+  --t-label: 12.5px;
+  --t-body: 14px;
+  --t-name: 15px;
+  --t-h3: 14.5px;
+  --t-h2: 16px;
+}
+
+/* Seen from the sofa: nothing on the dashboard is printed smaller than 14px. */
+@media (min-width: 1700px) and (min-height: 900px) {
+  :root:not(.font-size-small) {
+    --t-label: 15px;
+    --t-body: 16px;
+    --t-name: 19px;
+    --t-h3: 18px;
+    --t-h2: 20px;
+  }
+}
+
+@media (max-width: 900px) {
+  :root {
+    --t-label: 14px;
+    --t-body: 16px;
+    --t-name: 17px;
+    --t-h3: 18px;
+    --t-h2: 20px;
+  }
+}
 
 * {
   box-sizing: border-box;
@@ -7,65 +91,38 @@
 body {
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  background: #f0f0f0;
-  color: #333;
+  font-family: var(--font-board);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: var(--page);
+  color: var(--ink);
 }
 
-:root {
-  --color-primary: #3498db;
-  --color-success: #2ecc71;
-  --color-warning: #f39c12;
-  --color-danger: #e74c3c;
-  --color-info: #9b59b6;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.1);
-  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
-  --border-radius: 8px;
-
-  /* Font sizes - Large (default) for readability on separate monitor */
-  --font-size-xs: 0.75rem;
-  --font-size-sm: 0.875rem;
-  --font-size-base: 1rem;
-  --font-size-md: 1.125rem;
-  --font-size-lg: 1.375rem;
-  --font-size-xl: 1.75rem;
-  --font-size-2xl: 2.25rem;
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
-/* Seen from the sofa: nothing on the dashboard is printed smaller than this. */
-@media (min-width: 1700px) and (min-height: 900px) {
-  :root:not(.font-size-small) {
-    --type-floor: 14px;
-  }
+/* Read aloud, not drawn. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* Small font size mode - more info on screen */
-:root.font-size-small {
-  --font-size-xs: 0.625rem;
-  --font-size-sm: 0.75rem;
-  --font-size-base: 0.875rem;
-  --font-size-md: 1rem;
-  --font-size-lg: 1.125rem;
-  --font-size-xl: 1.375rem;
-  --font-size-2xl: 1.75rem;
-}
-
-/* Global scrollbar styling */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.05);
-  border-radius: 4px;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.2);
+  background: #71879a;
   border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.3);
 }

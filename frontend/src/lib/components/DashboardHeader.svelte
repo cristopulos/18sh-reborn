@@ -17,16 +17,6 @@
 
   let { gameName, mapHref, onJoin, onRefresh, onShowSettings }: Props = $props();
 
-  function getStatusColor(status: string): string {
-    switch (status) {
-      case 'connected': return '#2ecc71';
-      case 'connecting': return '#f39c12';
-      case 'disconnected': return '#95a5a6';
-      case 'error': return '#e74c3c';
-      default: return '#95a5a6';
-    }
-  }
-
   function getStatusText(status: string): string {
     switch (status) {
       case 'connected': return 'Connected';
@@ -99,7 +89,7 @@
     <button class="icon-btn" onclick={onShowSettings} title="Settings" aria-label="Settings">
       <span class="settings-icon">⚙</span>
     </button>
-    <div class="connection-status" style="color: {getStatusColor($connectionStatus)}">
+    <div class="connection-status is-{$connectionStatus}">
       <span class="status-dot"></span>
       <span class="status-text">{getStatusText($connectionStatus)}</span>
     </div>
@@ -112,196 +102,141 @@
     justify-content: space-between;
     align-items: center;
     gap: 1rem;
-    padding: 0.4rem 0.9rem;
-    background: #2c3e50;
-    color: white;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    padding: 7px 14px 1px;
     flex-shrink: 0;
   }
 
   .header-left {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 4px 14px;
     min-width: 0;
     flex-wrap: wrap;
   }
 
   .header-left h1 {
     margin: 0;
-    font-size: 1.4rem;
-    font-weight: 800;
-    color: #ecf0f1;
-    letter-spacing: -0.2px;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.15;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .round-badge {
-    background: #3498db;
-    color: white;
-    padding: 0.2rem 0.7rem;
-    border-radius: 4px;
-    font-weight: 800;
-    font-size: 1.05rem;
-    letter-spacing: 0.3px;
+  .round-badge,
+  .stage-badge,
+  .final-badge {
+    flex-shrink: 0;
+    padding: 0 10px;
+    border-radius: 3px;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.25;
     white-space: nowrap;
+  }
+
+  .round-badge {
+    background: var(--ink);
+    color: var(--page);
   }
 
   /* 1849 phase, or the LNER in 1862. The phone bar has its own copy. */
   .stage-badge {
-    flex-shrink: 0;
-    background: #ecf0f1;
-    color: #2c3e50;
-    padding: 0.2rem 0.6rem;
-    border-radius: 4px;
-    font-weight: 800;
-    font-size: 0.95rem;
-    white-space: nowrap;
+    box-shadow: inset 0 0 0 1.5px var(--edge);
   }
 
   .final-badge {
-    background: #e6c96a;
-    color: #4a3a10;
-    padding: 0.2rem 0.7rem;
-    border-radius: 4px;
-    font-weight: 800;
-    font-size: max(0.8rem, var(--type-floor, 0px));
-    letter-spacing: 2px;
-    text-transform: uppercase;
+    background: var(--lamp);
+    color: var(--lamp-ink);
   }
 
   .header-stats {
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
+    align-items: baseline;
+    gap: 2px 20px;
     flex-wrap: wrap;
-  }
-
-  .hstat {
-    font-size: max(0.8rem, var(--type-floor, 0px));
-    font-weight: 700;
-    padding: 0.16rem 0.5rem;
-    border-radius: 5px;
+    font-size: 18px;
+    font-weight: 600;
     white-space: nowrap;
-    font-variant-numeric: tabular-nums;
   }
 
-  .hstat-bank {
-    color: #a7f3c9;
-    background: rgba(46, 204, 113, 0.16);
-  }
-
-  .hstat-loans {
-    color: #ffd9a3;
-    background: rgba(243, 156, 18, 0.18);
-  }
-
-  /* Header loan chip: current rate and the next step only — loan counts live
-     on the bracket segments in the players column. */
+  /* Current rate and the next step only: the loan counts are in the players
+     column. */
   .loan-meter {
     display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.14rem 0.45rem;
-  }
-
-  .loan-meter-label {
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.7px;
-    text-transform: uppercase;
-    opacity: 0.85;
-  }
-
-  .loan-meter-rate {
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.9rem;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .loan-meter-per {
-    font-size: max(0.56rem, var(--type-floor, 0px));
-    font-weight: 700;
-    opacity: 0.8;
+    align-items: baseline;
+    gap: 6px;
   }
 
   .loan-meter-next {
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.7rem, var(--type-floor, 0px));
-    font-weight: 800;
-    background: rgba(255, 255, 255, 0.16);
-    padding: 0.04rem 0.28rem;
-    border-radius: 4px;
+    color: var(--muted);
   }
 
   .loan-meter-next.is-warn {
-    background: #c0392b;
-    color: #fff;
-  }
-
-  .loan-meter-next.is-cap {
-    background: #2c3e50;
+    padding: 0 6px;
+    border-radius: 3px;
+    background: var(--bad);
     color: #fff;
   }
 
   .header-right {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 8px;
     flex-shrink: 0;
   }
 
+  .map-link,
   .icon-btn {
-    background: rgba(255, 255, 255, 0.15);
-    border: none;
-    color: white;
-    padding: 0;
-    border-radius: 6px;
-    cursor: pointer;
-    font-size: 1.05rem;
-    line-height: 1;
-    transition: background 0.2s, transform 0.1s;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
-  }
-
-  .icon-btn:hover {
-    background: rgba(255, 255, 255, 0.28);
-    transform: scale(1.05);
-  }
-
-  .map-link {
-    padding: 0.35rem 0.7rem;
-    color: #fff;
+    height: 33px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--stripe);
+    color: var(--ink);
     font: inherit;
+    font-size: 17px;
     font-weight: 600;
+    line-height: 1;
     text-decoration: none;
     cursor: pointer;
-    border: 0;
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 6px;
   }
 
-  .icon-btn:active {
-    transform: scale(0.95);
+  .icon-btn {
+    width: 33px;
+    padding: 0;
+  }
+
+  .map-link:hover,
+  .icon-btn:hover {
+    background: var(--line);
   }
 
   .connection-status {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: max(0.85rem, var(--type-floor, 0px));
-    font-weight: 600;
-    padding: 0.3rem 0.6rem;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 6px;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    color: var(--up);
+    font-size: 16px;
     white-space: nowrap;
+  }
+
+  .connection-status.is-connecting {
+    color: var(--lamp);
+  }
+
+  /* The figures on the board may be old: this must not be missed. */
+  .connection-status.is-disconnected,
+  .connection-status.is-error {
+    background: var(--bad);
+    color: #fff;
+    font-weight: 700;
   }
 
   .status-dot {
@@ -309,24 +244,31 @@
     height: 9px;
     border-radius: 50%;
     background: currentColor;
-    box-shadow: 0 0 8px currentColor;
   }
 
   @media (max-width: 900px) {
     .dashboard-header {
       flex-wrap: wrap;
-      gap: 0.5rem;
+      gap: 8px;
+      padding: 8px 12px;
+    }
+
+    .header-left {
+      gap: 4px 10px;
     }
 
     /* The phone bar shows it. */
     .stage-badge {
       display: none;
     }
-  }
 
-  @media (max-width: 600px) {
-    .header-left h1 {
-      font-size: 1.15rem;
+    .map-link,
+    .icon-btn {
+      height: 40px;
+    }
+
+    .icon-btn {
+      width: 40px;
     }
   }
 </style>

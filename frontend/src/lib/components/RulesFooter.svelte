@@ -48,68 +48,41 @@
   .rules-foot {
     margin-top: auto;
     display: flex;
-    align-items: center;
+    align-items: baseline;
     flex-wrap: wrap;
-    gap: 0.25rem 0.4rem;
-    padding-top: 0.4rem;
-    border-top: 1px solid #edf0f2;
+    gap: 0 8px;
+    padding-top: 5px;
+    border-top: 1px solid var(--line);
+    font-size: var(--t-label);
+    color: var(--muted);
     flex-shrink: 0;
   }
 
+  /* The turn order above already sits at the bottom of the column. */
+  :global(.turn-foot) + .rules-foot {
+    margin-top: 0;
+  }
+
   .rules-kicker {
-    font-size: max(0.56rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.4px;
-    text-transform: uppercase;
-    color: #65747c;
-  }
-
-  .rules-features {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.2rem;
-  }
-
-  .feature-pill {
-    font-size: max(0.64rem, var(--type-floor, 0px));
+    font-size: var(--t-body);
     font-weight: 700;
-    color: #1d5c8a;
-    background: rgba(52, 152, 219, 0.12);
-    border: 1px solid rgba(52, 152, 219, 0.28);
-    padding: 0.02rem 0.35rem;
-    border-radius: 999px;
-    white-space: nowrap;
+    color: var(--ink);
   }
 
-  .feature-pill[data-feature='ma'] {
-    color: #8a5a12;
-    background: rgba(243, 156, 18, 0.14);
-    border-color: rgba(243, 156, 18, 0.32);
-  }
-
-  .rules-plain {
-    font-size: max(0.64rem, var(--type-floor, 0px));
-    font-weight: 600;
-    color: #65747c;
+  .rules-features,
+  .rule-facts {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 10px;
   }
 
   .rule-facts {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.2rem;
     width: 100%;
   }
 
+  .feature-pill,
   .rule-fact {
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    font-weight: 600;
-    color: #5f6b70;
-    background: #f6f8f9;
-    border: 1px solid #e6ebee;
-    padding: 0.02rem 0.32rem;
-    border-radius: 4px;
     white-space: nowrap;
   }
 
@@ -126,7 +99,7 @@
   }
 
   @media (max-width: 900px) {
-    .rules-foot {
+    .rules-foot:not(.has-options) {
       display: flex;
     }
 

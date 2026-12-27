@@ -1,6 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
-  import { companyStyle, hexToRgbaBackground, playerInk, resolveCompanyColors } from '../companyColors';
+  import { companyStyle, resolveCompanyColors } from '../companyColors';
   import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
   /**
@@ -12,8 +12,8 @@
    * The percentages and the per-holding value live in the chip tooltip; the
    * column only carries the share count, which is what the eye needs.
    *
-   * A company this player presides over gets a gold "P" badge and a gold
-   * hairline on its chip, so control is readable without opening a tooltip.
+   * A company this player presides over gets a yellow "P" on its chip, so
+   * control is readable without opening a tooltip.
    */
 
   let summaries = $derived(buildPlayerSummaries($gameState));
@@ -23,13 +23,10 @@
     return $gameState?.companies?.[company]?.president === player;
   }
 
-  // One density step, in the spirit of the card ladder (cardLayout.ts): a player with a
-  // long book gets smaller chips and a narrower name column so every chip
-  // still fits the tile instead of being clipped.
-  let maxHoldings = $derived(
-    summaries.reduce((max, summary) => Math.max(max, summary.holdings.length), 0)
-  );
-  let density = $derived(maxHoldings >= 5 ? 'tight' : 'normal');
+  // Many players with long books need smaller chips, so every chip still fits
+  // the column. On a phone the page is as long as it needs to be.
+  let holdingCount = $derived(summaries.reduce((sum, summary) => sum + summary.holdings.length, 0));
+  let density = $derived(summaries.length >= 6 || holdingCount > 20 ? 'tight' : 'normal');
 </script>
 
 <div class="holdings-block" data-density={density}>
@@ -49,11 +46,11 @@
     <tbody>
       {#each summaries as summary (summary.name)}
         {@const color = summary.player.color || '#888888'}
-        <tr style="background-color: {hexToRgbaBackground(color)};">
+        <tr>
           <td class="col-name">
             <div class="pname-cell">
               <span class="pdot" style="background-color: {color};"></span>
-              <span class="pname" style="color: {playerInk(color)};" title={summary.name}>{summary.name}</span>
+              <span class="pname" title={summary.name}>{summary.name}</span>
             </div>
           </td>
           <td class="col-holdings">
@@ -97,13 +94,30 @@
 
 <style>
   .holdings-block {
+    --chip: 13px;
+    --name: 14px;
+    --value: 14.5px;
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    border-top: 1px solid #e6eaed;
-    padding-top: 0.35rem;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
+  }
+
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .holdings-block {
+      --chip: 19px;
+      --name: 19px;
+      --value: 20px;
+    }
+
+    :global(:root:not(.font-size-small)) .holdings-block[data-density='tight'] {
+      --chip: 16px;
+      --name: 17px;
+      --value: 18px;
+    }
   }
 
   .holdings-head {
@@ -111,22 +125,19 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 0.5rem;
-    padding: 0 0.1rem 0.25rem;
+    padding-bottom: 1px;
     flex-shrink: 0;
   }
 
   .holdings-head h3 {
     margin: 0;
-    font-size: max(0.68rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.2px;
-    text-transform: uppercase;
-    color: #55636a;
+    font-size: var(--t-h3);
+    font-weight: 700;
   }
 
   .holdings-hint {
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    color: #65747c;
+    font-size: var(--t-label);
+    color: var(--muted);
     white-space: nowrap;
   }
 
@@ -139,62 +150,60 @@
 
   th {
     text-align: left;
-    font-size: max(0.62rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    color: #65747c;
-    padding: 0.15rem 0.3rem;
-    border-bottom: 1px solid #e6eaed;
+    font-size: var(--t-label);
+    font-weight: 500;
+    color: var(--muted);
+    padding: 1px 0;
     white-space: nowrap;
   }
 
   td {
-    padding: 0.3rem;
-    border-bottom: 1px solid #eef1f3;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--line);
     white-space: nowrap;
     overflow: hidden;
+  }
+
+  .holdings-block[data-density='tight'] td {
+    padding: 3px 0;
   }
 
   tbody tr:last-child td {
     border-bottom: none;
   }
 
-  /* Player names are short; the money is right-aligned and needs the room
-     for a five-figure value, so the name column gives way, not the chips. */
   .col-name {
-    width: 28%;
+    width: 25%;
   }
 
   .col-value {
-    width: 22%;
+    width: 16%;
     text-align: right;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    font-size: 0.92rem;
-    color: #2c3e50;
+  }
+
+  td.col-value {
+    font-weight: 600;
+    font-size: var(--value);
+    color: var(--muted);
   }
 
   /* Inner wrapper: flexing a <td> would break the fixed table layout. */
   .pname-cell {
     display: flex;
-    align-items: baseline;
-    gap: 0.3rem;
+    align-items: center;
+    gap: 5px;
     min-width: 0;
   }
 
   .pdot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+    width: 6px;
+    height: 1.1em;
     flex-shrink: 0;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
   }
 
   .pname {
-    font-weight: 700;
-    font-size: max(0.82rem, var(--type-floor, 0px));
+    font-weight: 600;
+    font-size: var(--name);
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -203,48 +212,35 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.16rem 0.2rem;
+    gap: 4px 5px;
     min-width: 0;
+    padding: 1px;
   }
 
   .holding-chip {
     display: inline-flex;
-    align-items: baseline;
-    gap: 0.22rem;
+    align-items: center;
+    gap: 5px;
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
-    padding: 0.05rem 0.32rem 0.05rem calc(0.32rem + var(--band, 0px));
-    border-radius: 999px;
-    /* Background + text come inline from the company's colors (same palette
-       as the company cards), so each chip is distinguishable at wall distance. */
-    border: 1px solid rgba(0, 0, 0, 0.18);
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.7rem, var(--type-floor, 0px));
-    line-height: 1.3;
-  }
-
-  /* President chip: the company's own colors plus a gold hairline and the
-     small "P" badge — control reads at a glance without a tooltip. */
-  .holding-chip.is-president {
-    border-color: #e7bf4a;
-    box-shadow: inset 0 0 0 1px rgba(231, 191, 74, 0.35);
+    padding: 0 5px 0 calc(5px + var(--band, 0px));
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--edge);
+    font-size: var(--chip);
+    font-weight: 800;
+    line-height: 1.25;
   }
 
   .p-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    align-self: center;
-    width: 0.85rem;
-    height: 0.85rem;
-    border-radius: 3px;
-    background: #edc23f;
-    color: #402f04;
-    font-size: max(0.55rem, var(--type-floor, 0px));
-    font-weight: 900;
-    line-height: 1;
     flex: 0 0 auto;
+    min-width: 0.95em;
+    margin-left: -2px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
+    font-size: max(12px, 0.85em);
+    line-height: 1.15;
+    text-align: center;
   }
 
   .h-company {
@@ -253,53 +249,37 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 700;
-    /* Inherit the chip's company text color; opacity drops the weight so the
-       ticker and count separate without a fixed grey. */
-    color: inherit;
   }
 
   .h-count {
     flex-shrink: 0;
-    font-weight: 600;
-    color: inherit;
-    opacity: 0.78;
   }
 
   .none {
-    color: #b6c0c5;
-    font-style: italic;
-    font-size: max(0.78rem, var(--type-floor, 0px));
+    color: var(--muted);
+    font-size: var(--t-body);
   }
 
-  /* ── tight portfolio (a player holds five or more companies) ───────────── */
-  .holdings-block[data-density='tight'] td {
-    padding: 0.24rem 0.3rem;
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .p-badge {
+      font-size: max(14px, 0.85em);
+    }
   }
 
-  .holdings-block[data-density='tight'] .col-name {
-    width: 24%;
-  }
+  @media (max-width: 900px) {
+    .holdings-block,
+    .holdings-block[data-density='tight'] {
+      --chip: 17px;
+      --name: 17px;
+      --value: 18px;
+    }
 
-  .holdings-block[data-density='tight'] .col-value {
-    width: 22%;
-    font-size: 0.88rem;
-  }
+    .p-badge {
+      font-size: 14px;
+    }
 
-  .holdings-block[data-density='tight'] .chips {
-    gap: 0.12rem 0.18rem;
-  }
-
-  .holdings-block[data-density='tight'] .holding-chip {
-    gap: 0.16rem;
-    padding: 0.03rem 0.27rem 0.03rem calc(0.27rem + var(--band, 0px));
-    font-size: max(0.66rem, var(--type-floor, 0px));
-    line-height: 1.25;
-  }
-
-  .holdings-block[data-density='tight'] .p-badge {
-    width: 0.78rem;
-    height: 0.78rem;
-    font-size: max(0.5rem, var(--type-floor, 0px));
+    .col-value {
+      width: 18%;
+    }
   }
 </style>

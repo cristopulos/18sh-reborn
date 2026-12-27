@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { gameState } from '../stores';
   import { companyDotStyle, companyStyle } from '../companyColors';
@@ -15,13 +15,11 @@
   } from '../marketPlacement';
   import {
     SCROLL_CELL,
-    gridPriceSize,
     marketDensity,
     planChips,
-    planGridChips,
+    priceFits,
     priceFontSize,
     solveTrack,
-    tickerFontSize,
     type ChipPlan,
   } from '../marketSizing';
   import {
@@ -84,38 +82,45 @@
       : solveTrack(rows.length, columnCount, trackWidth, trackHeight)
   );
   let density = $derived(marketDensity(track, marked));
+  /** Length of the longest price, with or without its currency. */
+  let digits = $derived(Math.max(1, ...rows.flat().map((cell) => String(cell.value).length)));
+  let symbolLength = $derived(
+    Math.max(1, ...rows.flat().map((cell) => formatMarketPrice(cell.value, priceSymbol).length)) - digits
+  );
   let priceSize = $derived.by(() => {
-    if (isSingleRow) return priceFontSize(track, marked);
-    const digits = Math.max(...rows.flat().map((cell) => String(cell.value).length), 1);
     // The symbol is only printed on cells with room for it.
-    const symbol = density === 'micro' ? 0 : (priceSymbol?.length ?? 0);
-    const size = gridPriceSize(track, digits + symbol);
-    return size >= 12 ? size : gridPriceSize(track, digits);
+    const size = priceFontSize(track, digits + (density === 'micro' ? 0 : symbolLength));
+    return size >= 12 ? size : priceFontSize(track, digits);
   });
-  let tickerSize = $derived(tickerFontSize(priceSize, track));
 
   // Rounding up would push the first and last line over the edge.
-  let cellHeight = $derived(marked ? Math.floor(track.cellH) : Math.round(track.cellH));
+  let cellHeight = $derived(Math.floor(track.cellH));
 
   // The currency goes when the longest price would not fit with it.
-  let showSymbol = $derived.by(() => {
-    if ((!marked && isSingleRow) || track.cellW === 0) return true;
-    const longest = Math.max(
-      ...rows.flat().map((cell) => formatMarketPrice(cell.value, priceSymbol).length)
-    );
-    return longest * priceSize * 0.6 <= track.cellW - (isSingleRow ? 6 : 5);
-  });
+  let showSymbol = $derived(track.cellW === 0 || priceFits(track, digits + symbolLength, priceSize));
+
+  // On a big screen a ticker is 14px or it is named above the board.
+  let smallestTicker = $derived(big.current ? (isSingleRow ? 14 : 12) : 8.5);
+  let wantedTicker = $derived(big.current ? 14 : Math.max(9, Math.min(12, priceSize * 0.8)));
+  let hasEndTag = $derived(isSingleRow && !marked);
 
   function chipPlan(placed: PlacedCompany[], cell: MarketCell | null): ChipPlan {
-    return (isSingleRow ? planChips : planGridChips)(placed, {
+    return planChips(placed, {
       cellW: track.cellW,
       cellH: cellHeight,
-      density,
+      density: isSingleRow || density !== 'micro' ? density : 'dense',
       priceSize,
-      tickerSize,
-      hasEndTag: zoneOf(cell) === 'endgame' && !marked,
+      wanted: wantedTicker,
+      smallest: smallestTicker,
+      smallestPrice: big.current ? 14 : scrolls ? 12 : 10,
+      tagHeight: hasEndTag && zoneOf(cell) === 'endgame' ? (big.current ? 15 : 11) : 0,
     });
   }
+
+  /** The company that operates now: its price lights up. */
+  let activeCompany = $derived(
+    $gameState?.round === 'OR' && $gameState?.gameOver !== true ? ($gameState?.activeCompany ?? '') : ''
+  );
 
   function overflowTooltip(hidden: PlacedCompany[]): string {
     return `${hidden.length} more on this cell: ${hidden.map((company) => company.name).join(', ')}`;
@@ -156,14 +161,14 @@
   let zonesPresent = $derived(zonesOnBoard($gameState, rows));
 
   /** Cells where names are left out or too small to read: the line above the board names them all. */
-  let crowded = $derived(
-    isSingleRow
+  let crowdedNow = $derived(
+    density === 'micro' && isSingleRow
       ? []
       : [...companiesOnMarket].flatMap(([key, placed]) => {
           const [row, col] = key.split(':').map(Number);
           const cell = rows[row][col];
           const plan = chipPlan(placed, cell);
-          return plan.hidden.length || (placed.length > 1 && (plan.fontSize ?? 12) < (big.current ? 14 : 10.5)) ? [{ key, value: cell.value, placed }] : [];
+          return plan.hidden.length || (placed.length > 1 && plan.fontSize < (big.current ? 14 : 10.5)) ? [key] : [];
         })
   );
 
@@ -182,6 +187,32 @@
       if (cell) el.scrollLeft = cell.offsetLeft - (el.clientWidth - cell.offsetWidth) / 2;
     });
   });
+
+  // That line takes height from the board, and a smaller board can solve to wider
+  // cells that no longer need it. So a cell stays listed until a company moves
+  // or the panel changes size; otherwise the two would keep swapping.
+  let panelHeight = $state(0);
+  let listed = $state.raw(new Set<string>());
+  let listedFor = '';
+  $effect(() => {
+    const board = JSON.stringify([
+      panelHeight,
+      trackWidth,
+      [...companiesOnMarket].map(([key, placed]) => [key, placed.map((company) => company.name)]),
+    ]);
+    const now = crowdedNow;
+    untrack(() => {
+      const before = board === listedFor ? listed : new Set<string>();
+      listedFor = board;
+      if (before !== listed || now.some((key) => !before.has(key))) listed = new Set([...before, ...now]);
+    });
+  });
+  let crowded = $derived(
+    [...companiesOnMarket].flatMap(([key, placed]) => {
+      const [row, col] = key.split(':').map(Number);
+      return listed.has(key) || crowdedNow.includes(key) ? [{ key, value: rows[row][col].value, placed }] : [];
+    })
+  );
 
   let marketKind = $derived(
     rows.length === 0
@@ -218,7 +249,7 @@
     <span class="zone-mark" class:is-hidden={occupied} aria-hidden="true">{note.mark}</span>
   {:else if zone === 'safe'}
     <span class="zone-badge" title={zoneTitle('safe')} aria-hidden="true">◆</span>
-  {:else if zone === 'endgame'}
+  {:else if zone === 'endgame' && hasEndTag}
     <span class="zone-tag-endgame" title={zoneTitle('endgame')}>END</span>
   {:else if zone === 'ignore-one-sale'}
     <span class="zone-marker-ignore" title={zoneTitle('ignore-one-sale')} aria-hidden="true">–</span>
@@ -234,6 +265,8 @@
     class:is-blank={!cell}
     class:is-closed={isClosed(cell)}
     class:is-par-target={isParTarget}
+    class:is-occupied={placed.length > 0}
+    class:is-now={placed.some((company) => company.name === activeCompany)}
     data-row={row}
     data-col={col}
     data-zone={zoneOf(cell) || 'none'}
@@ -243,13 +276,13 @@
   >
     {@render zoneMarks(cell, placed.length > 0)}
     {#if cell}
-      <span class="cell-value" style={plan.priceSize ? `font-size: ${plan.priceSize}px;` : undefined}>{cellValue(cell)}</span>
+      <span class="cell-value" style={plan.priceSize !== priceSize ? `font-size: ${plan.priceSize}px;` : undefined}>{cellValue(cell)}</span>
     {/if}
     {#if placed.length > 0}
       <div
         class="cell-companies"
         data-mode={plan.mode}
-        style="--chip-columns: {plan.columns};{plan.fontSize ? ` --ticker-size: ${plan.fontSize}px;` : ''}"
+        style="--chip-columns: {plan.columns}; --ticker-size: {plan.fontSize}px;"
       >
         {#each plan.visible as company (company.name)}
           <span
@@ -292,7 +325,7 @@
           data-zone={zone}
           title={note?.title ?? zoneTitle(zone)}
         >
-          <span class="legend-swatch {note ? `zone-${zone}` : ''}" aria-hidden="true">{note?.mark ?? ''}</span>
+          <span class="legend-swatch zone-{zone}" aria-hidden="true">{note?.mark ?? ''}</span>
           <span class="legend-label">{note?.label ?? zoneLabel(zone)}</span>
         </span>
       {/each}
@@ -308,21 +341,29 @@
 
 <div
   class="market-panel"
+  bind:clientHeight={panelHeight}
   class:is-marked={marked}
   class:is-grid={!isSingleRow}
   class:is-scrolling={scrolls}
   class:is-short={marked && track.cellH < 34}
   class:is-narrow={track.cellW < 24}
+  class:is-wide={track.cellW >= 48}
+  class:is-roomy={track.cellW >= 72 && track.cellH >= 48}
   class:has-yellow-par={!!notes['par-green']}
   data-density={density}
-  style="--price-size: {priceSize}px; --ticker-size: {tickerSize}px; --cell-height: {cellHeight}px;"
+  style="--price-size: {priceSize}px; --cell-height: {cellHeight}px;"
 >
   <div class="market-header">
     {#if marked}
       {@render legend()}
     {:else}
       <span class="market-kind">{marketKind}</span>
-      {#if !isSingleRow}{@render legend()}{/if}
+      {@render legend()}
+    {/if}
+    {#if priceSymbol && priceSymbol !== '$'}
+      <span class="market-currency" title="Prices are printed with the variant currency">
+        Prices in {priceSymbol}
+      </span>
     {/if}
     {#if crowded.length > 0}
       <div class="crowded">
@@ -336,16 +377,8 @@
         {/each}
       </div>
     {/if}
-    <div class="market-meta">
-      {#if priceSymbol && priceSymbol !== '$'}
-        <span class="market-currency" title="Prices are printed with the variant currency">
-          Prices in {priceSymbol}
-        </span>
-      {/if}
-    </div>
   </div>
 
-  {#if !marked && isSingleRow}{@render legend()}{/if}
   {#if scrolls}<p class="swipe-hint">Swipe sideways to see every price.</p>{/if}
 
   <div
@@ -390,12 +423,12 @@
 </div>
 
 <style>
-  /* The dashboard renders the surrounding card, so the market only owns its
+  /* The dashboard renders the surrounding panel, so the market only owns its
      content layout and paints on that surface. */
   .market-panel {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: 6px;
     min-width: 0;
     min-height: 0;
     height: 100%;
@@ -405,34 +438,22 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: 2px 18px;
     flex-wrap: wrap;
     flex-shrink: 0;
   }
 
   .market-kind {
-    font-size: max(0.72rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.2px;
-    text-transform: uppercase;
-    color: #55636a;
+    margin-right: auto;
+    font-size: var(--t-h2);
+    font-weight: 700;
+    line-height: 1.2;
     white-space: nowrap;
   }
 
-  .market-meta {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
   .market-currency {
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.66rem, var(--type-floor, 0px));
-    font-weight: 600;
-    color: #5a6a5c;
-    background: rgba(90, 106, 92, 0.09);
-    padding: 0.1rem 0.4rem;
-    border-radius: 4px;
+    font-size: var(--t-label);
+    color: var(--muted);
     white-space: nowrap;
   }
 
@@ -440,85 +461,33 @@
   .market-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.15rem 0.6rem;
-    align-items: center;
-    flex-shrink: 0;
+    gap: 2px 14px;
+    align-items: baseline;
   }
 
   .legend-item {
     display: inline-flex;
     align-items: center;
-    gap: 0.25rem;
-    font-size: max(0.62rem, var(--type-floor, 0px));
-    font-weight: 600;
-    color: #5f6b70;
+    gap: 5px;
+    font-size: var(--t-label);
+    color: var(--muted);
+    white-space: nowrap;
   }
 
   .legend-swatch {
-    width: 9px;
-    height: 9px;
-    border-radius: 3px;
-    border: 1px solid rgba(0, 0, 0, 0.14);
     flex-shrink: 0;
-  }
-
-  .legend-par .legend-swatch {
-    background: linear-gradient(180deg, #eef7ff, #dfeefa);
-    border-color: #a9cfea;
-    box-shadow: inset 0 2px 0 #3498db;
-  }
-
-  .legend-safe .legend-swatch {
-    background: linear-gradient(180deg, #fffaf0, #fdf1d7);
-    border-color: #e3cb8f;
-  }
-
-  .legend-close .legend-swatch {
-    background: linear-gradient(180deg, #fff1ee, #f9d9d1);
-    border-color: #e5ac9c;
-  }
-
-  .legend-liquidation .legend-swatch {
-    background: linear-gradient(180deg, #454545, #242424);
-    border-color: #111;
-  }
-
-  .legend-acquisition .legend-swatch {
-    background: linear-gradient(180deg, #f3eefb, #e5d8f5);
-    border-color: #c3aee0;
-  }
-
-  .legend-endgame .legend-swatch {
-    background: linear-gradient(180deg, #ffe7ad, #f5c85c);
-    border-color: #d9a520;
-    box-shadow: inset 0 2px 0 #c98f14;
-  }
-
-  .legend-ignore-one-sale .legend-swatch {
-    background: linear-gradient(180deg, #f2f5f6, #e7edef);
-    border-color: #ccd7db;
-    position: relative;
-  }
-
-  .legend-ignore-one-sale .legend-swatch::after {
-    content: '–';
-    position: absolute;
-    inset: -3px 0 0 1px;
-    font-size: 9px;
-    font-weight: 700;
-    color: #65747c;
-    line-height: 1;
+    width: 14px;
+    height: 13px;
   }
 
   .legend-outline {
-    width: 9px;
-    height: 9px;
-    border-radius: 3px;
-    border: 1px dashed #2980b9;
+    width: 13px;
+    height: 13px;
+    border: 1.5px dashed var(--ink);
     flex-shrink: 0;
   }
 
-  /* The measured, solved track area — never scrolls. */
+  /* The measured, solved track area. */
   .market-scroll {
     flex: 1;
     min-height: 0;
@@ -540,31 +509,34 @@
 
   .swipe-hint {
     margin: 0;
-    font-size: max(0.85rem, var(--type-floor, 0px));
-    color: #55636a;
+    font-size: var(--t-label);
+    color: var(--muted);
   }
 
+  /* Prices with more companies than their cell can name. */
   .crowded {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.15rem 0.7rem;
+    gap: 3px 14px;
     margin-left: auto;
   }
 
   .crowded-cell {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.2rem;
-    font-size: max(0.78rem, var(--type-floor, 0px));
+    gap: 3px;
+    font-size: var(--t-body);
     font-weight: 700;
-    color: #2c3e50;
   }
 
   .crowded .company-chip {
-    --ticker-size: max(0.75rem, var(--type-floor, 0px));
+    --ticker-size: max(12px, calc(var(--t-label) - 1px));
+    box-shadow: 0 0 0 1px var(--edge);
   }
 
-  .market-strip {
+  .market-strip,
+  .market-grid {
     flex: 1;
     display: grid;
     grid-template-columns: repeat(var(--strip-columns, 12), minmax(0, 1fr));
@@ -574,138 +546,176 @@
     min-height: 0;
   }
 
-  /* Grid markets (1830/1889) keep their printed row/column shape. */
+  /* Grid markets keep their printed row/column shape. */
   .market-grid {
-    flex: 1;
-    display: grid;
     grid-template-columns: repeat(var(--market-columns, 1), minmax(0, 1fr));
-    grid-auto-rows: var(--cell-height, 60px);
-    align-content: center;
-    gap: 3px;
-    min-height: 0;
   }
 
+  /* ── cells ───────────────────────────────────────────────────────────────
+     Empty prices stay quiet; a price with a company on it lights up. A zone is
+     the colour of the cell plus a brighter strip on top, and the strip stays
+     when the cell lights up. */
   .market-cell {
     position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
     min-height: 0;
-    padding: 0.1rem 0.15rem;
-    border: 1px solid #e3e8ec;
-    border-radius: 6px;
-    background: #f8fafb;
-    color: #2c3e50;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
+    padding: 2px 1px 1px;
+    border-radius: 2px;
+    background: var(--stripe);
+    color: var(--muted);
     overflow: hidden;
+  }
+
+  .zone-par {
+    --zone: #2f4c69;
+    --strip: #74b4ea;
+  }
+
+  .zone-safe {
+    --zone: #55512f;
+    --strip: #dcc75c;
+  }
+
+  .zone-close {
+    --zone: #5e3537;
+    --strip: #f3937f;
+  }
+
+  .zone-liquidation {
+    --zone: #0c1218;
+    --strip: #6d7a85;
+  }
+
+  .zone-acquisition {
+    --zone: #4f4468;
+    --strip: #bca5ea;
+  }
+
+  .zone-endgame {
+    --zone: #6b5010;
+    --strip: #ffc83d;
+  }
+
+  .zone-ignore-one-sale,
+  .zone-ignore-one {
+    --zone: #3a4e5e;
+    --strip: #90a5b4;
+  }
+
+  .zone-ignore-two {
+    --zone: #4a6070;
+    --strip: #cbd8e1;
+  }
+
+  .zone-par-green {
+    --zone: #2a5a35;
+    --strip: #7fd487;
+  }
+
+  .zone-par-brown {
+    --zone: #5f4228;
+    --strip: #dba068;
+  }
+
+  .zone-blue {
+    --zone: #25517e;
+    --strip: #7cbcf5;
+  }
+
+  .zone-repar {
+    --zone: #63401f;
+    --strip: #ffb067;
+  }
+
+  /* 1849 prints its first par cells yellow; blue is another zone there. */
+  .has-yellow-par .zone-par {
+    --zone: #5a5220;
+    --strip: #f2dc4e;
+  }
+
+  .market-cell:not(.zone-none):not(.is-blank),
+  .legend-swatch[class*='zone-'] {
+    background: linear-gradient(180deg, var(--strip) 0 2px, var(--zone) 2px) var(--zone);
+    color: #edf3f7;
+  }
+
+  .market-cell.zone-liquidation:not(.is-occupied) {
+    color: #f2f2f2;
+  }
+
+  /* Ragged grid rows are padded: the board shape reads without cells there. */
+  .market-cell.is-blank {
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--stripe);
+  }
+
+  /* 1849: a zone that opens in a later phase. */
+  .market-cell.is-closed:not(.is-occupied),
+  .is-closed .legend-swatch[class*='zone-'] {
+    background: repeating-linear-gradient(135deg, var(--page) 0 3px, var(--zone) 3px 8px) var(--zone);
+  }
+
+  .market-cell.is-par-target {
+    outline: 1.5px dashed var(--ink);
+    outline-offset: -2px;
+  }
+
+  .market-cell.is-occupied,
+  .market-cell.is-occupied:not(.zone-none) {
+    background: linear-gradient(180deg, var(--strip, var(--ink)) 0 2px, var(--ink) 2px) var(--ink);
+    color: var(--lamp-ink);
+  }
+
+  .market-cell.is-now,
+  .market-cell.is-now:not(.zone-none) {
+    background: linear-gradient(180deg, var(--strip, var(--lamp)) 0 2px, var(--lamp) 2px) var(--lamp);
   }
 
   .cell-value {
     flex-shrink: 0;
-    position: relative;
-    z-index: 1;
     font-size: var(--price-size, 15px);
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1;
-    letter-spacing: -0.3px;
     white-space: nowrap;
   }
 
-  .zone-par {
-    background: linear-gradient(180deg, #eef7ff 0%, #dfeefa 100%);
-    border-color: #a9cfea;
-    box-shadow: inset 0 2px 0 #3498db;
-  }
-
-  .zone-safe {
-    background: linear-gradient(180deg, #fffaf0 0%, #fdf1d7 100%);
-    border-color: #e3cb8f;
-  }
-
-  .zone-close {
-    background: linear-gradient(180deg, #fff1ee 0%, #f9d9d1 100%);
-    border-color: #e5ac9c;
-    color: #8c3b2a;
-  }
-
-  .zone-liquidation {
-    background: linear-gradient(180deg, #454545 0%, #242424 100%);
-    border-color: #111;
-    color: #f2f2f2;
-  }
-
-  .zone-acquisition {
-    background: linear-gradient(180deg, #f3eefb 0%, #e5d8f5 100%);
-    border-color: #c3aee0;
-    color: #4a3a63;
-  }
-
-  .zone-endgame {
-    background: linear-gradient(180deg, #ffe7ad 0%, #f5c85c 100%);
-    border-color: #d9a520;
-    color: #59430a;
-    box-shadow: inset 0 3px 0 #c98f14, 0 1px 4px rgba(170, 130, 20, 0.22);
-  }
-
-  .zone-endgame .cell-value {
+  .is-occupied .cell-value {
     font-weight: 800;
-  }
-
-  .zone-ignore-one-sale {
-    background: linear-gradient(180deg, #f2f5f6 0%, #e7edef 100%);
-    border-color: #ccd7db;
-    color: #5f6b70;
-  }
-
-  .zone-ignore-one-sale .cell-value {
-    opacity: 0.85;
   }
 
   .zone-badge {
     position: absolute;
-    top: 1px;
-    right: 2px;
-    font-size: max(0.42rem, var(--type-floor, 0px));
+    top: 3px;
+    right: 3px;
+    font-size: clamp(9px, calc(var(--cell-height) * 0.2), 14px);
     line-height: 1;
-    color: #b8860b;
+    color: #f1e6bd;
+  }
+
+  .is-occupied .zone-badge {
+    color: #7a5c00;
   }
 
   .zone-tag-endgame {
-    font-size: max(0.4rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.6px;
+    font-size: max(10px, calc(var(--t-label) - 1px));
+    font-weight: 700;
     line-height: 1;
-    color: #7a5207;
   }
 
   .zone-marker-ignore {
     position: absolute;
-    left: 2px;
+    left: 3px;
     bottom: 1px;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.55rem, var(--type-floor, 0px));
-    font-weight: 700;
+    font-size: var(--t-label);
     line-height: 1;
-    color: #5f6b70;
   }
 
-  .market-cell.is-par-target {
-    border-style: dashed;
-    border-color: #7fb3d5;
-  }
-
-  /* Ragged pivot rows are padded with null cells: keep them as quiet empty
-     squares so the board shape reads at a glance. */
-  .market-cell.is-blank {
-    background: #f8fafb;
-    border-color: #edf1f3;
-    box-shadow: none;
-  }
-
+  /* ── companies on a cell ─────────────────────────────────────────────── */
   .cell-companies {
     display: flex;
     flex-direction: column;
@@ -718,72 +728,48 @@
     overflow: hidden;
   }
 
-  /* Occupancy ladder: as a cell fills up, the chips step down one type size so
-     the whole pile (price label included) still fits inside the border. */
-  .cell-companies[data-mode='compact'] .company-chip,
-  .cell-companies[data-mode='dense'] .company-chip {
-    font-size: calc(var(--ticker-size, 9px) * 0.86);
-    line-height: 1.1;
-    padding-block: 0;
-    letter-spacing: 0;
+  /* Side by side, each as wide as its name. */
+  .cell-companies[data-mode='wrap'] {
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 1px 2px;
   }
 
-  /* Piles wrap into a mini-grid instead of a tall column: two columns for
-     tickers, three for colour dots on micro cells. */
-  .cell-companies[data-mode='dense'],
-  .cell-companies[data-mode='pairs'],
   .cell-companies[data-mode='dots'] {
     display: grid;
     grid-template-columns: repeat(var(--chip-columns, 2), minmax(0, 1fr));
-    align-content: center;
-    gap: 1px;
-  }
-
-  /* Count chip shown only when even the mini-grid cannot hold the pile; its
-     tooltip lists the hidden names and the cards/portfolio still show them. */
-  .overflow-chip {
-    background: #4a5560;
-    color: #fff;
-    font-weight: 800;
-    letter-spacing: 0;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    justify-items: center;
   }
 
   .company-chip {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 0.15rem;
+    gap: 1px;
     max-width: 100%;
-    padding: 0.02rem 0.16rem 0.02rem calc(0.16rem + var(--band, 0px));
-    border-radius: 3px;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: var(--ticker-size, 9px);
-    font-weight: 700;
-    line-height: 1.2;
-    letter-spacing: 0.2px;
+    padding: 0 2px 0 calc(2px + var(--band, 0px));
+    border-radius: 2px;
+    font-size: var(--ticker-size, 12px);
+    font-weight: 800;
+    line-height: 1.1;
     white-space: nowrap;
     overflow: hidden;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     cursor: help;
+  }
+
+  .overflow-chip {
+    background: #3d5061;
+    color: #fff;
   }
 
   .chip-ticker {
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    text-overflow: clip;
   }
 
-  /* The colour dot is always drawn; it is the only company mark left in
-     micro-density cells (see .market-panel[data-density='micro']). */
   .chip-dot {
     display: none;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
   }
 
   .company-chip.is-red {
@@ -796,25 +782,33 @@
     text-decoration: line-through;
   }
 
-  /* Done this OR: the chip dims and carries a small check — the turn signal
-     lives on the stock track, not by repainting the company tile. */
-  .company-chip.is-done {
-    opacity: 0.55;
-  }
-
   .chip-done {
     flex-shrink: 0;
-    font-size: 0.78em;
-    font-weight: 900;
     line-height: 1;
-    opacity: 0.9;
   }
 
-  /* In the tiniest chip modes there is no room for the check — the dimming
-     alone carries the signal. */
-  .cell-companies[data-mode='dense'] .chip-done,
-  .cell-companies[data-mode='dots'] .chip-done {
+  /* No room for a ticker: the company colour is the marker, the names are in
+     the tooltip and the label. A company that is done fades. */
+  [data-mode='dots'] .company-chip:not(.overflow-chip) {
+    padding: 0.8px;
+    background: transparent !important;
+  }
+
+  [data-mode='dots'] .chip-dot {
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+  }
+
+  [data-mode='dots'] .chip-ticker,
+  [data-mode='dots'] .chip-done {
     display: none;
+  }
+
+  [data-mode='dots'] .is-done .chip-dot {
+    opacity: 0.5;
   }
 
   /* Footer: companies not yet on the table */
@@ -822,90 +816,61 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: 3px 12px;
     flex-shrink: 0;
+    font-size: var(--t-body);
   }
 
   .off-market-label {
-    font-size: max(0.58rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-    color: #65747c;
+    color: var(--muted);
   }
 
   .off-chip {
     display: inline-flex;
     align-items: center;
-    gap: 0.22rem;
-    padding: 0.04rem 0.3rem 0.04rem 0.2rem;
-    border: 1px solid #cfd8dc;
-    border-radius: 999px;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.6rem, var(--type-floor, 0px));
+    gap: 5px;
     font-weight: 700;
-    color: #4a4a4a;
-    background: #fff;
     cursor: help;
   }
 
   .off-swatch {
-    width: 6px;
-    height: 6px;
+    width: 11px;
+    height: 11px;
     border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--edge);
     flex-shrink: 0;
   }
 
-  /* ── 1849 and 1862: a mark and a color per zone ──────────────────────── */
+  /* ── 1849, 1860 and 1862: a mark per zone ────────────────────────────── */
   .zone-mark {
     position: absolute;
-    top: 2px;
+    top: 4px;
     left: 3px;
-    font-size: clamp(7px, calc(var(--price-size, 15px) * 0.6), 10px);
-    font-weight: 800;
+    font-size: clamp(9px, calc(var(--price-size, 15px) * 0.66), 14px);
+    font-weight: 700;
     line-height: 1;
-    letter-spacing: -0.4px;
-    opacity: 0.85;
   }
 
-  /* Short cells have no room above the price: the mark goes beside it, or
-     makes way for the companies. */
-  .is-short .zone-mark {
-    position: static;
-    align-self: center;
-  }
-
-  .is-short .market-cell:not(:has(.cell-companies)) {
-    flex-direction: row;
-  }
-
-  .is-short .zone-mark.is-hidden {
+  /* On a small lit cell the strip and the legend tell the zone; the companies
+     need the room. */
+  .market-panel:not(.is-roomy) .zone-mark.is-hidden {
     display: none;
   }
 
-  .is-marked .market-header {
-    align-items: flex-start;
-    flex-wrap: nowrap;
+  /* Short cells: the mark stands in line, beside the price or, in a narrow
+     cell, right above it. */
+  .is-short .zone-mark {
+    position: static;
+  }
+
+  .is-short.is-wide .market-cell:not(.is-occupied) {
+    flex-direction: row;
+    gap: 3px;
   }
 
   .is-marked .market-legend {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .is-marked.is-narrow[data-density='dense'] .company-chip {
-    padding-inline: var(--band, 0px) 0;
-  }
-
-  /* No room for the check beside the name; the dimming stays. */
-  .is-marked.is-narrow .chip-done {
-    display: none;
-  }
-
-  .is-marked .legend-item {
-    gap: 0.3rem;
-    font-size: max(0.72rem, var(--type-floor, 0px));
-    color: #44525a;
+    flex: 1 1 0;
+    min-width: 60%;
   }
 
   .is-marked .legend-swatch {
@@ -913,137 +878,24 @@
     align-items: center;
     justify-content: center;
     width: auto;
-    min-width: 15px;
-    height: 14px;
-    padding: 0 2px;
-    border: 1px solid;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 8.5px;
-    font-weight: 800;
+    min-width: 18px;
+    height: 1.3em;
+    padding: 2px 3px 0;
+    font-size: max(11px, calc(var(--t-label) - 1px));
+    font-weight: 700;
     line-height: 1;
   }
 
-  .is-marked .zone-par-green {
-    background: #cdebc4;
-    border-color: #4f9a45;
-    color: #1f4d1a;
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .zone-mark,
+    :global(:root:not(.font-size-small)) .zone-badge,
+    :global(:root:not(.font-size-small)) .overflow-chip {
+      font-size: 14px;
+    }
   }
 
-  .is-marked .zone-par-brown {
-    background: #e3c3a0;
-    border-color: #935a26;
-    color: #4d2b0c;
-  }
-
-  .is-marked .zone-blue {
-    background: #c3dcf5;
-    border-color: #3f86c8;
-    color: #133f69;
-  }
-
-  .is-marked .zone-repar {
-    background: #ffe3c7;
-    border-color: #dd9550;
-    color: #6b3a08;
-  }
-
-  .is-marked .zone-ignore-one {
-    background: #eef1f3;
-    border-color: #b9c4ca;
-    color: #3d4b53;
-  }
-
-  .is-marked .zone-ignore-two {
-    background: #d6dde1;
-    border-color: #97a5ad;
-    color: #2f3c44;
-  }
-
-  /* 1849 prints its first par cells yellow; blue is another zone there. */
-  .is-marked.has-yellow-par .zone-par {
-    background: #fff3b0;
-    border-color: #cfae1d;
-    box-shadow: none;
-    color: #54460a;
-  }
-
-  .is-marked .is-closed.market-cell,
-  .is-marked .is-closed .legend-swatch {
-    background-image: repeating-linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.72) 0 4px,
-      transparent 4px 7px
-    );
-    border-style: dashed;
-  }
-
-  .is-marked[data-density='dense'] .market-cell {
+  /* Many narrow columns: every pixel goes to the letters. */
+  .is-narrow .market-cell {
     padding-inline: 0;
-  }
-
-  .is-marked .market-cell.zone-endgame {
-    box-shadow: none;
-  }
-
-  /* ── density steps ───────────────────────────────────────────────────── */
-  .market-panel[data-density='dense'] .cell-value {
-    letter-spacing: -0.5px;
-  }
-
-  .market-panel[data-density='dense'] .company-chip {
-    padding: 0 0.1rem 0 calc(0.1rem + var(--band, 0px));
-    letter-spacing: 0;
-  }
-
-  /* Grid markets: the ticker is what tells two blue companies apart, so it is
-     always there; the cell decides its size. */
-  .is-grid .market-cell {
-    gap: 1px;
-    padding: 0;
-  }
-
-  .is-grid .company-chip {
-    padding: 0 1px 0 calc(1px + var(--band, 0px));
-    border-radius: 2px;
-    line-height: 1.1;
-    letter-spacing: -0.2px;
-    box-shadow: none;
-  }
-
-  .is-grid .cell-companies .chip-done,
-  .is-grid .zone-tag-endgame {
-    display: none;
-  }
-
-  /* Below ~36px cells the ticker text no longer fits: the company colour dot
-     becomes the marker (the full name stays in the tooltip / aria-label). */
-  .market-panel[data-density='micro']:not(.is-grid) .chip-ticker {
-    display: none;
-  }
-
-  .market-panel[data-density='micro']:not(.is-grid) .chip-dot {
-    display: block;
-    width: 8px;
-    height: 8px;
-  }
-
-  .market-panel[data-density='micro']:not(.is-grid) .company-chip {
-    padding: 0.05rem;
-    background: transparent !important;
-    box-shadow: none;
-  }
-
-  /* The count chip is the one micro-cell chip that must stay a readable
-     surface: dots carry no text, so it keeps its dark fill. */
-  .market-panel[data-density='micro'] .overflow-chip {
-    background: #4a5560 !important;
-    font-size: 7px;
-    font-weight: 800;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  }
-
-  .market-panel[data-density='micro'] .zone-badge,
-  .market-panel[data-density='micro'] .zone-tag-endgame {
-    display: none;
   }
 </style>

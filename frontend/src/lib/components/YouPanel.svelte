@@ -69,7 +69,7 @@
   id="zone-you"
   tabindex="-1"
   aria-labelledby="you-title"
-  style:--me={me?.player.color ?? '#3498db'}
+  style:--me={me?.player.color ?? '#8cc8ff'}
 >
   {#if !me}
     <h2 id="you-title">Who are you?</h2>
@@ -230,12 +230,10 @@
 <style>
   .you {
     flex-shrink: 0;
-    padding: 0.7rem 0.85rem 0.85rem;
-    background: #fff;
-    border-top: 5px solid var(--me);
-    border-radius: 12px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    color: #2c3e50;
+    padding: 8px 12px 12px;
+    background: var(--panel);
+    border-top: 6px solid var(--me);
+    border-radius: 3px;
     /* Jumps must land below the sticky bar. */
     scroll-margin-top: 96px;
   }
@@ -259,18 +257,18 @@
   }
 
   h2 {
-    font-size: 1.35rem;
-    font-weight: 800;
+    font-size: 26px;
+    font-weight: 700;
     line-height: 1.2;
     min-width: 0;
   }
 
   h3 {
     margin-top: 1rem;
-    padding-bottom: 0.3rem;
-    border-bottom: 2px solid #e6eaed;
-    font-size: 0.95rem;
-    font-weight: 800;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+    font-size: 18px;
+    font-weight: 700;
   }
 
   .wrap {
@@ -280,10 +278,10 @@
 
   .hint,
   .none {
-    margin-top: 0.3rem;
-    font-size: 0.95rem;
-    line-height: 1.4;
-    color: #55636a;
+    margin-top: 4px;
+    font-size: 17px;
+    line-height: 1.35;
+    color: var(--muted);
   }
 
   /* --- picking a name ---------------------------------------------------- */
@@ -300,21 +298,22 @@
     max-width: 100%;
     display: flex;
     align-items: center;
-    gap: 0.55rem;
+    gap: 10px;
     min-height: 48px;
-    padding: 0.4rem 0.75rem;
-    border: 1px solid #cfd8dd;
-    border-radius: 8px;
-    background: #f7f9fa;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--stripe);
     color: inherit;
     font: inherit;
-    font-weight: 700;
+    font-size: 19px;
+    font-weight: 600;
     text-align: left;
     cursor: pointer;
   }
 
   .name-btn:active {
-    background: #e6eaed;
+    background: var(--line);
   }
 
   .name-btn .wrap {
@@ -322,11 +321,9 @@
   }
 
   .dot {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
+    width: 6px;
+    height: 26px;
     flex-shrink: 0;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
   }
 
   .quiet {
@@ -336,10 +333,9 @@
     margin: 0 -0.5rem;
     border: 0;
     background: none;
-    color: #1d5c8a;
+    color: inherit;
     font: inherit;
-    font-size: 0.9rem;
-    font-weight: 600;
+    font-size: 17px;
     text-decoration: underline;
     text-underline-offset: 3px;
     cursor: pointer;
@@ -348,13 +344,6 @@
   .names + .quiet {
     margin-top: 0.3rem;
     margin-bottom: -0.5rem;
-  }
-
-  .name-btn:focus-visible,
-  .quiet:focus-visible,
-  .map:focus-visible {
-    outline: 3px solid #3498db;
-    outline-offset: 2px;
   }
 
   /* --- your numbers ------------------------------------------------------ */
@@ -374,23 +363,27 @@
 
   .kicker {
     font-weight: 500;
-    color: #6d7b82;
+    color: var(--muted);
   }
 
   .tag {
-    padding: 0.12rem 0.45rem;
-    border-radius: 4px;
-    background: #eef1f3;
-    color: #55636a;
-    font-size: 0.78rem;
-    font-weight: 700;
-    line-height: 1.4;
+    color: var(--muted);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
     white-space: nowrap;
   }
 
+  .tag.is-out,
+  .tag.is-red,
+  .tag.is-now {
+    padding: 0 6px;
+    border-radius: 3px;
+  }
+
   .tag.is-out {
-    background: #5f6b70;
-    color: #fff;
+    background: var(--edge);
+    color: var(--page);
   }
 
   .tag.is-red {
@@ -399,18 +392,12 @@
   }
 
   .tag.is-warn {
-    background: #ffe2b8;
-    color: #6b3a08;
-  }
-
-  .note {
-    font-weight: 500;
-    color: #55636a;
+    color: var(--down);
   }
 
   .tag.is-now {
-    background: #ffd54a;
-    color: #241c00;
+    background: var(--lamp-ink);
+    color: #fff;
   }
 
   .turn {
@@ -419,29 +406,34 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 0 0.75rem;
-    margin: 0.35rem 0 0.2rem;
-    padding: 0.55rem 0.75rem;
-    border-radius: 8px;
-    background: #ffd54a;
-    color: #241c00;
-    font-size: 0.95rem;
+    margin-bottom: 4px;
+    padding: 6px 10px;
+    border-radius: 3px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
+    font-size: 17px;
+    font-weight: 600;
   }
 
   .turn strong {
-    font-size: 1.2rem;
-    font-weight: 800;
+    font-size: 21px;
+    font-weight: 700;
   }
 
   dt {
-    font-size: 0.8rem;
-    color: #5a6a70;
+    font-size: 15px;
+    color: var(--muted);
   }
 
-  dd,
+  dd {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
   .num,
   .pct {
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
+    font-size: 19px;
     font-weight: 700;
   }
 
@@ -449,35 +441,32 @@
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    justify-content: space-between;
-    gap: 0.4rem 1rem;
-    margin-top: 0.6rem;
+    gap: 6px 18px;
+    margin-top: 8px;
   }
 
   .money dd {
-    font-size: 1.1rem;
-    line-height: 1.35;
+    font-size: 22px;
   }
 
   .money .cash {
-    flex: 1 0 100%;
+    flex: 1 1 auto;
   }
 
   .money .cash dd {
-    font-size: 2.6rem;
+    font-size: 48px;
     font-weight: 800;
-    letter-spacing: -1px;
-    line-height: 1.2;
+    line-height: 1;
   }
 
   .is-over dd {
-    color: #b03a2e;
+    color: var(--down);
   }
 
   .over {
     display: block;
-    font-family: system-ui, sans-serif;
-    font-size: 0.8rem;
+    font-size: 15px;
+    font-weight: 600;
   }
 
   .map {
@@ -486,15 +475,17 @@
     justify-content: center;
     min-height: 48px;
     margin-top: 0.8rem;
-    border-radius: 8px;
-    background: #2c3e50;
-    color: #fff;
-    font-weight: 700;
+    border-radius: 3px;
+    background: var(--stripe);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: inherit;
+    font-size: 18px;
+    font-weight: 600;
     text-decoration: none;
   }
 
   .map:active {
-    background: #3d5368;
+    background: var(--line);
   }
 
   /* --- shares, privates, companies --------------------------------------- */
@@ -504,34 +495,36 @@
     align-items: center;
     gap: 0.6rem;
     min-height: 40px;
-    border-bottom: 1px solid #eef1f3;
+    border-bottom: 1px solid var(--line);
+    font-size: 18px;
   }
 
   .chip {
     flex-shrink: 0;
-    min-width: 3.6rem;
-    padding: 0.2rem 0.45rem 0.2rem calc(0.45rem + var(--band, 0px));
-    border-radius: 5px;
-    font-size: 0.95rem;
+    min-width: 62px;
+    padding: 1px 7px 1px calc(7px + var(--band, 0px));
+    border-radius: 2px;
+    box-shadow: 0 0 0 1.5px var(--edge);
+    font-size: 18px;
     font-weight: 800;
     text-align: center;
   }
 
   .pct {
-    min-width: 2.8rem;
+    min-width: 2.5em;
     text-align: right;
   }
 
-  .role {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: #7a5a00;
+  .role,
+  .note {
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--muted);
   }
 
   .short {
-    font-size: 0.9rem;
     font-weight: 600;
-    color: #b03a2e;
+    color: var(--down);
   }
 
   .num {
@@ -539,13 +532,9 @@
     white-space: nowrap;
   }
 
-  .private {
-    font-size: 0.95rem;
-  }
-
   .company {
-    padding: 0.6rem 0;
-    border-bottom: 1px solid #eef1f3;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .company:last-child,
@@ -559,24 +548,34 @@
   }
 
   .company.is-active {
-    margin: 0.5rem -0.5rem 0;
-    padding: 0.6rem 0.5rem;
-    border-radius: 8px;
-    background: #fff8df;
-    box-shadow: inset 0 0 0 2px #ffd54a;
+    margin: 8px -8px 0;
+    padding: 10px 8px;
+    border-bottom: 0;
+    border-radius: 3px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
+  }
+
+  .is-active dt,
+  .is-active .tag:not(.is-now, .is-red) {
+    color: inherit;
+  }
+
+  .is-active .chip {
+    box-shadow: 0 0 0 1.5px var(--lamp-ink);
   }
 
   .company-head {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.35rem 0.5rem;
+    gap: 5px 9px;
   }
 
   .facts {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-    gap: 0.35rem 0.5rem;
-    margin-top: 0.4rem;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 5px 8px;
+    margin-top: 6px;
   }
 </style>

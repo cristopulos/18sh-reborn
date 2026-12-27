@@ -91,84 +91,76 @@
   }
 
   @media (max-width: 900px) {
-    /* Sticky bar: round + actor above, jump links below; both rows are
-       44px-high tap targets. */
+    /* Round + actor above, jump links below; both rows are 44px-high tap
+       targets. */
     .phone-bar {
       display: flex;
       flex-direction: column;
       position: sticky;
       top: 0;
       z-index: 30;
-      background: #2c3e50;
-      color: #ecf0f1;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+      background: var(--page);
+      box-shadow: 0 2px 0 var(--line);
       flex-shrink: 0;
     }
 
     .phone-bar-row {
       display: flex;
       align-items: center;
-      gap: 0.55rem;
+      gap: 9px;
       min-height: 44px;
-      padding: 0.25rem 0.7rem;
+      padding: 4px 12px;
       min-width: 0;
+      font-size: 19px;
+      font-weight: 600;
     }
 
-    .phone-round {
+    .phone-round,
+    .stage-badge {
       flex-shrink: 0;
-      background: #3498db;
-      color: #fff;
-      padding: 0.2rem 0.6rem;
-      border-radius: 4px;
-      font-weight: 800;
-      font-size: 0.95rem;
-      letter-spacing: 0.3px;
+      padding: 0 8px;
+      border-radius: 3px;
+      font-size: 18px;
+      font-weight: 700;
       white-space: nowrap;
     }
 
+    .phone-round {
+      background: var(--ink);
+      color: var(--page);
+    }
+
     .phone-round.is-final {
-      background: #e6c96a;
-      color: #4a3a10;
+      background: var(--lamp);
+      color: var(--lamp-ink);
     }
 
     /* 1849 phase, or the LNER in 1862. */
     .stage-badge {
-      flex-shrink: 0;
-      background: #ecf0f1;
-      color: #2c3e50;
-      padding: 0.2rem 0.4rem;
-      border-radius: 4px;
-      font-weight: 800;
-      font-size: 0.85rem;
-      white-space: nowrap;
+      box-shadow: inset 0 0 0 1.5px currentColor;
     }
 
     .phone-actor {
       display: flex;
       align-items: center;
-      gap: 0.4rem;
+      gap: 7px;
       min-width: 0;
-      font-size: 0.95rem;
     }
 
     .actor-label {
       flex-shrink: 0;
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: #dce4ea;
     }
 
     .actor-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
       flex-shrink: 0;
-      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 0 0 1px var(--edge);
     }
 
     .actor-name {
-      font-family: 'SF Mono', Monaco, monospace;
-      font-weight: 800;
+      font-weight: 700;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -181,28 +173,32 @@
     }
 
     .actor-pres {
-      font-size: 0.78rem;
-      font-weight: 600;
-      color: #b9c7d1;
+      font-size: 16px;
+      color: var(--muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       min-width: 0;
     }
 
-    /* Gold like the "Next" chip and the active company's ring. */
+    /* The lamp, like the row of the active company. */
     .phone-bar-row.is-mine {
-      background: #ffd54a;
-      color: #241c00;
+      background: var(--lamp);
+      color: var(--lamp-ink);
     }
 
-    .phone-bar-row.is-mine .phone-round {
-      background: #2c3e50;
+    .is-mine .phone-round {
+      background: var(--lamp-ink);
+      color: #fff;
+    }
+
+    .is-mine .actor-dot {
+      box-shadow: 0 0 0 1.5px var(--lamp-ink);
     }
 
     .my-turn {
       flex-shrink: 0;
-      font-weight: 800;
+      font-weight: 700;
     }
 
     .phone-me {
@@ -210,14 +206,13 @@
       align-items: center;
       flex-shrink: 0;
       min-height: 44px;
-      margin: -0.25rem -0.7rem -0.25rem auto;
-      padding: 0 0.9rem;
+      margin: -4px -12px -4px auto;
+      padding: 0 14px;
       border: 0;
       background: none;
       color: inherit;
       font: inherit;
-      font-size: 0.9rem;
-      font-weight: 700;
+      font-size: 17px;
       text-decoration: underline;
       text-underline-offset: 3px;
       cursor: pointer;
@@ -225,16 +220,16 @@
 
     .phone-offline {
       margin: 0;
-      padding: 0.4rem 0.7rem;
-      background: #c0392b;
+      padding: 6px 12px;
+      background: var(--bad);
       color: #fff;
-      font-size: 0.9rem;
+      font-size: 16px;
       font-weight: 700;
     }
 
     .phone-jumps {
       display: flex;
-      border-top: 1px solid rgba(255, 255, 255, 0.14);
+      border-top: 1px solid var(--line);
     }
 
     .phone-jumps a {
@@ -243,30 +238,26 @@
       align-items: center;
       justify-content: center;
       min-height: 44px;
-      color: #ecf0f1;
+      color: inherit;
       text-decoration: none;
-      font-size: 0.72rem;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      text-transform: uppercase;
+      font-size: 17px;
+      font-weight: 600;
     }
 
     .phone-jumps a + a {
-      border-left: 1px solid rgba(255, 255, 255, 0.14);
+      border-left: 1px solid var(--line);
     }
 
     .phone-jumps a:active {
-      background: rgba(255, 255, 255, 0.16);
+      background: var(--stripe);
     }
-  }
 
-  /* The bar adds no motion of its own; keep it that way when the user asks
-     for reduced motion. */
-  @media (prefers-reduced-motion: reduce) {
-    .phone-bar,
-    .phone-jumps a {
-      transition: none;
-      animation: none;
+    .phone-bar :focus-visible {
+      outline-offset: -3px;
+    }
+
+    .is-mine :focus-visible {
+      outline-color: var(--lamp-ink);
     }
   }
 </style>

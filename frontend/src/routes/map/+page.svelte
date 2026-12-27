@@ -666,12 +666,14 @@
 </div>
 
 <style>
-  .screen { display: flex; flex-direction: column; height: 100dvh; background: #eef1f3; }
+  .screen { display: flex; flex-direction: column; height: 100dvh; background: #eef1f3; color: #333; color-scheme: light; --focus: #0b5cad; }
   header, .notices, .missed, .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  header { padding: 0.5rem 0.75rem; background: #2c3e50; color: #fff; }
-  header a { color: #fff; text-decoration: none; font-size: 1.4rem; padding: 0 0.4rem; }
-  .turn { font-weight: 600; }
-  .offline { color: #ffd479; }
+  header { padding: 0.5rem 0.75rem; background: var(--page); color: var(--ink); --focus: #8cc8ff; }
+  header a { color: inherit; text-decoration: none; font-size: 1.4rem; padding: 0 0.4rem; }
+  header strong { font-size: 1.25rem; font-weight: 700; }
+  header button { border-color: transparent; background: var(--stripe); color: inherit; font-weight: 600; }
+  .turn { font-size: 1.1rem; font-weight: 600; }
+  .offline { color: var(--lamp); font-weight: 600; }
   .notices { column-gap: 1rem; padding: 0.4rem 0.75rem; background: #fff3cd; }
   .error { margin: 0; padding: 0.4rem 0.75rem; background: #f8d7da; color: #842029; }
   .note { padding: 1rem; }
@@ -690,6 +692,7 @@
   .sheet-holder { flex-shrink: 0; }
   .sheet:focus { outline: none; }
   .map g { cursor: pointer; outline: none; }
+  .map svg, .tile svg { font-family: var(--font-map); }
   .map text { text-anchor: middle; font-size: 9px; font-weight: 600; pointer-events: none; }
   .map .route { fill: none; stroke-width: 6; stroke-linecap: round; pointer-events: none; }
   .right { margin-left: auto; }

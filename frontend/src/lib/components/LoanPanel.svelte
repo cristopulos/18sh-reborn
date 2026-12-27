@@ -9,9 +9,6 @@
 
   let currency = $derived($gameState?.currency ?? '$');
   let segments = $derived(loanSegments($gameState, loanState));
-  // Two rows of brackets keep each tile wide enough for a readable rate and
-  // count (14 → 7+7, the 12-bracket 5+p ladder → 6+6).
-  let bracketColumns = $derived(Math.max(1, Math.ceil(segments.length / 2)));
   let dueTotal = $derived(loanInterestDue($gameState));
   let debtors = $derived(loanDebtors($gameState, loanState));
 </script>
@@ -19,26 +16,25 @@
 <section class="loan-panel" aria-label="Loan pool and rate track">
   <div class="loan-head">
     <h3>Loan pool</h3>
+    <div class="loan-hero">
+      <span class="loan-rate">
+        <span class="loan-rate-value">{currency}{loanState.rate}</span>
+        <span class="loan-rate-caption">per loan</span>
+      </span>
+      {#if loanState.loansToNextRate <= 0 && loanState.nextRate <= loanState.rate}
+        <span class="loan-next is-cap">AT CAP</span>
+      {:else if loanState.loansToNextRate <= 0}
+        <span class="loan-next" class:is-warn={true}>next {currency}{loanState.nextRate}</span>
+      {:else}
+        <span
+          class="loan-next"
+          class:is-warn={loanState.loansToNextRate === 1}
+        >{loanState.loansToNextRate} → {currency}{loanState.nextRate}</span>
+      {/if}
+    </div>
   </div>
 
-  <div class="loan-hero">
-    <span class="loan-rate">
-      <span class="loan-rate-value">{currency}{loanState.rate}</span>
-      <span class="loan-rate-caption">per loan</span>
-    </span>
-    {#if loanState.loansToNextRate <= 0 && loanState.nextRate <= loanState.rate}
-      <span class="loan-next is-cap">AT CAP</span>
-    {:else if loanState.loansToNextRate <= 0}
-      <span class="loan-next" class:is-warn={true}>next {currency}{loanState.nextRate}</span>
-    {:else}
-      <span
-        class="loan-next"
-        class:is-warn={loanState.loansToNextRate === 1}
-      >{loanState.loansToNextRate} → {currency}{loanState.nextRate}</span>
-    {/if}
-  </div>
-
-  <div class="loan-brackets" style="--bracket-columns: {bracketColumns};">
+  <div class="loan-brackets" style="--brackets: {segments.length};">
     {#each segments as segment}
       <span
         class="loan-bracket is-{segment.state}"
@@ -73,372 +69,188 @@
 </section>
 
 <style>
+  /* Fills what the portfolio leaves. A block that does not fit wraps into a
+     second column outside the panel, so a full players column drops the debt
+     list first (the companies table has the same figures), then the track,
+     and never cuts a line in half. */
   .loan-panel {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 0;
-    container-type: size;
     display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.5rem 0.55rem 0.55rem;
-    border-top: 1px solid #e6eaed;
-    background: linear-gradient(180deg, #fffdf6, #ffffff);
+    flex-flow: column wrap;
+    align-content: flex-start;
+    gap: 6px 24px;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
     overflow: hidden;
   }
 
-  .loan-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
+  .loan-head,
+  .loan-brackets,
+  .loan-ledger {
+    width: 100%;
     flex-shrink: 0;
   }
 
-  .loan-head h3 {
-    margin: 0;
-    font-size: max(0.7rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.2px;
-    text-transform: uppercase;
-    color: #55636a;
-  }
-
+  .loan-head,
   .loan-hero {
     display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-shrink: 0;
-  }
-
-  .loan-rate {
-    display: flex;
     align-items: baseline;
-    gap: 0.4rem;
-    flex-shrink: 0;
-  }
-
-  .loan-rate-value {
-    display: inline-block;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
-    font-size: 2.9rem;
-    font-weight: 800;
-    line-height: 1.15;
-    color: #2c3e50;
-  }
-
-  .loan-rate-caption {
-    font-size: max(0.62rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1px;
-    text-transform: uppercase;
-    color: #9a8a6a;
-  }
-
-  .loan-next {
-    margin-left: auto;
-    flex-shrink: 0;
-    padding: 0.28rem 0.6rem;
-    border-radius: 6px;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 1rem;
-    font-weight: 800;
-    color: #8a5a00;
-    background: #fff3d6;
+    gap: 12px;
     white-space: nowrap;
   }
 
-  .loan-next.is-warn {
-    background: #c0392b;
-    color: #fff;
+  .loan-head h3 {
+    margin: 0 auto 0 0;
+    font-size: var(--t-h3);
+    font-weight: 700;
   }
 
-  .loan-next.is-cap {
-    background: #2c3e50;
+  .loan-rate-value {
+    font-size: calc(var(--t-h3) * 1.65);
+    font-weight: 700;
+    line-height: 1.05;
+  }
+
+  .loan-rate-caption {
+    font-size: var(--t-body);
+    color: var(--muted);
+  }
+
+  .loan-next {
+    font-size: var(--t-h3);
+    font-weight: 600;
+  }
+
+  .loan-next.is-warn {
+    padding: 0 6px;
+    border-radius: 3px;
+    background: var(--bad);
     color: #fff;
   }
 
   .loan-brackets {
     display: grid;
-    grid-template-columns: repeat(var(--bracket-columns, 7), minmax(0, 1fr));
-    gap: 6px 2px;
-    min-width: 0;
-    flex-shrink: 0;
+    grid-template-columns: repeat(var(--brackets, 14), minmax(0, 1fr));
+    gap: 2px;
   }
 
   .loan-bracket {
-    min-width: 0;
-    min-height: 46px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    border-radius: 5px;
-    padding: 2px 1px;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
+    gap: 2px;
+    padding: 4px 0;
+    background: var(--stripe);
     line-height: 1;
-    background: #eef1f3;
-    color: #65747c;
   }
 
   .bracket-rate {
-    font-size: 1.05rem;
-    font-weight: 800;
+    font-size: var(--t-body);
+    font-weight: 700;
   }
 
   .bracket-count {
-    font-size: max(0.78rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.2px;
+    font-size: max(12px, calc(var(--t-label) - 1px));
   }
 
   .loan-bracket.is-exhausted {
-    background: #f6dfb3;
-    color: #8a6a1f;
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--muted);
   }
 
   .loan-bracket.is-active {
-    background: #f5b301;
-    color: #241c00;
-    outline: 2px solid #b26a00;
-    outline-offset: -2px;
-    z-index: 1;
-  }
-
-  .loan-bracket.is-active .bracket-rate {
-    font-size: 1.12rem;
-    font-weight: 800;
-  }
-
-  .loan-bracket.is-active .bracket-count {
-    font-size: max(0.82rem, var(--type-floor, 0px));
-    font-weight: 900;
-  }
-
-  /* Debt ledger: the per-company tally that the extra room affords. */
-  .loan-ledger {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    padding-top: 0.4rem;
-    border-top: 1px solid #eef1f3;
-    overflow: hidden;
+    background: var(--lamp);
+    color: var(--lamp-ink);
   }
 
   .loan-ledger-head {
     display: flex;
     justify-content: space-between;
     gap: 0.5rem;
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-    color: #65747c;
-    flex-shrink: 0;
+    font-size: var(--t-label);
+    color: var(--muted);
   }
 
   .loan-ledger-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-height: 0;
+    columns: 2;
+    column-gap: 14px;
+    padding: 1px;
   }
 
   .ledger-row {
     display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    min-width: 0;
-    padding: 0.18rem 0.3rem;
-    border-radius: 4px;
-    font-size: max(0.85rem, var(--type-floor, 0px));
-  }
-
-  .ledger-row:nth-child(odd) {
-    background: rgba(44, 62, 80, 0.035);
+    align-items: baseline;
+    gap: 6px;
+    break-inside: avoid;
+    font-size: var(--t-body);
+    line-height: 1.55;
+    white-space: nowrap;
   }
 
   .ledger-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--edge);
     flex-shrink: 0;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
   }
 
   .ledger-name {
-    font-weight: 800;
-    color: #2c3e50;
-    flex-shrink: 0;
+    min-width: 2.2em;
+    font-weight: 700;
   }
 
-  .ledger-loans {
-    font-size: max(0.72rem, var(--type-floor, 0px));
-    font-weight: 700;
-    color: #65747c;
-    white-space: nowrap;
-    flex-shrink: 0;
+  .ledger-loans,
+  .ledger-suffix {
+    font-size: max(12px, calc(var(--t-label) - 1px));
+    color: var(--muted);
   }
 
   .ledger-amount {
     margin-left: auto;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.2rem;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-variant-numeric: tabular-nums;
-    font-size: 0.92rem;
-    font-weight: 800;
-    color: #2c3e50;
-    white-space: nowrap;
-    flex-shrink: 0;
+    font-weight: 700;
   }
 
   .ledger-suffix {
-    font-size: max(0.55rem, var(--type-floor, 0px));
-    font-weight: 700;
-    letter-spacing: 0.3px;
-    text-transform: uppercase;
-    opacity: 0.7;
+    margin-left: 4px;
+    font-weight: 500;
   }
 
   .ledger-alert {
-    font-weight: 900;
-    color: #b03a2e;
+    margin-right: 3px;
   }
 
-  .ledger-row.is-distress {
-    background: #fbeae7;
+  .is-distress .ledger-amount,
+  .is-distress .ledger-suffix {
+    color: var(--down);
   }
 
-  .ledger-row.is-distress .ledger-name,
-  .ledger-row.is-distress .ledger-amount {
-    color: #b03a2e;
-  }
-
-  /* Squeezed players column (a huge portfolio): shed the loan section from the
-     bottom up instead of clipping it. Real games never reach the last step. */
-  @container (max-height: 240px) {
-    .loan-ledger {
-      display: none;
-    }
-  }
-
-  @container (max-height: 160px) {
-    .loan-brackets {
-      display: none;
-    }
-  }
-
-  @container (max-height: 90px) {
-    .loan-head {
-      display: none;
-    }
-
-    .loan-rate-value {
-      font-size: 1.9rem;
-    }
-  }
-
-  @container (max-height: 48px) {
-    .loan-hero {
-      display: none;
-    }
-  }
-
-  /* A short section (1366/1280): the two rows stay, the rate labels go and the
-     tiles shrink to one line so the counts and the ledger still fit. */
-  @container (max-height: 470px) {
-    .bracket-rate {
-      display: none;
-    }
-
-    .loan-brackets {
-      gap: 4px 2px;
-    }
-
-    .loan-bracket {
-      min-height: 28px;
-      gap: 0;
-    }
-
-    .bracket-count,
-    .loan-bracket.is-active .bracket-count {
-      font-size: 0.95rem;
-    }
-
-    .loan-rate-value {
-      font-size: 2.5rem;
-    }
-  }
-
-  /* Short players column (1366/1280, or a long roster): the counts never
-     leave; only the per-segment rate labels are dropped, the big numeral
-     carries the rate. Tiles become single-line and the ledger tightens so all
-     debtor rows stay inside the section. */
-  @container (max-width: 355px) {
-    .bracket-rate {
-      display: none;
-    }
-
-    .loan-brackets {
-      gap: 4px 2px;
-    }
-
-    .loan-bracket {
-      min-height: 28px;
-      gap: 0;
-    }
-
-    .bracket-count,
-    .loan-bracket.is-active .bracket-count {
-      font-size: 0.95rem;
-    }
-
-    .loan-rate-value {
-      font-size: 2.5rem;
-    }
-
-    .loan-panel {
-      gap: 0.4rem;
-    }
-
-    .loan-ledger {
-      gap: 0.15rem;
-    }
-
-    .ledger-row {
-      font-size: max(0.76rem, var(--type-floor, 0px));
-      padding: 0.06rem 0.26rem;
-    }
-
-    .ledger-name {
-      font-size: max(0.8rem, var(--type-floor, 0px));
-    }
-
-    .ledger-amount {
-      font-size: max(0.84rem, var(--type-floor, 0px));
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .ledger-row {
+      font-size: 17px;
     }
   }
 
   @media (max-width: 900px) {
-    /* The loan section is no longer squeezed into the players column's slack:
-       it grows with its content, and the height-keyed container steps stop
-       reacting — size containment would be the wrong axis here. */
     .loan-panel {
       flex: 0 0 auto;
-      container-type: inline-size;
+      flex-wrap: nowrap;
       overflow: visible;
     }
 
-    /* The ≤355px width step above hides the per-bracket rates for squeezed
-       desktop columns; a phone's full-width panel shows them again. */
-    .loan-panel .bracket-rate {
-      display: block;
+    .loan-brackets {
+      grid-template-columns: repeat(min(7, var(--brackets, 7)), minmax(0, 1fr));
+    }
+
+    .loan-ledger-list {
+      columns: 1;
+    }
+
+    .ledger-row {
+      font-size: 17px;
     }
   }
 </style>

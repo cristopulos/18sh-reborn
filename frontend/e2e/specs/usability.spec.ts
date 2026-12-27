@@ -85,11 +85,11 @@ test.describe('Market', () => {
 test('companies with the same colour keep it and differ by a band', async ({ page }) => {
   save1830();
   await openGame(page, 'table1830', LAPTOP);
-  const card = (name: string) => page.locator('.company-card').filter({ has: page.getByText(name, { exact: true }) });
-  await expect(card('B&O')).toHaveCSS('background-color', 'rgb(74, 111, 165)');
-  await expect(card('C&O')).toHaveCSS('background-color', 'rgb(74, 111, 165)');
+  const plate = (name: string) => page.locator('.company-card .company-name').getByText(name, { exact: true });
+  await expect(plate('B&O')).toHaveCSS('background-color', 'rgb(74, 111, 165)');
+  await expect(plate('C&O')).toHaveCSS('background-color', 'rgb(74, 111, 165)');
 
-  const band = (name: string) => card(name).evaluate((el) => getComputedStyle(el).backgroundImage);
+  const band = (name: string) => plate(name).evaluate((el) => getComputedStyle(el).backgroundImage);
   const [one, other, plain] = [await band('B&O'), await band('C&O'), await band('PRR')];
   expect(one).not.toBe('none');
   expect(other).not.toBe('none');

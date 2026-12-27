@@ -26,18 +26,16 @@
    * Three permanent zones are on screen at all times:
    *
    *   ┌ players ────────┬ stock market ───────────┬ history ──────┐
-   *   │ scoreboard rows │ price board (half the   │ newest-first  │
-   *   │ portfolio       │ centre column)          │ event rail    │
-   *   │ rules footer    ├─────────────────────────┤               │
-   *   │                 │ corporations (half)     │               │
-   *   │                 │                         │               │
+   *   │ scoreboard rows │ price board (the height │ newest-first  │
+   *   │ portfolio       │ the table leaves)       │ event rail    │
+   *   │ loans           ├─────────────────────────┤               │
+   *   │ rules footer    │ companies table         │               │
+   *   │                 │ (one row per company)   │               │
    *   └─────────────────┴─────────────────────────┴───────────────┘
    *
-   * The market and the corporations split the centre column 50/50: the market
-   * keeps its resolved board in the top tile, the company grid fills the bottom
-   * tile. The company density ladder is driven by the measured height of that
-   * tile, so 15+ corporations get shorter cards instead of stealing space from
-   * the price board. Every zone is sized by the viewport:
+   * The companies table is as high as its rows and never takes more than its
+   * share of the centre column: with 15+ companies the rows get lower
+   * (cardLayout.ts). The market gets the rest. Every zone is sized by the viewport:
    * the market solves its own column / row count, the history rail renders
    * exactly the rows that fit. Nothing scrolls and nothing is hidden behind a
    * control.
@@ -70,6 +68,11 @@
     const rows = $gameState?.marketLayout?.rows;
     return Array.isArray(rows) ? rows.length : 0;
   });
+
+  /** Prices on a one-line market: on a phone they decide how high it is. */
+  let priceCount = $derived(marketRowCount === 1 ? ($gameState?.marketLayout?.rows?.[0]?.length ?? 0) : 0);
+
+  let centerHeight = $state(0);
 
   let playerCount = $derived(Object.keys($gameState?.players ?? {}).length);
   // Count what the grid actually renders: liquidated shells are filtered out
@@ -185,9 +188,9 @@
       </section>
 
       <!-- ── Zone 2: companies over the market ───────────────────────── -->
-      <div class="center-column">
+      <div class="center-column" bind:clientHeight={centerHeight}>
         {#if marketRowCount > 0}
-          <section class="zone-card market-card" class:is-tall={markedMarket} class:is-grid={marketRowCount > 1} id="zone-market" aria-label="Stock market">
+          <section class="zone-card market-card" class:is-tall={markedMarket} style:--price-lines={Math.ceil(priceCount / 7) || undefined} id="zone-market" aria-label="Stock market">
             <div class="zone-body market-body">
               <MarketPanel />
             </div>
@@ -215,7 +218,7 @@
           </div>
           <div class="zone-body">
             {#if companyCount > 0}
-              <CompanyGrid />
+              <CompanyGrid columnHeight={centerHeight} />
             {:else}
               <div class="companies-empty">
                 <p class="empty-title">No corporations yet</p>
@@ -246,7 +249,6 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
-    background: #eef1f3;
     overflow: hidden;
   }
 
@@ -255,40 +257,40 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.2rem 0.3rem;
+    gap: 2px 10px;
     margin-right: auto;
-    font-size: max(0.74rem, var(--type-floor, 0px));
-    font-weight: 700;
-    color: #55636a;
-  }
-
-  .start-label {
-    margin-right: 0.15rem;
+    font-size: var(--t-body);
     font-weight: 600;
   }
 
+  .start-label {
+    color: var(--muted);
+    font-weight: 500;
+  }
+
   .start-slot {
-    padding: 0.06rem 0.35rem;
-    border-radius: 4px;
     white-space: nowrap;
   }
 
   .start-slot.is-later {
-    background: #eef1f3;
+    color: var(--muted);
   }
 
   .start-slot.is-next {
-    background: #ffd54a;
-    color: #241c00;
+    padding: 0 6px;
+    border-radius: 3px;
+    background: var(--lamp);
+    color: var(--lamp-ink);
+    font-weight: 700;
   }
 
   /* --- three-zone mosaic -------------------------------------------------- */
   .dashboard-body {
     display: grid;
-    grid-template-columns: minmax(396px, 23%) minmax(0, 1fr) clamp(360px, 26vw, 520px);
+    grid-template-columns: clamp(364px, 22vw, 440px) minmax(0, 1fr) clamp(330px, 23.6vw, 470px);
     grid-template-rows: minmax(0, 1fr);
     gap: 8px;
-    padding: 8px;
+    padding: 6px 8px 8px;
     flex: 1;
     min-height: 0;
   }
@@ -298,9 +300,8 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: #fff;
-    border-radius: 12px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    background: var(--panel);
+    border-radius: 3px;
     overflow: hidden;
   }
 
@@ -308,29 +309,20 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.4rem 0.7rem 0.35rem;
-    border-bottom: 1px solid #e6eaed;
+    gap: 0.5rem 1rem;
+    padding: 5px 12px 2px;
     flex-shrink: 0;
   }
 
   .zone-head h2 {
     margin: 0;
-    font-size: max(0.82rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.4px;
-    text-transform: uppercase;
-    color: #2c3e50;
+    font-size: var(--t-h2);
+    font-weight: 700;
   }
 
   .zone-chip {
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.7rem, var(--type-floor, 0px));
-    font-weight: 700;
-    color: #6d7b82;
-    background: #eef1f3;
-    padding: 0.08rem 0.4rem;
-    border-radius: 4px;
+    font-size: var(--t-body);
+    color: var(--muted);
     white-space: nowrap;
   }
 
@@ -339,25 +331,23 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 0.45rem 0.55rem;
+    padding: 2px 12px 8px;
     overflow: hidden;
   }
 
   /* Zone 1: players */
   .players-card .zone-body {
-    gap: 0.35rem;
+    gap: clamp(4px, 0.8vh, 9px);
   }
 
   /* The loan section sits directly under the portfolio and takes the column's
-     slack. That only works if the portfolio stops growing: its block is the
-     flex filler today. Scoped to the loan case so old payloads keep the
-     pinned-footer column exactly as before. */
+     slack, so the portfolio stops growing. */
   .players-card .zone-body.has-loan-panel :global(.holdings-block) {
     flex: 0 0 auto;
   }
 
-  /* A game with loans needs the height for the loan track: on a big screen the
-     repeated column titles and the fixed rules make way. */
+  /* A game with loans needs the height for the loan track: the repeated column
+     titles and the fixed rules make way. */
   @media (min-width: 901px) {
     .has-loan-panel :global(.holdings-table thead),
     .has-loan-panel :global(.rule-facts) {
@@ -365,17 +355,7 @@
     }
   }
 
-  @media (min-width: 901px) and (max-height: 840px) {
-    .has-loan-panel :global(.players-table td) {
-      padding-block: 0.25rem;
-    }
-
-    .has-loan-panel :global(.holdings-table td) {
-      padding-block: 0.18rem;
-    }
-  }
-
-  /* Zone 2: companies over market */
+  /* Zone 2: companies under the market */
   .center-column {
     display: flex;
     flex-direction: column;
@@ -384,16 +364,14 @@
     min-width: 0;
   }
 
-  /* Equal tiles: the price board and the corporations each take half of the
-     centre column. The cards' density ladder is driven by the measured tile
-     height, so the split never changes with the number of corporations. */
   .companies-card {
-    flex: 1 1 0;
-    min-height: 0;
+    flex: 0 0 auto;
   }
 
+  /* Room for the edges of the rows, which run to the sides of the panel. */
   .companies-card .zone-body {
-    padding: 0.5rem 0.55rem;
+    padding: 0 5px 5px;
+    overflow: visible;
   }
 
   .market-card {
@@ -401,70 +379,52 @@
     min-height: 0;
   }
 
-  /* Eleven rows of prices need more height than eight companies do. */
-  .market-card.is-grid {
-    flex-grow: 1.35;
-  }
-
   .market-body {
-    padding: 0.45rem 0.55rem 0.5rem;
+    padding: 5px 12px 8px;
   }
 
-  /* Pre-game / tracker mode: the companies tile is always on screen, so an
-     empty roster gets a centred placeholder instead of a blank card. */
   .companies-empty {
-    flex: 1;
-    min-height: 0;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 0.35rem;
+    gap: 4px;
+    padding: 4px 7px 12px;
   }
 
   .empty-title {
     margin: 0;
-    font-size: 1.15rem;
-    font-weight: 800;
-    color: #65747c;
+    font-size: var(--t-name);
+    font-weight: 700;
   }
 
   .empty-hint {
     margin: 0;
-    max-width: 34ch;
-    font-size: max(0.85rem, var(--type-floor, 0px));
-    color: #65747c;
+    font-size: var(--t-body);
+    color: var(--muted);
   }
 
   /* Zone 3: history */
   .history-body {
-    padding: 0.15rem 0.3rem 0.25rem;
+    padding: 0 6px 6px;
   }
 
   /* --- turn order / priority (players zone footer) ----------------------- */
   .turn-foot {
     display: flex;
     align-items: baseline;
-    gap: 0.35rem;
+    gap: 2px 8px;
     flex-wrap: wrap;
-    padding-top: 0.35rem;
-    border-top: 1px solid #edf0f2;
+    margin-top: auto;
+    padding-top: 5px;
+    border-top: 1px solid var(--line);
+    font-size: var(--t-body);
     flex-shrink: 0;
   }
 
   .turn-label {
-    font-size: max(0.56rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.4px;
-    text-transform: uppercase;
-    color: #65747c;
+    font-weight: 700;
   }
 
   .turn-list {
-    font-size: max(0.72rem, var(--type-floor, 0px));
-    font-weight: 600;
-    color: #55636a;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -473,12 +433,8 @@
 
   .turn-priority {
     margin-left: auto;
-    font-size: max(0.68rem, var(--type-floor, 0px));
-    font-weight: 800;
-    color: #8a6d12;
-    background: rgba(230, 201, 106, 0.28);
-    border-radius: 4px;
-    padding: 0.04rem 0.32rem;
+    font-weight: 600;
+    color: var(--lamp);
     white-space: nowrap;
   }
 
@@ -488,7 +444,6 @@
     align-items: center;
     justify-content: center;
     flex: 1;
-    background: white;
   }
 
   .loading-content {
@@ -497,30 +452,18 @@
   }
 
   .loading-title {
-    font-size: 1.5rem;
-    font-weight: 600;
-    color: #2c3e50;
+    font-size: 1.75rem;
+    font-weight: 700;
     margin: 0 0 0.5rem 0;
   }
 
   .loading-hint {
-    font-size: 1rem;
-    color: #65747c;
+    font-size: 1.1rem;
+    color: var(--muted);
     margin: 0;
   }
 
-  /* --- narrower desktops -------------------------------------------------- */
-  @media (max-width: 1400px) {
-    .dashboard-body {
-      grid-template-columns: minmax(364px, 26%) minmax(0, 1fr) minmax(340px, 25%);
-    }
-
-    .zone-head h2 {
-      letter-spacing: 1px;
-    }
-  }
-
-  /* --- below fullHD the page may scroll again (deliberate fallback) ------- */
+  /* --- phones and tablets: one column, the page scrolls ------------------- */
   @media (max-width: 900px) {
     .game-dashboard {
       height: auto;
@@ -531,58 +474,41 @@
     .dashboard-body {
       display: flex;
       flex-direction: column;
-      padding: 8px;
     }
 
-    /* Below 900px the mosaic stacks: give each tile a real height instead of
-       letting the 50/50 desktop flex basis collapse them to their headers. */
     .center-column {
       flex: 0 0 auto;
     }
 
-    /* Reading order on a phone: players, companies, market, history. The DOM
-       order (players / market+companies / history) matches everything except
-       the market/companies pair, which CSS order swaps. */
+    /* Reading order on a phone: players, companies, market, history. */
     .center-column .companies-card {
       order: -1;
     }
 
-    /* The price board keeps its pinned tile; the companies tile grows with its
-       content instead (the density ladder solves by width on phones), so 11
-       cards render at a readable size rather than squeezed into 46vh. */
+    /* As high as its prices need at about 50px wide. */
     .market-card {
       flex: 0 0 auto;
-      height: 46vh;
-      min-height: 340px;
+      height: calc(var(--price-lines, 6) * 66px + 84px);
     }
 
-    /* Taller cells, so two companies on one price keep their names. */
+    /* The zones of 1849, 1860 and 1862 need a longer explanation. */
     .market-card.is-tall {
-      height: 60vh;
-      min-height: 480px;
+      height: calc(var(--price-lines, 6) * 66px + 170px);
     }
 
     /* A board that scrolls sideways is as high as its rows. */
     .market-card:has(:global(.is-scrolling)) {
       height: auto;
-      min-height: 0;
     }
 
-    .companies-card {
-      flex: 0 0 auto;
-      height: auto;
-      min-height: 340px;
-    }
-
-    /* Visible overflow for the ACTIVE ring; jump targets must land below the
-       sticky bar, never under it. */
+    /* Jump targets must land below the sticky bar, never under it. */
     .zone-card {
       overflow: visible;
       scroll-margin-top: 96px;
     }
 
     .history-card {
-      height: 60vh;
+      height: 70vh;
     }
   }
 </style>

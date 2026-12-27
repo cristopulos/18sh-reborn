@@ -349,10 +349,9 @@
   }
 
   .log-empty {
-    padding: 1rem;
-    color: #7f8c8d;
-    font-size: 0.95rem;
-    text-align: center;
+    padding: 0.5rem 6px;
+    color: var(--muted);
+    font-size: var(--t-body);
   }
 
   /* The one scroll container in the dashboard. The rail keeps its measured
@@ -370,7 +369,6 @@
     overflow-anchor: none;
     display: flex;
     flex-direction: column;
-    padding: 3px 0;
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -382,15 +380,14 @@
   }
 
   .log-entries:focus-visible {
-    outline: 2px solid #3498db;
+    outline: 2px solid var(--focus);
     outline-offset: -2px;
-    border-radius: 6px;
   }
 
   .log-scrollbar {
     position: absolute;
     top: 0;
-    right: 1px;
+    right: 0;
     bottom: 0;
     width: 4px;
     pointer-events: none;
@@ -407,8 +404,8 @@
     top: 0;
     left: 0;
     width: 4px;
-    border-radius: 999px;
-    background: rgba(44, 62, 80, 0.32);
+    border-radius: 2px;
+    background: var(--muted);
   }
 
   .log-separator {
@@ -421,10 +418,8 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    color: #2c3e50;
     font-weight: 700;
-    font-size: max(0.72rem, var(--type-floor, 0px));
-    letter-spacing: 0.4px;
+    font-size: calc(var(--t-body) + 1px);
     white-space: nowrap;
     user-select: none;
   }
@@ -433,7 +428,7 @@
   .log-separator::after {
     content: '';
     height: 1px;
-    background: #c3ced5;
+    background: var(--line);
     flex: 1;
   }
 
@@ -443,29 +438,29 @@
 
   /* Log rows: who and the price change on the first line, what they did below. */
   .log-entry {
+    --entry: 14px;
     flex: 0 0 auto;
     height: auto;
     /* Long-game guard: only the rows near the viewport are laid out and
-       painted, so a 3000-entry history stays cheap to scroll. 64px is the
-       measured average row height at the rail's width; once a row has been
-       laid out the remembered height replaces the estimate. */
+       painted, so a 3000-entry history stays cheap to scroll. 64px is about
+       the average row height; once a row has been laid out the remembered
+       height replaces the estimate. */
     content-visibility: auto;
     contain-intrinsic-size: auto 64px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 0.4rem;
+    gap: 1px;
+    padding: 5px 6px;
     background: transparent;
     border: none;
-    border-radius: 5px;
     cursor: pointer;
     text-align: left;
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.88rem;
-    color: #333;
+    font: inherit;
+    font-size: var(--entry);
+    line-height: 1.25;
+    color: inherit;
     width: 100%;
     overflow: hidden;
-    transition: background-color 0.15s ease;
   }
 
   .log-entry.is-tail {
@@ -473,41 +468,51 @@
   }
 
   .log-entry:hover {
-    background: rgba(44, 62, 80, 0.07);
+    background: var(--stripe);
   }
 
   .log-entry:focus-visible {
-    outline: 2px solid #3498db;
+    outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
 
   .entry-head {
     display: flex;
     align-items: baseline;
-    gap: 0.5rem;
+    gap: 7px;
   }
 
   .entry-line {
-    padding-left: calc(9px + 0.5rem);
+    padding-left: 18px;
   }
 
   .entry-price {
     flex-shrink: 0;
     margin-left: auto;
-    color: #b03a2e;
+    color: var(--down);
     font-weight: 700;
   }
 
   .entry-price.is-up {
-    color: #1e7e45;
+    color: var(--up);
   }
 
+  /* Companies are square, players round. */
   .entry-dot {
     flex-shrink: 0;
-    width: 9px;
-    height: 9px;
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--edge);
+  }
+
+  .kind-player .entry-dot {
     border-radius: 50%;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+    box-shadow: none;
+  }
+
+  .kind-system .entry-dot {
+    visibility: hidden;
   }
 
   .entry-actor {
@@ -519,71 +524,45 @@
     text-overflow: ellipsis;
   }
 
-  .kind-system .entry-dot {
-    visibility: hidden;
-  }
-
-  .kind-player .entry-actor {
-    color: #2c3e50;
-  }
-
-  .kind-company .entry-actor {
-    color: #5a6a5c;
-  }
-
-  .entry-summary {
+  .entry-summary,
+  .entry-effects {
     min-width: 0;
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
   .entry-effects {
-    min-width: 0;
-    color: #65747c;
-    font-size: max(0.8rem, var(--type-floor, 0px));
-    white-space: normal;
-    overflow-wrap: anywhere;
+    color: var(--muted);
+    font-size: calc(var(--entry) * 0.89);
   }
 
   /* "↑ newest" return pill: only while the viewer is scrolled down, pinned to
-     the rail's TOP edge — that is the direction the button travels, it sits
-     over the history being read rather than over the newest rows, and at the
-     rail's bottom it would cover the oldest entry the eye just reached. */
+     the rail's TOP edge, the direction the button travels. */
   .log-newest {
     position: absolute;
     left: 50%;
     top: 5px;
     z-index: 2;
+    transform: translateX(-50%);
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.26rem 0.72rem 0.28rem;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 999px;
-    background: rgba(44, 62, 80, 0.92);
-    color: #f2f6f8;
-    font-family: inherit;
-    font-size: max(0.8rem, var(--type-floor, 0px));
+    gap: 5px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--ink);
+    color: var(--page);
+    font: inherit;
+    font-size: var(--t-body);
     font-weight: 700;
-    letter-spacing: 0.02em;
     line-height: 1;
     cursor: pointer;
-    box-shadow: 0 3px 12px rgba(20, 30, 40, 0.3);
+    box-shadow: 0 3px 12px rgb(0 0 0 / 0.4);
     animation: newest-in 0.18s ease-out;
   }
 
   .log-newest:hover {
-    background: rgba(44, 62, 80, 1);
-  }
-
-  .log-newest:focus-visible {
-    outline: 2px solid #3498db;
-    outline-offset: 2px;
-  }
-
-  .newest-arrow {
-    font-size: 0.95rem;
-    line-height: 0.8;
+    background: #fff;
   }
 
   @keyframes newest-in {
@@ -599,7 +578,13 @@
 
   @media (min-width: 1700px) and (min-height: 900px) {
     :global(:root:not(.font-size-small)) .log-entry {
-      font-size: 1rem;
+      --entry: 18px;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .log-entry {
+      --entry: 17px;
     }
   }
 

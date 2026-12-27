@@ -81,12 +81,12 @@
   .bank-pool {
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
+    gap: 3px;
     flex: 0 0 auto;
     min-height: 0;
     overflow: hidden;
-    border-top: 1px solid #e6eaed;
-    padding-top: 0.35rem;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
   }
 
   .bank-head {
@@ -94,22 +94,19 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 0.5rem;
-    padding: 0 0.1rem;
     flex-shrink: 0;
   }
 
   .bank-head h3 {
     margin: 0;
-    font-size: max(0.68rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.2px;
-    text-transform: uppercase;
-    color: #55636a;
+    font-size: var(--t-h3);
+    font-weight: 700;
+    white-space: nowrap;
   }
 
   .bank-hint {
-    font-size: max(0.6rem, var(--type-floor, 0px));
-    color: #65747c;
+    font-size: var(--t-label);
+    color: var(--muted);
     white-space: nowrap;
   }
 
@@ -117,23 +114,24 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.16rem 0.2rem;
+    gap: 4px 5px;
     min-width: 0;
+    padding: 1px;
   }
 
   .pool-chip {
     display: inline-flex;
     align-items: baseline;
-    gap: 0.22rem;
+    gap: 5px;
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
-    padding: 0.05rem 0.32rem 0.05rem calc(0.32rem + var(--band, 0px));
-    border-radius: 999px;
-    border: 1px solid rgba(0, 0, 0, 0.18);
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.7rem, var(--type-floor, 0px));
-    line-height: 1.3;
+    padding: 0 5px 0 calc(5px + var(--band, 0px));
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--edge);
+    font-size: var(--t-body);
+    font-weight: 800;
+    line-height: 1.25;
   }
 
   .p-company {
@@ -142,27 +140,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 700;
-    color: inherit;
   }
 
   .p-count {
     flex-shrink: 0;
-    font-weight: 600;
-    color: inherit;
-    opacity: 0.78;
   }
 
+  /* Laptops: the title shares the line with the shares. */
   @media (min-width: 901px) and (max-height: 840px) {
     .bank-pool {
       flex-direction: row;
       align-items: baseline;
-      gap: 0.5rem;
-    }
-
-    .bank-head h3 {
-      letter-spacing: 0.4px;
-      white-space: nowrap;
+      gap: 0.6rem;
     }
 
     .bank-hint {

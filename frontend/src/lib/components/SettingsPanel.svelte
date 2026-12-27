@@ -152,7 +152,7 @@
   .settings-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: rgb(8 14 20 / 0.72);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -160,53 +160,57 @@
   }
 
   .settings-panel {
-    background: white;
-    border-radius: 12px;
+    background: var(--panel);
+    border-radius: 3px;
     width: 90%;
     max-width: 500px;
     max-height: 90vh;
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / 0.5);
+    font-size: 17px;
   }
 
   .settings-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 1rem 1.5rem;
-    background: #2c3e50;
-    color: white;
+    padding: 10px 12px 10px 20px;
+    border-bottom: 1px solid var(--line);
   }
 
   .settings-header h3 {
     margin: 0;
-    font-size: 1.25rem;
+    font-size: 22px;
+    font-weight: 700;
   }
 
   .close-btn {
-    background: none;
+    width: 40px;
+    height: 40px;
     border: none;
-    color: white;
-    font-size: 1.5rem;
-    cursor: pointer;
-    padding: 0.25rem 0.5rem;
+    border-radius: 3px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 28px;
     line-height: 1;
+    cursor: pointer;
   }
 
   .close-btn:hover {
-    opacity: 0.8;
+    background: var(--stripe);
   }
 
   .settings-content {
-    padding: 1.5rem;
+    padding: 14px 20px;
     overflow-y: auto;
     flex: 1;
   }
 
   section {
-    margin-bottom: 1.5rem;
+    margin-bottom: 18px;
   }
 
   section:last-child {
@@ -214,72 +218,61 @@
   }
 
   h4 {
-    margin: 0 0 0.75rem 0;
-    color: #3498db;
-    font-size: 0.9rem;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    margin: 0 0 2px;
+    font-size: 19px;
+    font-weight: 700;
   }
 
   .setting-row {
     display: flex;
     justify-content: space-between;
-    padding: 0.5rem 0;
-    border-bottom: 1px solid #eee;
-  }
-
-  .setting-row:last-child {
-    border-bottom: none;
+    align-items: center;
+    gap: 1rem;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .label {
-    color: #666;
+    color: var(--muted);
   }
 
   .value {
     font-weight: 600;
-    color: #333;
+    text-align: right;
+    overflow-wrap: anywhere;
   }
 
-  .hint {
-    font-size: 0.8rem;
-    color: #999;
-    margin: 0.5rem 0 0 0;
-    font-style: italic;
+  .hint,
+  .read-only-note {
+    margin: 5px 0 0;
+    font-size: 15px;
+    color: var(--muted);
   }
 
   .no-data {
     padding: 2rem;
     text-align: center;
-    color: #666;
+    color: var(--muted);
   }
 
   .settings-footer {
-    padding: 1rem 1.5rem;
-    background: #f9f9f9;
-    border-top: 1px solid #eee;
-  }
-
-  .read-only-note {
-    margin: 0;
-    font-size: 0.8rem;
-    color: #666;
-    text-align: center;
+    padding: 6px 20px 12px;
+    border-top: 1px solid var(--line);
   }
 
   .font-size-toggle {
-    background: var(--color-primary, #3498db);
-    color: white;
+    min-height: 36px;
+    padding: 0 14px;
     border: none;
-    padding: 0.375rem 0.875rem;
-    border-radius: 4px;
+    border-radius: 3px;
+    background: var(--ink);
+    color: var(--page);
+    font: inherit;
+    font-weight: 700;
     cursor: pointer;
-    font-size: 0.9rem;
-    font-weight: 500;
-    transition: background 0.2s;
   }
 
   .font-size-toggle:hover {
-    background: #2980b9;
+    background: #fff;
   }
 </style>

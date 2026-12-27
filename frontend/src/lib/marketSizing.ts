@@ -4,14 +4,12 @@
 //  - a linear track solves its column count so the cells are as large and as
 //    square as the area allows, then wraps onto exactly that many lines;
 //  - a grid market keeps its printed shape and shrinks its cells to fit;
-//  - type size follows the solved cell: ≥56px cells use the full scale,
-//    36–56px the dense scale (smaller price + ticker), below that the ticker
-//    collapses to a company-colour dot.
 //  - on a phone a grid market keeps cells of a readable size and scrolls
 //    sideways instead (the one exception to the rule above);
-//  - the price label keeps its solved size; the company chips take the height
-//    that is left, stepping down (or into a two-column mini-grid, then a
-//    "+N" badge) so a pile never crosses the cell border.
+//  - the company chips take the room the price leaves: under each other when
+//    they can be read that way, else side by side, else some of them become a
+//    "+N" badge and the line above the board names everyone on that price;
+//  - cells too small for any ticker show dots in the company colours.
 //
 // `marked` boards (1849, 1860 and 1862) print a mark in every zone and have small
 // cells with short tickers, so some limits differ.
@@ -82,86 +80,55 @@ export function marketDensity(track: Track, marked: boolean): MarketDensity {
   return 'micro';
 }
 
-export function priceFontSize(track: Track, marked: boolean): number {
-  if (track.cellW === 0) return 15;
-  const size = Math.min(track.cellW * 0.26, track.cellH * 0.36);
-  if (marked && track.cellW < 24) return 10;
-  return Math.round(Math.min(19, Math.max(11, size)));
-}
-
-export function tickerFontSize(priceSize: number, track: Track): number {
-  // The tall cells of a big screen have room for a ticker you can read from the sofa.
-  if (track.cellH >= 64 && track.cellW >= 64) return Math.round(Math.min(14, priceSize * 0.74));
-  return Math.round(Math.min(11.5, Math.max(8, priceSize * 0.58)));
-}
-
 /** Cell size of a grid market that scrolls sideways on a phone. */
 export const SCROLL_CELL = 46;
 
-/** Digits and capitals of the monospaced type are this wide, times the font size. */
-const CHAR_W = 0.6;
-const CHIP_GAP = 1;
+/** Barlow Semi Condensed ExtraBold: width of a digit, times the font size. */
+const DIGIT_W = 0.55;
 
-/** Price size on a grid market, where the width of the narrow cells decides. */
-export function gridPriceSize(track: Track, longestPrice: number): number {
+/** Price size: `digits` is the length of the longest price on the board. */
+export function priceFontSize(track: Track, digits: number): number {
   if (track.cellW === 0) return 15;
-  const size = Math.min((track.cellW - 6) / (longestPrice * CHAR_W), track.cellH * 0.36);
-  return Math.floor(Math.min(19, Math.max(9, size)));
+  const size = Math.min((track.cellW - 6) / (digits * DIGIT_W), track.cellH * 0.36);
+  return Math.floor(Math.min(21, Math.max(9, size)));
 }
 
-/** The smallest ticker that can still be read. */
-const MIN_TICKER = 8.5;
-
-/**
- * Tickers on a grid market: under each other, as large as the cell allows.
- * Companies for which there is no readable room are `hidden`; the line above
- * the board names them.
- */
-export function planGridChips(placed: PlacedCompany[], room: ChipRoom): ChipPlan {
-  if (placed.length === 0 || room.cellH <= 0) {
-    return { mode: 'normal', columns: 1, visible: placed, hidden: [] };
-  }
-  const longest = Math.max(...placed.map((c) => c.name.length + (c.colors.band ? 0.8 : 0)));
-  // Two borders of 1px, and 1px beside the letters.
-  const byWidth = (room.cellW - 4) / (longest * (CHAR_W + 0.01));
-  // Borders, price and a gap of 1px come off the height.
-  const byHeight = (lines: number, price: number) =>
-    Math.min(room.cellH * 0.32, (room.cellH - 3 - price - (lines - 1) * CHIP_GAP) / lines / 1.1);
-  const sizeFor = (lines: number, price: number) => Math.min(14, byWidth, byHeight(lines, price));
-
-  // A crowded cell prints its price smaller before it hides anyone.
-  const smallPrice = Math.min(room.priceSize, 10);
-  // Short tickers fit side by side when they do not fit under each other.
-  const pairLines = Math.ceil(placed.length / 2);
-  const pairSize = Math.min(14, byWidth / 2 - 0.5, byHeight(pairLines, smallPrice));
-  if (placed.length > 1 && sizeFor(placed.length, smallPrice) < MIN_TICKER && pairSize >= MIN_TICKER) {
-    const fontSize = Math.floor(pairSize * 2) / 2;
-    return { mode: 'pairs', columns: 2, fontSize, priceSize: smallPrice, visible: placed, hidden: [] };
-  }
-  let lines = placed.length;
-  while (lines > 1 && sizeFor(lines, smallPrice) < MIN_TICKER) lines--;
-  const priceSize = sizeFor(lines, room.priceSize) >= MIN_TICKER ? room.priceSize : smallPrice;
-  const fontSize = Math.max(MIN_TICKER - 0.5, Math.floor(sizeFor(lines, priceSize) * 2) / 2);
-  // The last line becomes the "+N" badge when not everyone fits.
-  const shown = lines < placed.length ? lines - 1 : lines;
-  return {
-    mode: 'normal',
-    columns: 1,
-    fontSize,
-    priceSize,
-    visible: placed.slice(0, shown),
-    hidden: placed.slice(shown),
-  };
+export function priceFits(track: Track, digits: number, priceSize: number): boolean {
+  return digits * DIGIT_W * priceSize <= track.cellW - 5;
 }
 
-export type ChipMode = 'normal' | 'compact' | 'dense' | 'dots' | 'pairs';
+/** Colour strip on top of a cell (2px), and 1px of air at the bottom. */
+const CELL_EDGES = 3;
+const CHIP_GAP = 1;
+const CHIP_LINE = 1.1;
+/** 2px beside the letters on both sides; the band is as in `companyStyle(…, 4)`. */
+const CHIP_PAD = 4;
+const BAND = 4;
+const CHECK_W = 0.62;
+
+const LETTERS: Record<string, number> = { I: 0.26, M: 0.65, W: 0.81, '&': 0.61 };
+
+/** Width of a ticker, times the font size. */
+function tickerWidth(name: string): number {
+  return [...name].reduce((sum, letter) => sum + (LETTERS[letter] ?? 0.56), 0);
+}
+
+function chipWidth(company: PlacedCompany, size: number): number {
+  return (
+    (tickerWidth(company.name) + (company.done ? CHECK_W : 0)) * size +
+    CHIP_PAD +
+    (company.done ? 1 : 0) +
+    (company.colors.band ? BAND : 0)
+  );
+}
+
+export type ChipMode = 'stack' | 'wrap' | 'dots';
 
 export interface ChipPlan {
   mode: ChipMode;
   columns: number;
-  /** Set when the cell decides the ticker size, not the board. */
-  fontSize?: number;
-  priceSize?: number;
+  fontSize: number;
+  priceSize: number;
   visible: PlacedCompany[];
   hidden: PlacedCompany[];
 }
@@ -172,70 +139,92 @@ export interface ChipRoom {
   cellH: number;
   density: MarketDensity;
   priceSize: number;
-  tickerSize: number;
-  /** The cell carries the END tag in the flow. */
-  hasEndTag: boolean;
+  /** Size a ticker should have before the names go side by side. */
+  wanted: number;
+  /** The smallest ticker that can still be read. */
+  smallest: number;
+  smallestPrice: number;
+  /** Height of the END tag below the price. */
+  tagHeight: number;
 }
 
 /**
- * The price label keeps the size the track solved for it; the chips take the
- * height that is left. The plan is computed per cell (not just per count)
- * because the board solves its own cell height: three chips are comfortable
- * at 1080p and need the two-column mini-grid at 768p.
+ * The plan is computed per cell, because every cell has its own number of
+ * companies. The check of a company that has operated counts as a letter, so
+ * it is never the part that goes.
  */
 export function planChips(placed: PlacedCompany[], room: ChipRoom): ChipPlan {
-  const all = (mode: ChipMode, columns = 1): ChipPlan => ({
+  const plan = (mode: ChipMode, fontSize: number, priceSize: number, shown = placed.length): ChipPlan => ({
     mode,
-    columns,
-    visible: placed,
-    hidden: [],
+    columns: 1,
+    fontSize,
+    priceSize,
+    visible: placed.slice(0, shown),
+    hidden: placed.slice(shown),
   });
 
-  if (placed.length === 0) return all('normal');
-  // Before the track is measured there is nothing on screen yet; render the
-  // calm layout instead of a flash of the overflow badge.
-  if (room.cellH <= 0 || room.cellW <= 0) return all('normal');
-
-  // Cell borders (2) + vertical padding (0.1rem × 2 ≈ 3) + the flex gap
-  // between the price and the chips (2). Endgame cells also carry the END
-  // tag in the flow.
-  const tag = room.hasEndTag ? 9 : 0;
-  const avail = room.cellH - 2 - 3 - room.priceSize - 2 - tag;
-
-  const rowCount = (count: number, columns: number) => Math.ceil(count / columns);
-  const fits = (count: number, line: number, columns: number) => {
-    const rows = rowCount(count, columns);
-    return rows * line + (rows - 1) * CHIP_GAP <= avail;
-  };
-  const overflow = (mode: ChipMode, columns: number, line: number): ChipPlan => {
-    const rowsFit = Math.max(0, Math.floor((avail + CHIP_GAP) / (line + CHIP_GAP)));
-    const slots = rowsFit * columns;
-    // One slot in the last row becomes the "+N" badge.
-    const visibleCount = Math.max(0, Math.min(placed.length, slots - 1));
-    return {
-      mode,
-      columns,
-      visible: placed.slice(0, visibleCount),
-      hidden: placed.slice(visibleCount),
-    };
-  };
-
-  if (room.density === 'micro') {
-    // Dot chips: an 8px dot plus 0.05rem padding each side.
-    const line = 8 + 1.6;
-    const columns = room.cellW >= 30 ? 3 : 2;
-    if (fits(placed.length, line, columns)) return all('dots', columns);
-    return overflow('dots', columns, line);
+  // Before the track is measured there is nothing on screen yet.
+  if (placed.length === 0 || room.cellH <= 0 || room.cellW <= 0) {
+    return plan('stack', room.wanted, room.priceSize);
   }
 
-  const normalLine = room.tickerSize * 1.2 + 0.7;
-  const compactLine = room.tickerSize * 0.86 * 1.1;
+  if (room.density === 'micro') {
+    const line = 8 + 1.6;
+    const columns = room.cellW >= 30 ? 3 : 2;
+    const lines = Math.max(1, Math.floor((room.cellH - CELL_EDGES - room.priceSize - 1) / (line + CHIP_GAP)));
+    const slots = lines * columns;
+    return {
+      ...plan('dots', 8, room.priceSize, placed.length <= slots ? placed.length : slots - 1),
+      columns,
+    };
+  }
 
-  if (fits(placed.length, normalLine, 1)) return all('normal');
-  if (fits(placed.length, compactLine, 1)) return all('compact');
-  if (fits(placed.length, compactLine, 2)) return all('dense', 2);
+  const width = room.cellW - 2;
+  const widest = (size: number) => Math.max(...placed.map((company) => chipWidth(company, size)));
+  const heightFor = (price: number) => room.cellH - CELL_EDGES - price - 1 - room.tagHeight;
+  const largest = Math.max(room.wanted, Math.min(16, room.priceSize * 0.8, room.cellH * 0.32));
+  /** From the largest size down in half pixels, the first that passes. */
+  const search = (passes: (size: number) => boolean): number => {
+    for (let size = Math.floor(largest * 2) / 2; size >= room.smallest; size -= 0.5) if (passes(size)) return size;
+    return 0;
+  };
 
-  // Even the mini-grid cannot hold the pile: keep the full list in the badge
-  // tooltip. The company cards and the portfolio still show every holding.
-  return overflow('dense', 2, compactLine);
+  const stackSize = (count: number, price: number) =>
+    search((size) => widest(size) <= width && count * size * CHIP_LINE + (count - 1) * CHIP_GAP <= heightFor(price));
+  const wrapSize = (price: number) =>
+    search((size) => {
+      let lines = 1;
+      let used = 0;
+      for (const company of placed) {
+        const chip = chipWidth(company, size);
+        if (chip > width) return false;
+        if (used > 0 && used + 2 + chip > width) {
+          lines++;
+          used = chip;
+        } else {
+          used += (used > 0 ? 2 : 0) + chip;
+        }
+      }
+      return lines * size * CHIP_LINE + (lines - 1) * CHIP_GAP <= heightFor(price);
+    });
+
+  // A crowded cell prints its price smaller before it hides anyone.
+  const smallPrice = Math.min(room.priceSize, room.smallestPrice);
+  const options = [
+    { mode: 'stack' as const, price: room.priceSize, size: stackSize(placed.length, room.priceSize) },
+    { mode: 'wrap' as const, price: room.priceSize, size: wrapSize(room.priceSize) },
+    { mode: 'stack' as const, price: smallPrice, size: stackSize(placed.length, smallPrice) },
+    { mode: 'wrap' as const, price: smallPrice, size: wrapSize(smallPrice) },
+  ];
+  const best =
+    options.find((option) => option.size >= room.wanted) ??
+    options.reduce((a, b) => (b.size > a.size ? b : a));
+  if (best.size > 0) return plan(best.mode, best.size, best.price);
+
+  // The last line becomes the "+N" badge when not everyone fits.
+  const lines = Math.max(
+    1,
+    Math.floor((heightFor(smallPrice) + CHIP_GAP) / (room.smallest * CHIP_LINE + CHIP_GAP))
+  );
+  return plan('stack', room.smallest, smallPrice, placed.length === 1 ? 1 : Math.min(lines, placed.length) - 1);
 }

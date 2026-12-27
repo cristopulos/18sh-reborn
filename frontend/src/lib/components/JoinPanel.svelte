@@ -42,15 +42,21 @@
 <style>
   .overlay {
     position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
-    background: rgba(0, 0, 0, 0.5);
+    background: rgb(8 14 20 / 0.72);
   }
   .panel {
     display: flex; flex-direction: column; align-items: center; gap: 0.75rem; padding: 1.25rem;
-    max-width: 95vw; max-height: 95vh; overflow: auto; background: #fff; border-radius: var(--border-radius);
+    max-width: 95vw; max-height: 95vh; overflow: auto; background: var(--panel); border-radius: 3px;
+    box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgb(0 0 0 / 0.5); font-size: 18px;
   }
   h2, p { margin: 0; }
+  h2 { font-size: 26px; font-weight: 700; }
   svg { width: min(70vh, 80vw); height: auto; }
-  a { font-weight: 600; overflow-wrap: anywhere; }
-  .warning { padding: 0.4rem 0.75rem; background: #fff3cd; }
-  button { min-height: 2.5rem; padding: 0 1.25rem; font: inherit; cursor: pointer; }
+  a { color: inherit; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+  .warning { padding: 0.4rem 0.75rem; border-radius: 3px; background: var(--lamp); color: var(--lamp-ink); font-weight: 600; }
+  button {
+    min-height: 44px; padding: 0 1.5rem; border: 0; border-radius: 3px; background: var(--ink); color: var(--page);
+    font: inherit; font-weight: 700; cursor: pointer;
+  }
+  button:hover { background: #fff; }
 </style>

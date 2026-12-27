@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { companyStyle, playerInk, resolveCompanyColors } from '../companyColors';
+  import { companyStyle, resolveCompanyColors } from '../companyColors';
   import { gameState } from '../stores';
   import type { PrivateCompany } from '../types';
 
@@ -30,7 +30,7 @@
         <li>
           {#if player}
             <span class="dot" style="background-color: {player.color};"></span>
-            <span class="owner" style="color: {playerInk(player.color)};">{owner}</span>
+            <span class="owner">{owner}</span>
           {:else}
             <span
               class="ticker"
@@ -49,25 +49,22 @@
 <style>
   .privates {
     flex-shrink: 0;
-    border-top: 1px solid #e6eaed;
-    padding-top: 0.35rem;
+    border-top: 1px solid var(--line);
+    padding-top: 4px;
   }
 
   h3 {
-    margin: 0 0.1rem 0.2rem;
-    font-size: max(0.68rem, var(--type-floor, 0px));
-    font-weight: 800;
-    letter-spacing: 1.2px;
-    text-transform: uppercase;
-    color: #55636a;
+    margin: 0 0 2px;
+    font-size: var(--t-h3);
+    font-weight: 700;
   }
 
   ul {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem 0.75rem;
+    gap: 3px 14px;
     margin: 0;
-    padding: 0 0.1rem;
+    padding: 1px;
     list-style: none;
   }
 
@@ -75,44 +72,38 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.2rem;
+    gap: 3px 5px;
     min-width: 0;
-    font-size: max(0.8rem, var(--type-floor, 0px));
+    font-size: var(--t-body);
   }
 
   .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+    width: 6px;
+    height: 1.1em;
   }
 
   .owner {
-    margin-right: 0.1rem;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .ticker,
   .private {
-    font-family: 'SF Mono', Monaco, monospace;
-    font-size: max(0.72rem, var(--type-floor, 0px));
-    font-weight: 700;
-    line-height: 1.35;
+    line-height: 1.3;
     white-space: nowrap;
   }
 
   .ticker {
-    padding: 0.03rem 0.32rem 0.03rem calc(0.32rem + var(--band, 0px));
-    border-radius: 999px;
-    border: 1px solid rgba(0, 0, 0, 0.18);
+    padding: 0 5px 0 calc(5px + var(--band, 0px));
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--edge);
+    font-weight: 800;
   }
 
   .private {
-    padding: 0.03rem 0.3rem;
-    border: 1px solid #c3ced5;
-    border-radius: 3px;
-    background: #fff;
-    color: #2c3e50;
+    padding: 0 5px;
+    border-radius: 2px;
+    background: var(--stripe);
+    font-weight: 600;
   }
 
   /* Laptops: the title shares the line with the owners. */
@@ -120,12 +111,11 @@
     .privates {
       display: flex;
       align-items: baseline;
-      gap: 0.5rem;
+      gap: 0.6rem;
     }
 
     h3 {
       flex-shrink: 0;
-      letter-spacing: 0.4px;
     }
   }
 </style>

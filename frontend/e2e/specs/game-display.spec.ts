@@ -235,7 +235,7 @@ test.describe('Phone dashboard (≤900px)', () => {
     await expect(grid).toHaveAttribute('data-density', 'full');
 
     // Every card holds its content (no vertical clipping) and no row is a
-    // squeezed sliver — a loan-line card on a phone is over 120px tall.
+    // squeezed sliver: a company is two lines of large type, over 80px tall.
     const overflow = await cards.evaluateAll((els) =>
       Math.max(0, ...els.map((el) => el.scrollHeight - el.clientHeight))
     );
@@ -243,7 +243,7 @@ test.describe('Phone dashboard (≤900px)', () => {
     const minHeight = await cards.evaluateAll((els) =>
       Math.min(...els.map((el) => el.getBoundingClientRect().height))
     );
-    expect(minHeight).toBeGreaterThan(120);
+    expect(minHeight).toBeGreaterThan(80);
 
     // The page itself never scrolls sideways.
     const horizontal = await page.evaluate(
