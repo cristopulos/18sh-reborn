@@ -150,11 +150,38 @@ func (gs *GameService) launched1846(printed string) bool {
 	return false
 }
 
+// setup1846Open reports whether the 1846 setup is still in progress: the
+// first stock round and no corporation has a par yet. The private draft also
+// runs in that window.
+func (gs *GameService) setup1846Open() bool {
+	s := gs.state
+	if s.Round != game.RoundSR || s.RoundNumber > 1 || len(s.Takeovers) > 0 || s.ClosedCorps > 0 {
+		return false
+	}
+	for _, comp := range s.Companies {
+		if comp.Par > 0 || comp.Floated || comp.Operated || comp.President != "" {
+			return false
+		}
+	}
+	for _, share := range s.Shares {
+		if share.Count > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // removeAtSetup records a corporation that takes no part in this game (2.3).
 // The certificate limit already assumes it is gone.
 func (gs *GameService) removeAtSetup(name string) *game.Result {
 	if why := gs.state.OutOfPlay(name); why != "" {
 		res := game.NewResult(true, why, false)
+		res.Actor = name
+		return res
+	}
+	if !gs.setup1846Open() {
+		res := game.NewResult(false, fmt.Sprintf(
+			"Removing %s can only be done before play starts (during setup, before any par or the end of the first stock round)", name), false)
 		res.Actor = name
 		return res
 	}

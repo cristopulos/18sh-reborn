@@ -864,6 +864,8 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 			pos, snapped = ops.SnapDownFrom(value, comp.MarketPos)
 		}
 		old := comp.Value
+		wasTop := ops.Zones(comp.MarketPos).Endgame
+		hadMark := gs.is1862() && gs.state.SaleBundles[game.TopReachedKey(company)] != ""
 		if pos != comp.MarketPos {
 			gs.setMarketPos(comp, pos) // a token that stays keeps its place in the order
 		}
@@ -874,8 +876,14 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 			// down does not doom the game and setting 377 by hand counts.
 			comp.Reached377 = ops.Zones(pos).Endgame
 		}
-		if gs.is1862() && !ops.Zones(pos).Endgame {
-			gs.correctTopReached1862(company)
+		if gs.is1862() {
+			if !ops.Zones(pos).Endgame {
+				gs.correctTopReached1862(company)
+			} else if !wasTop && !hadMark {
+				// A `value` command put the company on the top cell: a later
+				// `value` may undo this typo, unlike a real reach.
+				gs.state.SaleBundles[game.TopReachedKey(company)] = game.TopReachedValueMark
+			}
 		}
 		res := game.NewResult(true, fmt.Sprintf("%s value manually set $%d → $%d (market position %d)",
 			company, old, snapped, pos), true)

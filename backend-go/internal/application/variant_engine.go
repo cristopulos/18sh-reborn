@@ -454,19 +454,15 @@ func (gs *GameService) usaPurchaseRestriction(buyer string, comp *entity.Company
 }
 
 // correctTopReached1862 runs when `value` puts a company below the top of the
-// market: the game goes on unless another company reached the top.
+// market: it only undoes a top position that a `value` typo created itself.
+// A genuine reach (and another company's top mark) keeps the game over.
 func (gs *GameService) correctTopReached1862(company string) {
 	key := game.TopReachedKey(company)
-	if gs.state.SaleBundles[key] == "" {
+	if gs.state.SaleBundles[key] != game.TopReachedValueMark {
 		return
 	}
 	delete(gs.state.SaleBundles, key)
-	gs.state.EndgameTriggered = false
-	for name := range gs.state.Companies {
-		if gs.state.SaleBundles[game.TopReachedKey(name)] != "" {
-			gs.state.EndgameTriggered = true
-		}
-	}
+	gs.state.EndgameTriggered = gs.state.TopReachedMarked()
 }
 
 func formedKey(company string) string { return "formed|" + company }

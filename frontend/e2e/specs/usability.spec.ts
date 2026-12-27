@@ -238,6 +238,15 @@ test('says that the bank of 18USA is unlimited', async ({ page }) => {
   await expect(page.locator('.hstat-bank')).toHaveText('Bank: unlimited');
 });
 
+test('says that an unset bank size of 18Mex is not set', async ({ page }) => {
+  await mockWebSocketState(page, { ...fullMockState, gameVariant: '18Mex', bankSize: 0 });
+  await openGame(page, 'LogTestGame', LAPTOP);
+  await expect(page.locator('.hstat-bank')).toHaveText('Bank: not set');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.locator('.settings-panel')).toContainText('Not set');
+  await expect(page.locator('.settings-panel')).not.toContainText('Unlimited');
+});
+
 for (const [button, title] of [['Settings', 'Game Settings'], ['Join', 'Scan to join']]) {
   test(`${button}: the keyboard stays in the dialog and returns`, async ({ page }) => {
     save1830();

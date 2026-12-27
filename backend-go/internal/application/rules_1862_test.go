@@ -2510,3 +2510,102 @@ func Test1862MergerAndRefinancePresidentHolderOrder(t *testing.T) {
 			ecr.President, ecr.Receivership)
 	}
 }
+
+// `done` outside an operating round ends no turn: the price stays put.
+func Test1862DoneInStockRoundChangesNothing(t *testing.T) {
+	tc := new1862(t, "A", "B", "C")
+	typeAll(t, tc, "ECR par 100 A bid 0", "A buys 2 ECR")
+	typeAll(t, tc, "ECR done")
+	ecr := tc.State().Companies["ECR"]
+	if ecr.Value != 100 || ecr.Operated {
+		t.Errorf("ECR done in SR: value %d, operated %v; want 100, false", ecr.Value, ecr.Operated)
+	}
+}
+
+// Item 18: recording revenue above 0 means the company has a train, so the
+// trainless mark clears with an effect line; revenue 0 changes nothing and a
+// later `CO trainless` can set it again.
+func Test1862RevenueClearsTrainless(t *testing.T) {
+	setup := func(t *testing.T) (*testutil.Context, *game.Result) {
+		t.Helper()
+		tc := new1862(t, "Alice", "Bob")
+		mustSucceed(t, tc, "ESR par 74 Alice unchartered")
+		mustSucceed(t, tc, "Alice buys 2 ESR")
+		if !tc.State().Companies["ESR"].Trainless {
+			t.Fatal("a new company starts without a train")
+		}
+		mustSucceed(t, tc, "next OR")
+		return tc, nil
+	}
+
+	t.Run("revenue 0 changes nothing", func(t *testing.T) {
+		tc, _ := setup(t)
+		res := mustSucceed(t, tc, "ESR revenue 0 keep")
+		if !tc.State().Companies["ESR"].Trainless {
+			t.Error("revenue 0 must leave the trainless mark")
+		}
+		if has1862(res, "has a train now") {
+			t.Errorf("revenue 0 must not announce a train: %v", res.Effects)
+		}
+	})
+
+	for _, command := range []string{"ESR revenue 40 keep", "ESR revenue 40 dividend", "ESR dividends 40", "ESR hudson 40"} {
+		t.Run(command, func(t *testing.T) {
+			tc, _ := setup(t)
+			res := mustSucceed(t, tc, command)
+			if tc.State().Companies["ESR"].Trainless {
+				t.Errorf("%q must clear the trainless mark", command)
+			}
+			if !has1862(res, "has a train now") {
+				t.Errorf("%q must add a short effect line: %v", command, res.Effects)
+			}
+		})
+	}
+
+	t.Run("undo restores it and trainless can set it again", func(t *testing.T) {
+		tc, _ := setup(t)
+		mustSucceed(t, tc, "ESR revenue 40 keep")
+		if tc.State().Companies["ESR"].Trainless {
+			t.Fatal("revenue must clear the mark before undo")
+		}
+		tc.Execute("undo")
+		if !tc.State().Companies["ESR"].Trainless {
+			t.Error("undo must restore the trainless mark")
+		}
+		mustSucceed(t, tc, "ESR revenue 40 keep")
+		mustSucceed(t, tc, "ESR trainless")
+		if !tc.State().Companies["ESR"].Trainless {
+			t.Error("a later `CO trainless` must set the mark again")
+		}
+	})
+}
+
+// Item 18: two companies that both recorded revenue merge at full prices
+// without extra typing. At price 60 each, the full-price merger is 90; while
+// both were wrongly trainless it was 44.
+func Test1862RevenueTrainlessMergerUsesFullPrice(t *testing.T) {
+	tc := new1862(t, "Alice", "Bob")
+	mustSucceed(t, tc, "ESR par 60 Alice unchartered")
+	mustSucceed(t, tc, "Alice buys 2 ESR")
+	mustSucceed(t, tc, "NE par 60 Bob unchartered")
+	mustSucceed(t, tc, "Bob buys 2 NE")
+	if !tc.State().Companies["ESR"].Trainless || !tc.State().Companies["NE"].Trainless {
+		t.Fatal("both new companies start without a train")
+	}
+	mustSucceed(t, tc, "next OR")
+	mustSucceed(t, tc, "ESR revenue 10 keep")
+	mustSucceed(t, tc, "ESR done")
+	mustSucceed(t, tc, "NE revenue 10 keep")
+	mustSucceed(t, tc, "NE done")
+	if tc.State().Companies["ESR"].Trainless || tc.State().Companies["NE"].Trainless {
+		t.Fatal("both earned revenue, so both have a train now")
+	}
+	mustSucceed(t, tc, "next OR")
+	mustSucceed(t, tc, "ESR value 60")
+	mustSucceed(t, tc, "NE value 60")
+	mustSucceed(t, tc, "merge NE + ESR")
+	esr := tc.State().Companies["ESR"]
+	if esr.Value != 90 {
+		t.Errorf("merger price after both earned revenue: want 90 full-price, got %d", esr.Value)
+	}
+}

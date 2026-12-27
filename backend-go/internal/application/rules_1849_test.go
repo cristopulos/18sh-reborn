@@ -2584,3 +2584,16 @@ func Test1849GameLevelLogActorsEmpty(t *testing.T) {
 		}
 	}
 }
+
+// `done` outside an operating round ends no turn: no withhold movement, not
+// operated, and no sale before the first operating turn (9.2).
+func Test1849DoneInStockRoundChangesNothing(t *testing.T) {
+	tc := table1849(t, 1000, 1000, 1000)
+	typeAll(t, tc, "AFG par 68 A", "B buys 2 AFG from AFG")
+	typeAll(t, tc, "AFG done")
+	afg := tc.State().Companies["AFG"]
+	if afg.Value != 68 || afg.Operated {
+		t.Errorf("AFG done in SR1: value %d, operated %v; want 68, false", afg.Value, afg.Operated)
+	}
+	refuseUnchanged(t, tc, "B sells 1 AFG", "operat")
+}

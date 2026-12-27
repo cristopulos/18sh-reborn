@@ -744,7 +744,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]sells[-] [[yellow]n[-]] [yellow]CORP[-] [[yellow]@price[-]]  Sell shares ([aqua]sell[-], [aqua]s[-])\n" +
 		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-] [[yellow]@price[-]]    Short shares (18USA/trackers)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy unsold stock or pool (SRC = [yellow]CORP[-]/[aqua]IPO[-]/[aqua]treasury[-], or [aqua]BANK[-]/[aqua]POOL[-])\n" +
-		"       a price is per share; ALICE buys PRR 2 is refused: say buys 2 PRR, or buys 1 PRR @2\n" +
+		"       a number before the company is the share count, after it the price: ALICE buys PRR 2 = 1 share at 2\n" +
 		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A round)\n\n" +
 		"[green]REVENUE[-]\n" +
 		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
@@ -782,7 +782,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT [[bid N] | unchartered][-]\n" +
 		"       chartered on a p cell with optional Parliament bid; unchartered on r/p cells\n" +
 		"  [yellow]NAME[-] [aqua]tokens[-] [yellow]N[-]              Unchartered tokens at float (2–7, £40 each)\n" +
-		"  [yellow]NAME[-] [aqua]trainless[-]                 Train / no train: half-value shares (a new company has none)\n" +
+		"  [yellow]NAME[-] [aqua]trainless[-]                 Train / no train: half-value shares (a new company has none; revenue above 0 clears it)\n" +
 		"  [yellow]NAME[-] [aqua]hudson[-] [yellow]REVENUE[-]        G Hudson Manoeuvre (revenue + treasury delta)\n" +
 		"  [yellow]NAME[-] [aqua]sells[-] [yellow]n CORP @PRICE flat[-]  Off-market sale (no price move)\n" +
 		"  [yellow]NAME[-] [aqua]refinance[-] [yellow][sell|redeem H...][-]   Refinance exchange (half shares back, 10×original par)\n" +

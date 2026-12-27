@@ -46,7 +46,18 @@ func (gs *GameService) readTrade(who, verb string, words []string) (trade typedT
 		times := timesCount.FindStringSubmatch(word)
 		switch {
 		case strings.HasPrefix(word, "@"):
+			if word == "@" {
+				return trade, fmt.Sprintf("%q needs a price after it — example: %s", word, gs.tradeExample(trade.who, verb, trade.target))
+			}
 			if trade.price != "" {
+				if !trade.atPrice && trade.count == "" && trade.target != "" && isNumber(trade.price) {
+					who := strings.ToUpper(trade.who)
+					if who == "" {
+						who = gs.playerExample()
+					}
+					return trade, fmt.Sprintf("A number after %s is the price — put the share count before it: %s %ss %s %s %s",
+						strings.ToUpper(trade.target), who, verb, trade.price, strings.ToUpper(trade.target), word)
+				}
 				return trade, extra(word)
 			}
 			trade.price, trade.atPrice = word[1:], true
@@ -90,6 +101,10 @@ func (gs *GameService) readTrade(who, verb string, words []string) (trade typedT
 			trade.count = times[1] + times[2]
 		case isNumber(word) && trade.target == "" && trade.count == "":
 			trade.count = word
+		case isNumber(word) && trade.target != "" && trade.count == "" && trade.price == "" &&
+			i+1 < len(words) && slices.Contains([]string{"share", "shares"}, strings.ToLower(words[i+1])):
+			trade.count = word
+			i++
 		case isNumber(word) && trade.target != "" && trade.price == "":
 			trade.price = word
 		case gs.isPlayer(word) && trade.who == "":
@@ -390,7 +405,13 @@ func (gs *GameService) unknownName(typed, verb string) string {
 	typed = strings.ToUpper(typed)
 	players, companies := gs.playerNames(), gs.companiesInPlay()
 	names := slices.Concat(players, companies)
+	if slices.Contains(companies, typed) && verb == "remove" {
+		return fmt.Sprintf("%s is a company, not a player — use close %s", typed, typed)
+	}
 	if printed := gs.printed(typed); printed != "" {
+		if slices.Contains(companies, printed) && verb == "remove" {
+			return fmt.Sprintf("%s is a company, not a player — use close %s", printed, printed)
+		}
 		return gs.notStarted(printed)
 	}
 	if len(players) == 0 {

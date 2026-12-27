@@ -298,6 +298,14 @@ func (gs *GameService) closeTarget(name string) (*game.PrivateCompany, string, *
 	if company != "" && (private == nil && len(candidates) == 0 || game.SameToken(company, name)) {
 		return nil, company, nil
 	}
+	if private != nil && company != "" {
+		privateLine := private.ID
+		if privateLine == "" {
+			privateLine = strings.ReplaceAll(private.Name, "&", "")
+		}
+		return nil, "", game.NewResult(false, fmt.Sprintf("%s is ambiguous — the private %s: close %s — the railroad %s: close %s",
+			name, private.Name, privateLine, company, company), false)
+	}
 	if private != nil {
 		candidates = append(candidates, private.Name)
 	}

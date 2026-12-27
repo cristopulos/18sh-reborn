@@ -119,10 +119,14 @@ anything a player or a company does; the rest are global commands.
   thing: `ALICE buy 2 PRR`, `ALICE buys 2 PRR from the IPO`, `ALICE sell 2 PRR`,
   `ALICE buys 2 PRR for $67 each`, `BOB pays ALICE 50`, `PRR withholds 200`,
   `next stock round`, and `pass` or `done` for whoever's turn it is.
-- A line that could mean two things is refused, with the ways to say each:
-  `ALICE buys PRR 2` (two shares, or a price of 2?), `ALICE sells 2 PRR for 134`
-  (each, or for both?). Other refusals name the mistake and show a correct
-  command with your own players and companies.
+- A number before the company is the share count and a number after it is the
+  price: `ALICE buys PRR 2` buys one share at price 2, `ALICE sells PRR 67`
+  sells one at 67, and `ALICE buys PRR 2 shares` says two shares. Two numbers
+  after the name (`ALICE sells PRR 2 @67`) are refused with
+  `ALICE sells 2 PRR @67`. A line that could still mean two things, such as
+  `ALICE sells 2 PRR for 134` (each, or for both?), is refused with the ways to
+  say each. Other refusals name the mistake and show a correct command with
+  your own players and companies.
 - Company tokens match an existing company by exact name or a unique prefix,
   ignoring punctuation: `bo` and `b&o` both mean B&O.
 - The variant and the player list lock once the game has started.
@@ -138,7 +142,7 @@ anything a player or a company does; the rest are global commands.
 | `NAME float CASH [SIZE]` (`f`) | Create an 18Mex tracker company; in 1830, 1846, 1889 and 18USA only `float 0 [SIZE]`, before any share is sold | `PRR float 500` |
 | `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves there (1830, 1849, 1889: a token already showing that price stays, otherwise it goes to the nearest cell with it, counted in rows plus columns; the higher one if equal) | `PRR value 90` |
 | `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
-| `NAME done` (`end`) | Finish the company's actions in this operating round. In 1830, 1846, 1849, 1862 and 1889 a company that recorded no revenue this turn withholds $0, and its price moves left | `PRR done` |
+| `NAME done` (`end`) | Finish the company's actions in this operating round; a company's turn ends with `done`, and skipping it leaves that company as the operating one for the rules on sales and private purchases. In 1830, 1846, 1849, 1862 and 1889 a company that recorded no revenue this turn withholds $0, and its price moves left | `PRR done` |
 | `close NAME` | Close a company (1846: returns its treasury to the bank and removes its privates), or a private by its token (`close BO` is the private, `close B&O` the railroad). Before a 1846 game it also records a corporation that takes no part, see [1846 rules](#1846-rules) | `close B&O` |
 | `NAME cash ±AMOUNT` (`c`) | Adjust a player's or company's cash | `Alice cash +100` |
 | `FROM give AMOUNT to TO` | Move cash between players and companies | `PRR give 100 to Alice` |
@@ -607,8 +611,9 @@ a mistyped 377 down does not doom the game; closing and restarting clears it),
 a closed company can start again from the next stock round (whether it closed
 in a stock round or an operating round), phase 12H closes all privates, and an
 empty bank ends the game on the next `next SR`. If a typed `cash` amount emptied
-the bank, a `cash` correction in the same round takes that back, and so does a
-larger `banksize`; a bank emptied by payments stays broken. The game also ends
+the bank, a `cash` correction in the same round takes that back; a larger
+`banksize` revives the bank even when payments emptied it, as the way to correct
+a wrong bank size. Otherwise a bank emptied by payments stays broken. The game also ends
 on the next `next OR` or `next SR` when bankruptcies leave only one player (type
 `rescue` before that).
 
@@ -647,7 +652,7 @@ and `end_game` are typed as the table plays.
 | `CO sells n CO [@price] [flat]` | Company sells its own charter shares (unchartered treasury or redeemed) to the pool at full price; `flat` leaves the price unchanged, which it also does before the float and after the LNER | `ESR sells 2 ESR @65` |
 | `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `WNR revenue 150 keep` |
 | `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
-| `CO trainless` | Say that the company has a train, or has none again. A new company has none; a company without one has half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
+| `CO trainless` | Say that the company has a train, or has none again. A new company has none; a company that records revenue above 0 clears the mark (revenue 0 changes nothing), and a later `CO trainless` can set it again. A company without a train has half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
 | `CO refinance [sell HOLDER...] [redeem HOLDER...]` | Half-return exchange; the bank pays 10 × original par. Optional `sell`/`redeem` lists name option holders (each keyword takes one or more holders; a redeem must be affordable from player cash or the company treasury) | `ESR refinance redeem ALICE` |
 | `merge NON + SURV [norun] [by PLAYER] [sell HOLDER...] [redeem HOLDER...]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it; `sell`/`redeem` lists choose option outcomes in any position after the companies (each keyword takes one or more holders; name the surviving company for its own option, as `NE` or `N&E`). A named holder with no option or an unaffordable redeem is refused before anything changes. Without `by`, the active OR company's director, or else the companies' one common director is used; otherwise the command is refused with the syntax hint. When the active company merges into a survivor that has not operated, the survivor continues the turn; a merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge WSTI + NE sell LINDA redeem RICHARD EMMA NE` |
 | `lner` | Record LNER formation at the end of the OR set where the first H train is bought; entered during an OR set, the next SR and a full three-OR set follow | `lner` |
@@ -713,9 +718,11 @@ LNER trigger (`lner`); `bankrupt` for non-0c bankruptcies; and `end_game` for a
 bank-broken ending. Merger eligibility (both floated, neither in receivership,
 before the LNER, connected on the map), refinance timing, map placement, the
 London link, permits and rust timing are judged at the table. `merge` is
-refused outside an operating round (5.1, 7.5, 7.14). A new company has no train:
-type `CO trainless` when it buys its first one, or its shares keep counting half.
-`done` reminds you while the company is marked as having none.
+refused outside an operating round (5.1, 7.5, 7.14). A new company has no train,
+so its shares count half until it records revenue above 0 (which clears the
+mark) or you type `CO trainless`; revenue 0 changes nothing, and a later
+`CO trainless` can mark it trainless again. `done` reminds you while the
+company is marked as having none.
 
 ## Web dashboard
 
@@ -876,8 +883,9 @@ the TUI's `undo`.
 ### Joining by phone
 
 Press **Join** on the dashboard or type `qr` in the TUI, then scan the code. It
-opens the map, or the dashboard for games without one. The plain `/map` address
-always shows the game open in the TUI, so it can be bookmarked and reused.
+opens the dashboard, where a phone asks who you are and has a button for the
+map. The plain `/map` address always shows the game open in the TUI, so it can
+be bookmarked and reused.
 
 Phones must be on the same Wi-Fi, port 8080 must be allowed by the firewall, and
 the web pages must be built (`start.sh` does that). Anyone on that network can
@@ -1021,8 +1029,9 @@ connection follows the game that is open in the TUI.
 - 1849 phases, the company starting order, station-token counts and the
   Messina earthquake are entered by hand; the tracker does not know trains.
 - 1862 permits, Parliament rounds, obligation fines, train spending and the
-  LNER trigger are at the table; obligation fines are only hinted and
-  `trainless` is a manual toggle.
+  LNER trigger are at the table; obligation fines are only hinted, and
+  `trainless` clears automatically when a company records revenue above 0
+  (and can still be toggled by hand).
 - Private company abilities are not tracked; `buy` records the purchase and its
   revenue. The exceptions are the 1849 RSA starting rule, P17, P19 and P30 on
   the 18USA map page, the 1846 Mail Contract on its map page and the 1862

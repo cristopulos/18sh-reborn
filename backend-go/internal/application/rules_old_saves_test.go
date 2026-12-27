@@ -198,6 +198,65 @@ func TestOldSaveTopPriceByMistake1862(t *testing.T) {
 	}
 }
 
+// TestOldSave1862StandingAtTop: before the per-company mark, a company
+// standing on the top cell still counts as having reached it; correcting
+// another company's value must not cancel that end of the game.
+func TestOldSave1862StandingAtTop(t *testing.T) {
+	setup := threeRich("ECR par 100 A bid 0", "A buys 2 ECR", "ENR par 100 B bid 0", "B buys 2 ENR", "next OR")
+	for _, c := range []struct {
+		name   string
+		before []string
+		change func(map[string]any)
+	}{
+		{"at top", []string{"ECR value 900", "ECR revenue 9000 dividend"}, nil},
+		{"at top, no endgame flag", []string{"ECR value 900", "ECR revenue 9000 dividend"}, func(save map[string]any) { delete(save, "endgame") }},
+		{"at top after another fell back", []string{
+			"ENR value 900", "ENR revenue 9000 dividend", "B sells 3 ENR",
+			"ECR value 900", "ECR revenue 9000 dividend",
+		}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc, res := playList(t, "1862", append(slices.Clone(setup), c.before...)...)
+			if !res.Success {
+				t.Fatalf("setup: %s", res.Message)
+			}
+			loaded := fromOldSave(t, svc, c.change)
+			mustPlay(t, loaded, "ENR value 1000", "ENR value 90", "next SR")
+			if !loaded.GetState().GameOver {
+				t.Error("game over: false, want true (ECR stands on the top cell)")
+			}
+		})
+	}
+}
+
+// TestOldSaveClosedCompanyPrivate1849: a private owned by a closed company
+// leaves the game on load, matching closing (1849 11).
+func TestOldSaveClosedCompanyPrivate1849(t *testing.T) {
+	svc, res := playList(t, "1849", "player A 1500", "player B 1500", "player C 1500",
+		"corporder AFG ATA CTL", "A buy SCE", "AFG par 100 A", "phase 6H", "next OR",
+		"AFG buy SCE 30", "close AFG")
+	if !res.Success {
+		t.Fatalf("setup: %s", res.Message)
+	}
+	loaded := fromOldSave(t, svc, func(save map[string]any) {
+		for _, raw := range save["privates"].([]any) {
+			p := raw.(map[string]any)
+			if p["name"] == "SCE" {
+				p["closed"] = false
+				p["owner"] = "AFG"
+				delete(p, "incomeRemoved")
+			}
+		}
+	})
+	sce := loaded.GetState().GetPrivate("SCE")
+	if sce == nil || !sce.Closed {
+		t.Fatalf("SCE should be closed on load: %+v", sce)
+	}
+	if sce.Owner != "" {
+		t.Errorf("SCE owner: %q, want empty", sce.Owner)
+	}
+}
+
 func TestOldSaveTopPriceByMistake1849(t *testing.T) {
 	svc, _ := playList(t, "1849", "player A 1500", "player B 1500", "player C 1500", "corporder AFG ATA CTL IFT RCS",
 		"AFG par 100 A", "A buys 1 AFG from AFG", "next OR", "AFG value 377")

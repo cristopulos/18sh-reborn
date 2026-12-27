@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"18sh-backend/internal/application"
+	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
 	"18sh-backend/internal/infrastructure/persistence"
 )
@@ -87,6 +88,15 @@ func TestTypedShareTrades(t *testing.T) {
 		"CAROL sell 2 PRR for $67 each":                 "CAROL sells 2 PRR @67",
 		"CAROL sell 2 PRR 134 total":                    "CAROL sells 2 PRR @134 total",
 		"CAROL shorts PRR":                              "CAROL short 1 PRR",
+		"ALICE buys PRR 2":                              "ALICE buys 1 PRR @2",
+		"ALICE buys PRR 2 from IPO":                     "ALICE buys 1 PRR @2 from PRR",
+		"ALICE buys PRR 2 from the IPO":                 "ALICE buys 1 PRR @2 from PRR",
+		"ALICE buys PRR 2 from treasury":                "ALICE buys 1 PRR @2 from PRR",
+		"ALICE buy PRR 1 from PRR":                      "ALICE buys 1 PRR @1 from PRR",
+		"ALICE buys PRR 2 from PRR":                     "ALICE buys 1 PRR @2 from PRR",
+		"ALICE buys PRR 2 shares":                       "ALICE buys 2 PRR",
+		"CAROL sells PRR 2":                             "CAROL sells 1 PRR @2",
+		"CAROL sells PRR 67":                            "CAROL sells 1 PRR @67",
 	} {
 		reads(t, svc, typed, want)
 	}
@@ -99,10 +109,126 @@ func TestTypedShareTrades(t *testing.T) {
 	refuses(t, svc, "CAROL sells 2 PRR to BOB", "not to BOB", "CAROL sells 1 PRR")
 	refuses(t, svc, "BOB sells all PRR", "BOB has no PRR shares")
 	refuses(t, svc, "BOB byus 2 PRR", `"byus" is not a command`, "BOB buys 1 PRR")
-	// Two meanings: the count or the price, per share or for all of them.
-	refuses(t, svc, "ALICE buys PRR 2", "`ALICE buys 2 PRR`", "`ALICE buys 1 PRR @2`")
-	refuses(t, svc, "CAROL sells PRR 2", "`CAROL sells 2 PRR`")
+	// A number after the company is the price; two numbers after it are refused.
+	refuses(t, svc, "ALICE sells PRR 2 @67", "ALICE sells 2 PRR @67")
 	refuses(t, svc, "CAROL sell 2 PRR for 134", "@134 or @67")
+}
+
+func TestTypedTradesNumberPosition(t *testing.T) {
+	svc := typedGame(t, "1889 Shikkoku", "player Alice 900", "player Bob 900", "AR par 65 ALICE")
+	reads(t, svc, "ALICE buys AR 2 from IPO", "ALICE buys 1 AR @2 from AR")
+	reads(t, svc, "ALICE buys 2 AR", "ALICE buys 2 AR")
+
+	// In 1862 the typed line is read the same way and gets the same fixed-price refusal.
+	svc1862 := typedGame(t, "1862", "player Alice 900", "player Bob 900", "LH par 100 ALICE")
+	cmd, refusal := svc1862.Parse("BOB buys LH 2")
+	if refusal != nil || cmd == nil {
+		t.Fatalf("BOB buys LH 2 was not read: %v", refusal)
+	}
+	if meaning(cmd) != meaning(mustParse(t, "BOB buys 1 LH @2")) {
+		t.Errorf("BOB buys LH 2 reads as %s, want one share at price 2", meaning(cmd))
+	}
+	if res := svc1862.Execute(cmd); res.Success {
+		t.Errorf("BOB buys LH 2 at a fixed price must be refused, got %s", res.Message)
+	}
+
+	// The result names both the count and the price so a slip is visible.
+	svcTracker := typedGame(t, "18Mex", "player Alice 900", "player Bob 900", "PRR float 0 10")
+	buyCmd, refusal := svcTracker.Parse("BOB buys PRR 120 from PRR")
+	if refusal != nil || buyCmd == nil {
+		t.Fatalf("BOB buys PRR 120 from PRR was not read: %v", refusal)
+	}
+	if res := svcTracker.Execute(buyCmd); !res.Success || !strings.Contains(res.Message, "BOB buys 1 PRR") || !strings.Contains(res.Message, "120") {
+		t.Errorf("buy result should show one share at 120, got %+v", res)
+	}
+	sellCmd, refusal := svcTracker.Parse("BOB sells PRR 120")
+	if refusal != nil || sellCmd == nil {
+		t.Fatalf("BOB sells PRR 120 was not read: %v", refusal)
+	}
+	if res := svcTracker.Execute(sellCmd); !res.Success || !strings.Contains(res.Message, "BOB sells 1 PRR") || !strings.Contains(res.Message, "120") {
+		t.Errorf("sell result should show one share at 120, got %+v", res)
+	}
+}
+
+func TestTypedBig4Private(t *testing.T) {
+	for _, tc := range []struct {
+		line, owner string
+		cash, sold  int
+	}{
+		{"ALICE buy Big 4", "ALICE", 800, 100},
+		{"buy Big 4", "ALICE", 800, 100},
+		{"buy Big 4 ALICE", "ALICE", 800, 100},
+		{"ALICE buys Big 4", "ALICE", 800, 100},
+		{"ALICE buy Big 4 90", "ALICE", 810, 90},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			svc := typedGame(t, "1846", "player Alice 900", "player Bob 900")
+			res, crash := execute(svc, tc.line)
+			if crash != "" || !res.Success {
+				t.Fatalf("%q failed: %s %s", tc.line, res.Message, crash)
+			}
+			big4 := svc.GetState().GetPrivate("BIG4")
+			if big4 == nil || big4.Owner != tc.owner || big4.SoldFor != tc.sold {
+				t.Errorf("Big 4 after %q: %+v, want owner %s for %d", tc.line, big4, tc.owner, tc.sold)
+			}
+			if got := svc.GetState().Players["ALICE"].Cash; got != tc.cash {
+				t.Errorf("Alice cash after %q: %d, want %d", tc.line, got, tc.cash)
+			}
+		})
+	}
+}
+
+func TestTypedBankSizeUnsigned(t *testing.T) {
+	svc := typedGame(t, "18Mex")
+	reads(t, svc, "bank 500", "banksize 500")
+	reads(t, svc, "bank size 500", "banksize 500")
+	refuses(t, svc, "bank +500", "unsigned", "bank 500")
+	refuses(t, svc, "bank -500", "unsigned", "bank 500")
+	if got := svc.GetState().BankSize; got != 0 {
+		t.Errorf("a refused bank command must change nothing, bankSize %d", got)
+	}
+
+	// BANK as a player or company is a cash adjustment, not the bank size.
+	playerBank := typedGame(t, "18Mex", "player BANK 900")
+	reads(t, playerBank, "BANK +500", "BANK cash +500")
+	reads(t, playerBank, "BANK -500", "BANK cash -500")
+	companyBank := typedGame(t, "18Mex")
+	companyBank.GetState().AddCompany(entity.NewCompany("BANK", 500, 10))
+	reads(t, companyBank, "BANK +500", "BANK cash +500")
+	reads(t, companyBank, "BANK -500", "BANK cash -500")
+}
+
+func TestTypedExtraWordsAndRemoveCompany(t *testing.T) {
+	svc := game1830(t, "NYC par 67 BOB")
+	refuses(t, svc, "ALICE par NYC 67 BOB", "BOB", "NYC par ")
+	refuses(t, svc, "pass BOB ALICE", "ALICE", "BOB pass")
+	refuses(t, svc, "done PRR NYC", "NYC", "PRR done")
+	refuses(t, svc, "ALICE buys 1 PRR @", "@", "needs a price")
+	refuses(t, svc, "NYC acquires PRR for 100", "PRR acquire NYC 100")
+	refuses(t, svc, "remove PRR", "company, not a player", "close PRR")
+}
+
+func TestClosePrefixNamesPrivateAndRailroad(t *testing.T) {
+	svc := game1830(t, "B&O par 67 ALICE", "ALICE buy DH 70")
+	before := tableJSON(svc.GetState())
+	res, crash := execute(svc, "close B")
+	if crash != "" || res.Success {
+		t.Fatalf("close B should be refused, got %+v %s", res, crash)
+	}
+	for _, want := range []string{"private", "railroad", "close BO", "close B&O"} {
+		if !strings.Contains(res.Message, want) {
+			t.Errorf("close B refusal %q should say %q", res.Message, want)
+		}
+	}
+	if after := tableJSON(svc.GetState()); after != before {
+		t.Errorf("refused close B changed the game: %s", firstDifference(before, after))
+	}
+	if res, crash = execute(svc, "close BO"); crash != "" || !res.Success {
+		t.Fatalf("close BO should close the private: %+v %s", res, crash)
+	}
+	if res, crash = execute(svc, "close B&O"); crash != "" || !res.Success {
+		t.Fatalf("close B&O should close the railroad: %+v %s", res, crash)
+	}
 }
 
 // B&O is a private and a railroad in 1830, TR in 1889. `buy` stays the verb for

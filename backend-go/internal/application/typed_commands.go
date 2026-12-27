@@ -81,7 +81,7 @@ func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
 		return nil, nil
 	}
 	strict := gs.parseWords(words)
-	if gs.twoMeanings(words) == "" && gs.understood(strict) {
+	if gs.understood(strict) {
 		return strict, nil
 	}
 	refused := func(why string) (*game.Command, *game.Result) {
@@ -91,9 +91,6 @@ func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
 	}
 
 	words = gs.tidy(words)
-	if why := gs.twoMeanings(words); why != "" {
-		return refused(why)
-	}
 	if cmd := gs.parseWords(words); gs.understood(cmd) {
 		return cmd, nil
 	}
@@ -240,6 +237,14 @@ func (gs *GameService) understoodPrivatePurchase(cmd *game.Command) bool {
 		return true
 	}
 	private, _, exact := gs.private(name)
+	if !exact {
+		if _, hasPrice := cmd.Params["price"]; hasPrice {
+			price := strconv.Itoa(getInt(cmd.Params, "price"))
+			if full, _, _ := gs.private(name + " " + price); full != nil && full.Name == private.Name {
+				return false // `Big 4`: the number is part of the private's name
+			}
+		}
+	}
 	switch {
 	case private == nil:
 		return false
@@ -253,29 +258,6 @@ func (gs *GameService) understoodPrivatePurchase(cmd *game.Command) bool {
 	_, priced := cmd.Params["price"]
 	resale := priced && gs.rules().PrivatePurchase.BetweenPlayers
 	return !private.Closed && (private.Owner == "" || resale)
-}
-
-// twoMeanings refuses `ALICE buys PRR 2`: the strict grammar reads the bare
-// number as a price, the player almost certainly means two shares.
-func (gs *GameService) twoMeanings(words []string) string {
-	if len(words) != 4 || !gs.isEntity(words[0]) || !gs.inPlay(words[2]) {
-		return ""
-	}
-	verb := typedVerbs[strings.ToLower(words[1])]
-	n, err := strconv.Atoi(words[3])
-	company, _, ok := gs.state.ResolveCompanyToken(words[2])
-	if err != nil || !ok || n < 1 || verb != "sell" && (verb != "buy" || !gs.exactCompany(words[2])) {
-		return ""
-	}
-	if private, _, exact := gs.private(words[2]); verb == "buy" && exact && !private.Closed {
-		return ""
-	}
-	if n > gs.state.Companies[company].ShareSize {
-		return ""
-	}
-	who, verb := strings.ToUpper(words[0]), verb+"s"
-	return fmt.Sprintf("Is %d the number of shares or the price? Type `%s %s %d %s` for %d shares, or `%s %s 1 %s @%d` for the price",
-		n, who, verb, n, company, n, who, verb, company, n)
 }
 
 // tidy cleans amounts ($1,000), punctuation (ALICE,) and split names (B & O,
@@ -429,8 +411,13 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 		}
 	case "acquires":
 		if len(rest) >= 2 {
+			price := rest[1]
+			if (strings.EqualFold(price, "for") || strings.EqualFold(price, "at")) && len(rest) >= 3 {
+				price = rest[2]
+			}
+			price = strings.TrimPrefix(price, "@")
 			return nil, fmt.Sprintf("The company that is bought comes first — to record that %[1]s buys %[2]s: %[2]s acquire %[1]s %[3]s",
-				strings.ToUpper(subject), strings.ToUpper(rest[0]), rest[1])
+				strings.ToUpper(subject), strings.ToUpper(rest[0]), price)
 		}
 	case "transfer":
 		if len(rest) == 3 && gs.isPlayer(rest[2]) {
@@ -440,8 +427,19 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 		if len(rest) == 0 && subject != "" {
 			return []string{"close", subject}, ""
 		}
+	case "pass", "done":
+		if subject == "" {
+			return nil, ""
+		}
+		if len(rest) > 0 {
+			return nil, fmt.Sprintf("%q is extra here — example: %s %s", rest[0], strings.ToUpper(subject), verb)
+		}
+		return []string{subject, verb}, ""
 	default:
 		if subject != "" {
+			if len(rest) > 0 && (verb == "pass" || verb == "done") {
+				return nil, fmt.Sprintf("%q is extra here — example: %s %s", rest[0], strings.ToUpper(subject), verb)
+			}
 			return append([]string{subject, verb}, rest...), ""
 		}
 	}
@@ -498,8 +496,11 @@ func (gs *GameService) interpretGameCommand(words []string) ([]string, string) {
 		return []string{"remove", words[2]}, ""
 	case lower[0] == "remove" && len(words) == 2:
 		return nil, gs.unknownName(words[1], "remove")
-	case len(words) >= 2 && lower[0] == "bank":
+	case len(words) >= 2 && lower[0] == "bank" && !gs.isEntity(words[0]):
 		if n := words[len(words)-1]; isNumber(n) && (len(words) == 2 || len(words) == 3 && lower[1] == "size") {
+			if strings.HasPrefix(n, "+") || strings.HasPrefix(n, "-") {
+				return nil, fmt.Sprintf("Bank size must be an unsigned number — example: bank %s", strings.TrimLeft(n, "+-"))
+			}
 			return []string{"banksize", n}, ""
 		}
 	case lower[0] == "merge" && !gs.Knows(words[0]) && len(words) >= 4:
@@ -584,8 +585,20 @@ func (gs *GameService) interpretPar(subject string, rest []string) ([]string, st
 	if subject == "" && len(others) == 2 && gs.isPlayer(others[1]) && !gs.isPlayer(others[0]) {
 		subject, others = others[0], others[1:] // `par FOO 100 ALICE`, a name of the players' own
 	}
+	president := ""
 	for _, word := range slices.Concat(others, starter) {
-		if !gs.isPlayer(word) && !slices.Contains([]string{"by", "bid", "size", "unchartered"}, strings.ToLower(word)) && !isNumber(word) {
+		if gs.isPlayer(word) {
+			if slices.Contains(starter, word) {
+				continue
+			}
+			if president != "" {
+				return nil, fmt.Sprintf("%q is extra here — %s par takes one president and one starter after `by` — example: %s",
+					word, strings.ToUpper(subject), gs.usage("par", subject, ""))
+			}
+			president = word
+			continue
+		}
+		if !slices.Contains([]string{"by", "bid", "size", "unchartered"}, strings.ToLower(word)) && !isNumber(word) {
 			return nil, gs.unknownName(word, "par")
 		}
 	}

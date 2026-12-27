@@ -38,8 +38,8 @@ func meaning(cmd *game.Command) string {
 
 // checkStrictReading compares the typed reading of a strict line with the
 // strict one. A different reading is allowed only where the strict command
-// would be refused, for `ALICE buys PRR 2` (a count or a price?) and for `next
-// NONSENSE`, which the strict handler takes when the next round ends the game.
+// would be refused, for `next NONSENSE`, which the strict handler takes when
+// the next round ends the game.
 func (r *randomRun) checkStrictReading(text string) []problem {
 	strict, _ := game.ParseCommand(text)
 	before := tableJSON(r.svc.GetState())
@@ -50,7 +50,7 @@ func (r *randomRun) checkStrictReading(text string) []problem {
 	if strict == nil || strict.Type == game.CmdInvalid || reflect.DeepEqual(strict, read) {
 		return nil
 	}
-	if refusal != nil && (strings.HasPrefix(refusal.Message, "Is ") || strings.HasPrefix(refusal.Message, "Name the round")) {
+	if refusal != nil && strings.HasPrefix(refusal.Message, "Name the round") {
 		return nil
 	}
 	data, err := json.Marshal(r.svc.GetState())
@@ -116,12 +116,17 @@ func slipsOf(st *game.State, words []string, cmd *game.Command) []string {
 				tail = " from the IPO"
 			}
 		}
-		return []string{
+		slips := []string{
 			line(who, verb, count, company) + amount + tail,
 			line(who, verb+"s", count, "shares of", glued) + tail,
 			line(who, verb+"s"+count, company) + amount + tail,
 			line(strings.ToLower(who), verb, count+"x", strings.ToLower(company)) + amount + tail,
 		}
+		if count == "1" && price > 0 {
+			// A number after the company is the price: `ALICE buys PRR 2`.
+			slips = append(slips, line(who, verb, company, strconv.Itoa(price))+tail)
+		}
+		return slips
 	case game.CmdBuyPrivate:
 		if len(words) < 3 || !strings.EqualFold(words[1], "buy") || sharesName(words[2]) || params.str("company") == "" || st.Players[strings.ToUpper(words[0])] == nil {
 			return nil

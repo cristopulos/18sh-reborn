@@ -256,10 +256,17 @@ test('offers 18USA tiles by phase and around Norfolk', async ({ page }) => {
   }
 
   // 18USA: green from phase 3, brown from phase 5, and brown normal cities
-  // use the tile with the most exits that fits.
+  // use the tile with the most exits that fits. Phase 3 can start at the end
+  // of the 2nd OR without a 3-train on the map, so an unset or 2/2+ newest
+  // train still offers the green upgrade.
   const yellowCity = { C17: { tile: '57', rot: 0 } };
-  expect(Object.keys(offer('C17', '2', yellowCity))).not.toContain('14');
-  expect(offer('C17', '3', yellowCity)).toHaveProperty('14');
+  for (const newest of ['', '2', '2+', '3']) {
+    expect(offer('C17', newest, yellowCity)).toHaveProperty('14');
+  }
+  const yellowTrack = { B10: { tile: '9', rot: 1 } };
+  for (const newest of ['', '2', '2+']) {
+    expect(Object.keys(offer('B10', newest, yellowTrack))).toContain('82');
+  }
   const greenCity = { C17: { tile: '14', rot: 0 } };
   expect(offer('C17', '4', greenCity)).not.toHaveProperty('63');
   expect(Object.keys(offer('C17', '5', greenCity))).toEqual(['63']);

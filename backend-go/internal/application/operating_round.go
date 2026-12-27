@@ -97,7 +97,7 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 	gs.state.AdvanceActiveCompany()
 	// 1862 7.11: a company has a train at the end of its operating turn.
 	if gs.is1862() && gs.state.Round == game.RoundOR && comp.Trainless {
-		effects = append(effects, fmt.Sprintf("%s is marked as having no train — type `%s trainless` if it has one now", company, company))
+		effects = append(effects, fmt.Sprintf("%s is marked as having no train — it clears when the company earns revenue above 0, or type `%s trainless` if it has one now", company, company))
 	}
 	// 1849 13: a company that reached 377 at any time ends the game when it
 	// finishes operating, even if its price has fallen back since.
@@ -130,7 +130,7 @@ func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) [
 	if comp == nil || !gs.rules().Market.DoneWithholds || comp.Par <= 0 || !comp.Floated {
 		return nil
 	}
-	if !gs.is1849() && !gs.is1862() && gs.state.Round != game.RoundOR {
+	if gs.state.Round != game.RoundOR {
 		return nil // `done` outside an operating round ends no turn
 	}
 	if gs.revenueDecided(company) {

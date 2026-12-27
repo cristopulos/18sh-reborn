@@ -1078,6 +1078,11 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		}
 
 		if strings.HasPrefix(part, "@") {
+			if priced {
+				p.reject(part, "is not a price or source")
+				idx++
+				continue
+			}
 			price, priced = p.num(strings.TrimPrefix(part, "@")), true
 			idx++
 			continue
