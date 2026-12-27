@@ -9,7 +9,7 @@ several variants a board map that can be edited from a phone.
 |--------|----------------|----------------|
 | Terminal app (TUI) | `./start.sh` | The only place the game is entered. It also runs the WebSocket server and serves the web pages. |
 | Web dashboard | `http://localhost:8080/?game=<name>` | Read-only view of players, companies, stock market and history. |
-| Map page | `http://localhost:8080/map?game=<name>` | Board tracking for 1889 Shikkoku, 18USA, 1830, 1846, 1849 and 1862. Editable, and kept apart from the game. |
+| Map page | `http://localhost:8080/map?game=<name>` | Board tracking for 1889 Shikkoku, 18USA, 1830, 1846, 1849, 1860 and 1862. Editable, and kept apart from the game. |
 
 ## Quick start
 
@@ -699,9 +699,9 @@ final scores.
 
 The page reconnects by itself when the connection drops, and it is laid out for
 phones as well as desktop screens. For 1889 Shikkoku, 18USA, 1830, 1846,
-1849 and 1862 the dashboard has a **Map** link that opens the map page.
+1849, 1860 and 1862 the dashboard has a **Map** link that opens the map page.
 
-## Map page (1889, 18USA, 1830, 1846, 1849 and 1862)
+## Map page (1889, 18USA, 1830, 1846, 1849, 1860 and 1862)
 
 The **Map** link on the dashboard of any of these games opens
 `/map?game=<name>`, a copy of the board to keep up to date while you play on the
@@ -808,6 +808,41 @@ the TUI's `undo`.
 - Once a 12H is newest the **Messina earthquake** button resets Messina to its
   printed tile and clears its stations. It is not automatic.
 
+### 1860
+
+- The map is the larger, newer one. For the original smaller map leave A5, A7
+  and E11 empty and do not use one #770 and one #776; the closed border between
+  Norton Green and Yarmouth does not matter then.
+- Large circles are large stations, dark dots are small stations and gray dots
+  with a £ are halts. Track never crosses a red border. The page offers a tile when it
+  fits the hex and the newest train allows its colour. It does not check that a
+  train of the company reaches an upgrade, the limits per turn (two yellow tiles
+  without a large station, or one tile, or one upgrade), the 60 for difficult
+  terrain, or the price and number of new bases (0, 40, then 100; one per
+  operating round).
+- **Best routes** looks for the most revenue and subsidy together, and on a tie
+  for more revenue. A 3+2 calls at three large or small stations and at two more
+  small stations or halts; what the first number leaves over also serves small
+  stations and halts. A route starts and ends at a station, never at a halt, and
+  calls at every large station it passes. Small stations and halts may be left
+  out: the panel lists them as "passes". One train may pass one city full of
+  other companies' stations.
+- Routes of one company use no track twice and hang together: one of them
+  includes the home base and each other one meets the rest at a station or halt.
+- **Revenue** and **Subsidy** are shown apart. Every halt visited pays a subsidy
+  of 10, which goes to the company's treasury whatever is paid out.
+- Ryde Pier is worth 20 from the first green tiles and 40 from the first russet
+  ones (3+2 and 5+3).
+- **Insolvent, lease** is for a company without a train. The leased train earns
+  40 plus 20 for each station or halt, up to its first number, and never changes
+  the newest train.
+- **Stage of the game** appears with the first 9+5. Set it to the Southern
+  Railway and later to British Rail: no more tiles are offered and halts stop
+  counting. Under British Rail a train calls at its first number of stations
+  only. Closing the two lowest companies is entered in the TUI.
+- Not covered: the variants with re-used hexes, destinations, the first edition's
+  train rule and no train limit.
+
 ### 1862
 
 - Yellow town tiles and the hidden green and brown town versions (`16_1a`,
@@ -884,7 +919,7 @@ view the game and edit the map.
 │   │   ├── domain/
 │   │   │   ├── entity/      Player, Company, Share
 │   │   │   ├── game/        State, parser, commands, rules profiles, colours
-│   │   │   └── board/       Map data, tiles and best routes (six games)
+│   │   │   └── board/       Map data, tiles and best routes (seven games)
 │   │   ├── infrastructure/  Persistence, WebSocket hub, HTTP server, logger
 │   │   ├── testutil/        Test helpers
 │   │   └── ui/tui/          Terminal UI (tview)
@@ -996,7 +1031,7 @@ connection follows the game that is open in the TUI.
   London rail link switch. Private purchase phase windows (1846 I–II, 1830 and 1889
   3–4) are not tracked: only prices and ownership rules are checked.
 - The 1830 private auction and the 1846 private draft are played at the table.
-- 1889 Shikkoku, 18USA, 1830, 1846, 1849 and 1862 have a map page.
+- 1889 Shikkoku, 18USA, 1830, 1846, 1849, 1860 and 1862 have a map page.
 - The 18USA station-token exceptions (the 8-token skip and 7-token half-price
   cases) are not modelled; correct them by hand.
 - The best-routes search stops after five seconds and says so when a better
@@ -1013,6 +1048,6 @@ MIT, see [LICENSE](LICENSE).
 ## Credits
 
 Inspired by [18SH](https://github.com/msaari/18sh) by Mikko Saari. The 1889 and
-18USA map data and the maps for 1830, 1846, 1849 and 1862 are transcribed from
-the MIT-licensed [18xx.games](https://github.com/tobymao/18xx) engine; its
+18USA map data and the maps for 1830, 1846, 1849, 1860 and 1862 are transcribed
+from the MIT-licensed [18xx.games](https://github.com/tobymao/18xx) engine; its
 licence is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

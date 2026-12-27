@@ -166,6 +166,12 @@ export function bonusesOf(def: MapDef, board: Board, hex: MapHex): Bonus[] {
 export function stopPoints(tile: Tile, pointy = false): { x: number; y: number }[] {
   const stops = stopsOf(tile);
   if (stops.length <= 1) return [{ x: 0, y: 0 }];
+  if (stops.length === 3 && tile.joins?.length === 2) {
+    // Cowes (1860): city, town and halt in one line, the halt towards its edge.
+    const to = edgePoint(stops[2].edges?.[0] ?? 0, pointy);
+    const step = 21 / Math.hypot(to.x, to.y);
+    return [-1, 0, 1].map((n) => ({ x: to.x * step * n, y: to.y * step * n }));
+  }
   if (stops.length === 4) {
     return [
       { x: -11, y: -10 }, { x: 11, y: -10 },
@@ -210,9 +216,19 @@ export function edgeStop(tile: Tile, edge: number): number {
   return stopsOf(tile).findIndex((s) => (s.edges ?? []).includes(edge));
 }
 
+/** Large stations of a tile, and its villages: small stations and halts (1860). */
+function stations1860(tile: Tile): [number, number] {
+  const kinds = stopsOf(tile).map((s) => s.kind);
+  return [kinds.filter((k) => k === 'city').length, kinds.filter((k) => k === 'town' || k === 'halt').length];
+}
+
 /** Whether the tile can go on a hex at all. */
-function canGoOn(tile: Tile, hex: MapHex): boolean {
+function canGoOn(def: MapDef, tile: Tile, hex: MapHex): boolean {
   if (hex.tile.color === 'gray' || hex.tile.color === 'red' || hex.tile.color === 'blue') return false;
+  if (def.upgradeMode === '1860') {
+    if (tile.label || hex.tile.label) return tile.label === hex.tile.label;
+    return stations1860(tile).join() === stations1860(hex.tile).join();
+  }
   if (tile.hex && tile.hex !== hex.coord) return false;
   if (tile.fits) return hex.tile.color === 'white' && (tile.fits === 'any' || hex.tile.kind === 'city');
   return (tile.kind ?? '') === (hex.tile.kind ?? '');
@@ -220,6 +236,7 @@ function canGoOn(tile: Tile, hex: MapHex): boolean {
 
 /** Colours that may be laid over `from`. From phase 5, 18USA cities start green and plain track may skip colours. */
 function nextColors(def: MapDef, board: Board, from: Tile): string[] {
+  if (board.era) return []; // the Southern Railway lays no more track (1860)
   const newest = def.trains.find((t) => t.name === board.newest) ?? def.trains[0];
   if (newest?.colors?.length) {
     const next = nextColor[from.color];
@@ -346,7 +363,7 @@ export function candidates(
       return (have.get(base) ?? []).some((ng) => gaugeFits(g, ng));
     });
     if (!ok) return false;
-    if (from.label) return true;
+    if (from.label || def.upgradeMode === '1860') return true; // 1860: canGoOn counts the stations
     const toStops = stopsOf(tile);
     for (const kind of ['city', 'town']) {
       if (fromStops.filter((s) => (s.kind ?? '') === kind).length !== toStops.filter((s) => (s.kind ?? '') === kind).length) return false;
@@ -371,7 +388,7 @@ export function candidates(
 
   const result: (Candidate & { score: number })[] = [];
   for (const tile of def.tiles) {
-    if (!canGoOn(tile, hex)) continue;
+    if (!canGoOn(def, tile, hex)) continue;
     const adding = is1862 && addingTown1862(from, tile);
     if (!all) {
       if (is1862) {
@@ -384,7 +401,7 @@ export function candidates(
     }
     const seen = new Set<string>();
     const fits: { rot: number; score: number }[] = [];
-    for (let rot = 0; rot < 6; rot++) {
+    for (let rot = 0; rot < (tile.fixed && !all ? 1 : 6); rot++) {
       const turned = rotate(tile, rot);
       const track = segments(turned);
       if (seen.has(track.join())) continue; // looks the same as an earlier rotation
@@ -429,6 +446,11 @@ export const routeColors = ['#e6007e', '#0057ff', '#ff6a00', '#7a1fd1', '#00a3a3
 
 /** Route track on one hex as an SVG path; it stops short of the stop's circle. */
 export function segmentPath(from: number, to: number, tile: Tile, pointy = false): string {
+  if (from <= -10 && to <= -10) {
+    const a = stopPoint(tile, -10 - from, pointy);
+    const b = stopPoint(tile, -10 - to, pointy);
+    return `M${a.x} ${a.y}L${b.x} ${b.y}`;
+  }
   if (from >= 0 && to >= 0) {
     const a = edgePoint(from, pointy);
     const b = edgePoint(to, pointy);

@@ -321,7 +321,7 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if unsupported}
-    <p class="note">This game has no map yet. 1889, 18USA, 1830, 1846, 1849 and 1862 have maps.</p>
+    <p class="note">This game has no map yet. 1889, 18USA, 1830, 1846, 1849, 1860 and 1862 have maps.</p>
   {:else if def && board}
     <div class="map">
       <svg viewBox={view} style={`min-width:${Math.round(Number(view.split(' ')[2]) * 0.77)}px`} role="group" aria-label="Map">
@@ -339,7 +339,7 @@
             data-tile={placed ? `${placed.tile}/${placed.rot}` : ''}
             onclick={() => openHex(hex)}
           >
-            <TileArt {tile} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} stations={stopsOf(tile).map((_, i) => stations(hex.coord, tile, i))} />
+            <TileArt {tile} pointy={def.pointy} step={def.jointRoutes || def.haltRoutes ? valueStep : undefined} stations={stopsOf(tile).map((_, i) => stations(hex.coord, tile, i))} />
             {#if ew > 0}
               <text class="ew" x={def.pointy ? 27 : 32} y={def.pointy ? -14 : 5}>+{ew}</text>
             {/if}
@@ -435,7 +435,7 @@
               onclick={() => lay({ tile: choice.tile.id!, rot: isLying ? nextRotation(choice, rot) : rot })}
             >
               <svg viewBox={`${-SIDE - 2} ${-SIDE - 2} ${2 * SIDE + 4} ${2 * SIDE + 4}`}>
-                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} />
+                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} step={def.jointRoutes || def.haltRoutes ? valueStep : undefined} />
               </svg>
               <small>
                 {#if hiddenTile}

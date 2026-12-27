@@ -42,6 +42,11 @@ type Board struct {
 	// Homes holds the 1846 home cities that do not follow their company's
 	// float: HomeStation, HomeRemoved or HomeFree. It is worked out from the game.
 	Homes map[string]string `json:"homes,omitempty"`
+	// Era is the later stage of the game reached, one of Def.Eras; "" before.
+	Era string `json:"era,omitempty"`
+	// Leases holds the train an insolvent 1860 company leases. It is not a
+	// purchase: it neither rusts other trains nor changes the phase.
+	Leases map[string]string `json:"leases,omitempty"`
 }
 
 // New returns an empty board.
@@ -88,6 +93,8 @@ func For(variant string) *Def {
 		return m1846
 	case "1849":
 		return m1849
+	case "1860":
+		return m1860
 	case "1862":
 		return m1862
 	}
@@ -98,7 +105,8 @@ func For(variant string) *Def {
 // printed hex), "token" or "train" (On adds, otherwise removes), "newest" (the
 // latest Train bought), "value" (a red area's Value), "bonus" (a Value of "10",
 // "20" or "10/20", for one Company or all), "power" (a private company as
-// Value) or "turn". A Turn sent along is marked as given.
+// Value), "era" (one of Def.Eras as Value, or ""), "lease" (the Train a company
+// leases, or none) or "turn". A Turn sent along is marked as given.
 type Edit struct {
 	Op      string `json:"op"` // includes "quake": reset QuakeHex to its printed tile and clear its stations
 	Hex     string `json:"hex"`
@@ -143,7 +151,11 @@ func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 		if hex.Tile.Color == "gray" || hex.Tile.Color == "red" || hex.Tile.Color == "blue" {
 			return fmt.Errorf("%s cannot hold a tile", e.Hex)
 		}
-		if !tile.fits(hex) {
+		fits := tile.fits(hex)
+		if def.UpgradeMode == "1860" {
+			fits = tile.fits1860(hex)
+		}
+		if !fits {
 			return fmt.Errorf("tile %s does not fit %s", e.Tile, e.Hex)
 		}
 		b.Tiles[e.Hex] = Placed{Tile: e.Tile, Rot: e.Rot}
@@ -175,6 +187,15 @@ func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 		}
 	case "train":
 		if err := b.setTrain(def, e.Company, e.Train, e.On); err != nil {
+			return err
+		}
+	case "era":
+		if e.Value != "" && !slices.Contains(def.Eras, e.Value) {
+			return fmt.Errorf("no era %q in this game", e.Value)
+		}
+		b.Era = e.Value
+	case "lease":
+		if err := b.setLease(def, e.Company, e.Train, e.On); err != nil {
 			return err
 		}
 	case "newest":

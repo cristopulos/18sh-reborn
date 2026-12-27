@@ -14,6 +14,12 @@ type Train struct {
 	// Letter is the 1862 train letter A-H (its phase and rust group).
 	Letter string `json:"letter,omitempty"`
 	Stops  int    `json:"stops,omitempty"` // 0: no limit
+	// Small is the second number of an 1860 train: small stations and halts it
+	// may call at besides the Stops large stations.
+	Small int `json:"small,omitempty"`
+	// Limit is the most trains a company may have when this train is newest;
+	// 0 uses Def.MaxTrains.
+	Limit int `json:"limit,omitempty"`
 	// Visit and Pay describe an a/b train: it visits up to Visit stops and is
 	// paid for the best Pay of them (one of them must hold its station).
 	Visit int `json:"visit,omitempty"`
@@ -114,6 +120,9 @@ func (b *Board) setTrain(def *Def, company, name string, on bool) error {
 	if def.MaxTrains > 0 {
 		limit = def.MaxTrains
 	}
+	if most := def.Trains[b.newest(def)].Limit; most > 0 {
+		limit = most
+	}
 	running := b.Running(def, company)
 	if len(running) >= limit {
 		return fmt.Errorf("%s has too many trains", company)
@@ -150,6 +159,7 @@ func (b *Board) setTrain(def *Def, company, name string, on bool) error {
 		}
 	}
 	b.Trains[company] = append(b.Trains[company], name)
+	delete(b.Leases, company)
 	if i > b.newest(def) && !def.Trains[i].Car {
 		b.Newest = name
 	}

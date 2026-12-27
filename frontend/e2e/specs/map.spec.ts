@@ -517,3 +517,59 @@ test('plays 1862 with joint routes, subsidy, London link and hidden towns', asyn
   await page.setViewportSize({ width: 390, height: 800 });
   await page.screenshot({ path: '/tmp/opencode/ux/maps/1862-390x800.png' });
 });
+
+test('plays 1860 with halts, subsidy, leased trains and the later stages', async ({ page }) => {
+  createTestGame('map1860', {
+    gameVariant: '1860', currency: '£', round: 'OR', roundNumber: 1, orNumber: 1,
+    companies: { 'C&N': company('C&N'), IOW: company('IOW') },
+    orQueue: ['C&N', 'IOW'], activeCompany: 'C&N',
+  } as never);
+  await page.goto('/map?game=map1860&host=localhost&port=9998');
+
+  // C&N: Cowes with a small station and a halt, the halt at Cement Mills, Newport.
+  await layTurned(page, 'F2 Cowes', '787', 0);
+  await layTurned(page, 'F4 Cement Mills', '742', 3);
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  const panel = page.getByLabel('Best routes', { exact: true });
+  const total = page.getByTestId('total');
+  await panel.getByRole('button', { name: 'C&N', exact: true }).click();
+  await panel.getByRole('button', { name: 'Add 2+1-train' }).click();
+  await expect(total).toContainText(/Total \D60/);
+  await expect(total).toContainText(/Revenue \D60 · Subsidy \D0/);
+  await expect(panel).toContainText('passes Cowes, Cement Mills');
+  await panel.getByRole('button', { name: 'Remove 2+1-train' }).click();
+  await panel.getByRole('button', { name: 'Add 3+2-train' }).click();
+  await expect(total).toContainText(/Total \D80/);
+  await expect(total).toContainText(/Revenue \D60 · Subsidy \D20/);
+  await expect(page.getByTestId('route')).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Close' }).click();
+
+  // IOW: Ryde Pier, Ryde Esplanade and Ryde, first with a leased train:
+  // 40 and 20 for each station. The green tile follows the 3+2.
+  await layTurned(page, 'J4 Ryde', '5', 1);
+  await layTurned(page, 'I3 Ryde Esp', '758', 0);
+  await page.getByRole('button', { name: 'Best routes' }).click();
+  await panel.getByRole('button', { name: 'IOW', exact: true }).click();
+  await panel.getByRole('button', { name: 'Lease 3+2-train' }).click();
+  await expect(total).toContainText(/Total \D100/);
+  await expect(panel).toContainText('Leased train: the company keeps this revenue');
+  await panel.getByRole('button', { name: 'Add 3+2-train' }).click();
+  await expect(total).toContainText(/Total \D90/);
+  await expect(panel).not.toContainText('Leased train');
+  await expect(panel.getByRole('button', { name: 'Lease 3+2-train' })).toHaveCount(0);
+  await expect(panel).toContainText('Ryde Pier – Ryde Esp – Ryde');
+
+  // Halts no longer count once the Southern Railway runs the trains.
+  await panel.getByRole('button', { name: 'C&N', exact: true }).click();
+  await expect(panel.getByLabel('Stage of the game:')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Add 9+5-train' }).click();
+  await expect(total).toContainText(/Revenue \D60 · Subsidy \D20/);
+  await panel.getByLabel('Stage of the game:').selectOption('southern');
+  await expect(total).toContainText(/Total \D60/);
+  await expect(total).toContainText(/Revenue \D60 · Subsidy \D0/);
+
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1860-1500x1250.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1860-390x800.png' });
+});

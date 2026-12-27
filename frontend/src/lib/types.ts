@@ -312,7 +312,7 @@ export interface MapTurn {
 }
 
 export interface TileStop {
-  kind?: 'city' | 'town' | 'offboard';
+  kind?: 'city' | 'town' | 'halt' | 'offboard';
   revenue?: string;
   slots?: number;
   edges?: number[];
@@ -328,7 +328,7 @@ export interface Tile {
   id?: string;
   color: string;
   count?: number;
-  kind?: 'city' | 'town' | 'offboard';
+  kind?: 'city' | 'town' | 'halt' | 'offboard';
   revenue?: string;
   slots?: number;
   label?: string;
@@ -342,6 +342,10 @@ export interface Tile {
   group?: string;
   /** Further stops on the same tile (OO, New York, double towns, Chicago). */
   more?: TileStop[];
+  /** Pairs of stops joined by track inside the tile (1860). */
+  joins?: [number, number][];
+  /** May only be laid unturned (1860). */
+  fixed?: boolean;
   /** Only for this hex, where it replaces the ordinary tiles. */
   hex?: string;
   /** Special tile: 'city' replaces a city, 'any' goes on any empty space. */
@@ -413,9 +417,13 @@ export interface MapDef {
   limitedGroups?: Record<string, number>;
   /** 1862's joint solver: routes may share track and stops, local routes earn a subsidy. */
   jointRoutes?: boolean;
+  /** 1860's solver: large stations, small stations and halts; halts earn a subsidy, trains can be leased. */
+  haltRoutes?: boolean;
+  /** Later stages of the game that change how trains run (1860). */
+  eras?: ('southern' | 'british')[];
   /** Offboard group that needs the London rail link power (1862). */
   londonGroup?: string;
-  /** Map-specific tile upgrade rules ("1862"). */
+  /** Map-specific tile rules ("1860" or "1862"). */
   upgradeMode?: string;
   /** Cities whose label may change on upgrade at one hex (1862). */
   labelChanges?: { hex: string; from: string; to: string }[];
@@ -427,6 +435,10 @@ export interface MapDef {
 export interface Train {
   name: string;
   stops?: number;
+  /** Small stations and halts an 1860 train may call at besides `stops` large ones. */
+  small?: number;
+  /** Most trains a company may have when this train is newest. */
+  limit?: number;
   visit?: number;
   pay?: number;
   distance?: number;
@@ -474,6 +486,10 @@ export interface Board {
   homeStops?: Record<string, number>;
   /** 1846 home cities that do not follow the company's float; 'removed' is a face-down token. */
   homes?: Record<string, 'station' | 'removed' | 'free'>;
+  /** Later stage of the game reached, one of the map's eras. */
+  era?: 'southern' | 'british';
+  /** Insolvent company → the train it leases (1860). */
+  leases?: Record<string, string>;
 }
 
 /** A token that adds to every train through its hex, or only to one company's. */
@@ -482,7 +498,7 @@ export interface Bonus {
   company?: string;
 }
 
-/** One train's run. `from` and `to` are edges, or -1 for the hex's stop. */
+/** One train's run. `from` and `to` are edges, -1 for the hex's stop, or -10 - n for its stop n when joined to another one. */
 export interface Route {
   train: string;
   value: number;
@@ -495,17 +511,21 @@ export interface Route {
   extra?: boolean;
   /** Earned the 1846 Mail Contract. */
   mail?: boolean;
-  /** 1862 local route subsidy, paid to the treasury. */
+  /** 1862 local route or 1860 halt subsidy, paid to the treasury. */
   subsidy?: number;
+  /** Small stations and halts passed without calling (1860). */
+  passed?: string[];
 }
 
 export interface Routes {
   company: string;
   total: number;
-  /** 1862 dividend revenue (total minus subsidy). */
+  /** 1860 and 1862 dividend revenue (total minus subsidy). */
   revenue?: number;
-  /** 1862 local subsidy paid to the treasury. */
+  /** 1860 halt or 1862 local subsidy paid to the treasury. */
   subsidy?: number;
+  /** Run with a leased train: the company keeps the revenue (1860). */
+  leased?: boolean;
   /** False when time ran out before the best combination was certain. */
   proven: boolean;
   routes: Route[];
@@ -526,7 +546,7 @@ export interface JoinInfo {
 }
 
 export interface MapEdit {
-  op: 'tile' | 'token' | 'train' | 'newest' | 'value' | 'bonus' | 'power' | 'turn' | 'quake';
+  op: 'tile' | 'token' | 'train' | 'newest' | 'value' | 'bonus' | 'power' | 'turn' | 'quake' | 'era' | 'lease';
   value?: string;
   /** Station in the hex's second city. */
   second?: boolean;

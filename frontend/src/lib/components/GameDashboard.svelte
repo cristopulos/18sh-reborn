@@ -97,7 +97,7 @@
 
   // '' when the variant has no map.
   let shownMapHref = $derived(
-    ['1889 Shikkoku', '18USA', '1830', '1846', '1849', '1862'].includes($gameState?.rulesProfile?.variant ?? '')
+    ['1889 Shikkoku', '18USA', '1830', '1846', '1849', '1860', '1862'].includes($gameState?.rulesProfile?.variant ?? '')
       ? mapHref
       : ''
   );
