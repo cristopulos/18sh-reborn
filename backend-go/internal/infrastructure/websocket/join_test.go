@@ -17,18 +17,17 @@ func TestJoinLink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	link := func(name, variant, suffix string) {
+	// The dashboard asks who you are, also while the game is open in the TUI.
+	link := func() {
 		t.Helper()
-		info, err := hub.Join(name, variant)
-		if err != nil || !strings.HasSuffix(info.URL, suffix) || len(info.QR) < 21 {
-			t.Errorf("got %+v, %v; want a link ending in %s", info, err, suffix)
+		info, err := hub.Join("my game")
+		if err != nil || !strings.HasSuffix(info.URL, ":8080/?game=my+game") || len(info.QR) < 21 {
+			t.Errorf("got %+v, %v; want a link to the dashboard", info, err)
 		}
 	}
-	link("my game", "1889 Shikkoku", ":8080/map?game=my+game")
-	link("my game", "1846", ":8080/map?game=my+game")
-	link("my game", "18Mex", ":8080/?game=my+game")
+	link()
 	hub.BroadcastState("my game", state)
-	link("my game", "1889 Shikkoku", ":8080/map")
+	link()
 
 	conn := dial("my+game")
 	send(t, conn, `{"type":"join"}`)

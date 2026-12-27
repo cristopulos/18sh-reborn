@@ -57,11 +57,11 @@
   }
 
   .rules-kicker {
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.4px;
     text-transform: uppercase;
-    color: #95a5a6;
+    color: #65747c;
   }
 
   .rules-features {
@@ -72,7 +72,7 @@
   }
 
   .feature-pill {
-    font-size: 0.64rem;
+    font-size: max(0.64rem, var(--type-floor, 0px));
     font-weight: 700;
     color: #1d5c8a;
     background: rgba(52, 152, 219, 0.12);
@@ -89,9 +89,9 @@
   }
 
   .rules-plain {
-    font-size: 0.64rem;
+    font-size: max(0.64rem, var(--type-floor, 0px));
     font-weight: 600;
-    color: #7f8c8d;
+    color: #65747c;
   }
 
   .rule-facts {
@@ -103,7 +103,7 @@
   }
 
   .rule-fact {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     font-weight: 600;
     color: #5f6b70;
     background: #f6f8f9;

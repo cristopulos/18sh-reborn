@@ -32,6 +32,13 @@ body {
   --font-size-2xl: 2.25rem;
 }
 
+/* Seen from the sofa: nothing on the dashboard is printed smaller than this. */
+@media (min-width: 1700px) and (min-height: 900px) {
+  :root:not(.font-size-small) {
+    --type-floor: 14px;
+  }
+}
+
 /* Small font size mode - more info on screen */
 :root.font-size-small {
   --font-size-xs: 0.625rem;

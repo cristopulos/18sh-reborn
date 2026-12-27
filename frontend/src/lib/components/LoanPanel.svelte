@@ -96,7 +96,7 @@
 
   .loan-head h3 {
     margin: 0;
-    font-size: 0.7rem;
+    font-size: max(0.7rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.2px;
     text-transform: uppercase;
@@ -128,7 +128,7 @@
   }
 
   .loan-rate-caption {
-    font-size: 0.62rem;
+    font-size: max(0.62rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1px;
     text-transform: uppercase;
@@ -180,7 +180,7 @@
     font-variant-numeric: tabular-nums;
     line-height: 1;
     background: #eef1f3;
-    color: #8798a0;
+    color: #65747c;
   }
 
   .bracket-rate {
@@ -189,7 +189,7 @@
   }
 
   .bracket-count {
-    font-size: 0.78rem;
+    font-size: max(0.78rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.2px;
   }
@@ -213,7 +213,7 @@
   }
 
   .loan-bracket.is-active .bracket-count {
-    font-size: 0.82rem;
+    font-size: max(0.82rem, var(--type-floor, 0px));
     font-weight: 900;
   }
 
@@ -233,11 +233,11 @@
     display: flex;
     justify-content: space-between;
     gap: 0.5rem;
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.8px;
     text-transform: uppercase;
-    color: #8798a0;
+    color: #65747c;
     flex-shrink: 0;
   }
 
@@ -255,7 +255,7 @@
     min-width: 0;
     padding: 0.18rem 0.3rem;
     border-radius: 4px;
-    font-size: 0.85rem;
+    font-size: max(0.85rem, var(--type-floor, 0px));
   }
 
   .ledger-row:nth-child(odd) {
@@ -277,9 +277,9 @@
   }
 
   .ledger-loans {
-    font-size: 0.72rem;
+    font-size: max(0.72rem, var(--type-floor, 0px));
     font-weight: 700;
-    color: #95a5a6;
+    color: #65747c;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -299,7 +299,7 @@
   }
 
   .ledger-suffix {
-    font-size: 0.55rem;
+    font-size: max(0.55rem, var(--type-floor, 0px));
     font-weight: 700;
     letter-spacing: 0.3px;
     text-transform: uppercase;
@@ -412,16 +412,16 @@
     }
 
     .ledger-row {
-      font-size: 0.76rem;
+      font-size: max(0.76rem, var(--type-floor, 0px));
       padding: 0.06rem 0.26rem;
     }
 
     .ledger-name {
-      font-size: 0.8rem;
+      font-size: max(0.8rem, var(--type-floor, 0px));
     }
 
     .ledger-amount {
-      font-size: 0.84rem;
+      font-size: max(0.84rem, var(--type-floor, 0px));
     }
   }
 

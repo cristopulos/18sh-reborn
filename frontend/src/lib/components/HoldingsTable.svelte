@@ -1,6 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
-  import { hexToRgbaBackground, resolveCompanyColors } from '../companyColors';
+  import { companyStyle, hexToRgbaBackground, playerInk, resolveCompanyColors } from '../companyColors';
   import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
   /**
@@ -53,7 +53,7 @@
           <td class="col-name">
             <div class="pname-cell">
               <span class="pdot" style="background-color: {color};"></span>
-              <span class="pname" style="color: {color};" title={summary.name}>{summary.name}</span>
+              <span class="pname" style="color: {playerInk(color)};" title={summary.name}>{summary.name}</span>
             </div>
           </td>
           <td class="col-holdings">
@@ -71,7 +71,7 @@
                   <span
                     class="holding-chip"
                     class:is-president={presides}
-                    style="background-color: {cc.background}; color: {cc.text};"
+                    style={companyStyle(cc)}
                     title="{holding.company}: {holding.count} shares · {holding.percentage.toFixed(0)}% of the company · {currency}{holding.value.toLocaleString()}{presides ? ` — President of ${holding.company}` : ''}"
                   >
                     {#if presides}
@@ -117,7 +117,7 @@
 
   .holdings-head h3 {
     margin: 0;
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.2px;
     text-transform: uppercase;
@@ -125,8 +125,8 @@
   }
 
   .holdings-hint {
-    font-size: 0.6rem;
-    color: #a7b3b9;
+    font-size: max(0.6rem, var(--type-floor, 0px));
+    color: #65747c;
     white-space: nowrap;
   }
 
@@ -139,11 +139,11 @@
 
   th {
     text-align: left;
-    font-size: 0.62rem;
+    font-size: max(0.62rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.5px;
     text-transform: uppercase;
-    color: #7f8c8d;
+    color: #65747c;
     padding: 0.15rem 0.3rem;
     border-bottom: 1px solid #e6eaed;
     white-space: nowrap;
@@ -194,7 +194,7 @@
 
   .pname {
     font-weight: 700;
-    font-size: 0.82rem;
+    font-size: max(0.82rem, var(--type-floor, 0px));
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -214,13 +214,13 @@
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
-    padding: 0.05rem 0.32rem;
+    padding: 0.05rem 0.32rem 0.05rem calc(0.32rem + var(--band, 0px));
     border-radius: 999px;
     /* Background + text come inline from the company's colors (same palette
        as the company cards), so each chip is distinguishable at wall distance. */
     border: 1px solid rgba(0, 0, 0, 0.18);
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.7rem;
+    font-size: max(0.7rem, var(--type-floor, 0px));
     line-height: 1.3;
   }
 
@@ -241,7 +241,7 @@
     border-radius: 3px;
     background: #edc23f;
     color: #402f04;
-    font-size: 0.55rem;
+    font-size: max(0.55rem, var(--type-floor, 0px));
     font-weight: 900;
     line-height: 1;
     flex: 0 0 auto;
@@ -269,7 +269,7 @@
   .none {
     color: #b6c0c5;
     font-style: italic;
-    font-size: 0.78rem;
+    font-size: max(0.78rem, var(--type-floor, 0px));
   }
 
   /* ── tight portfolio (a player holds five or more companies) ───────────── */
@@ -292,14 +292,14 @@
 
   .holdings-block[data-density='tight'] .holding-chip {
     gap: 0.16rem;
-    padding: 0.03rem 0.27rem;
-    font-size: 0.66rem;
+    padding: 0.03rem 0.27rem 0.03rem calc(0.27rem + var(--band, 0px));
+    font-size: max(0.66rem, var(--type-floor, 0px));
     line-height: 1.25;
   }
 
   .holdings-block[data-density='tight'] .p-badge {
     width: 0.78rem;
     height: 0.78rem;
-    font-size: 0.5rem;
+    font-size: max(0.5rem, var(--type-floor, 0px));
   }
 </style>

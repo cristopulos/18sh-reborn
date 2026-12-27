@@ -1,6 +1,6 @@
 <script lang="ts">
   import { gameState } from '../stores';
-  import { resolveCompanyColors } from '../companyColors';
+  import { companyStyle, resolveCompanyColors } from '../companyColors';
   import { buildPlayerSummaries } from '../playerSummary';
   import { BOND, hasBond } from '../rulesProfile';
 
@@ -59,7 +59,7 @@
       company,
       $gameState?.companies?.[company]
     );
-    return `background-color: ${colors.background}; color: ${colors.text};`;
+    return companyStyle(colors);
   }
 </script>
 
@@ -502,7 +502,7 @@
   .chip {
     flex-shrink: 0;
     min-width: 3.6rem;
-    padding: 0.2rem 0.45rem;
+    padding: 0.2rem 0.45rem 0.2rem calc(0.45rem + var(--band, 0px));
     border-radius: 5px;
     font-size: 0.95rem;
     font-weight: 800;

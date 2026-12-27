@@ -1,7 +1,7 @@
 <script lang="ts">
   import { gameState, highlightTarget } from '../stores';
   import { certRuleInfo } from '../rulesProfile';
-  import { hexToRgbaBackground } from '../companyColors';
+  import { hexToRgbaBackground, playerInk } from '../companyColors';
   import { buildPlayerSummaries, formatMoney } from '../playerSummary';
 
   /**
@@ -73,7 +73,8 @@
       {#each summaries as summary (summary.name)}
         {@const player = summary.player}
         {@const bgColor = hexToRgbaBackground(player.color || '#888888')}
-        {@const textColor = player.color || '#666666'}
+        {@const dotColor = player.color || '#666666'}
+        {@const textColor = playerInk(dotColor)}
         {@const isHighlighted = highlightedPlayer === summary.name}
         {@const isBankrupt = player.bankrupt === true}
         {@const isNext = nextPlayer !== '' && nextPlayer === summary.name}
@@ -83,14 +84,14 @@
           class="player-row {isHighlighted ? 'card-flash' : ''} {isBankrupt ? 'is-bankrupt' : ''} {isNext ? 'is-next' : ''}"
           style="background-color: {bgColor};"
         >
-          <td class="col-name player-name" style="color: {textColor};"><span class="player-dot" style="background-color: {textColor};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts}<span
+          <td class="col-name player-name" style="color: {textColor};"><span class="player-dot" style="background-color: {dotColor};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts && !isBankrupt}<span
                 class="cert-badge {summary.overCertLimit ? 'is-over' : ''}"
                 title="{certTitle} — {summary.certCount} of {summary.certLimit}"
               >{summary.certCount}/{summary.certLimit}</span>{/if}{#each summary.overHolding as company}<span
                 class="cert-badge is-over"
                 title="Holds more than 60% of {company}: must sell first"
               >{company} &gt; 60%</span>{/each}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}{#if isNext}<span class="next-badge">
-              <span class="next-arrow" aria-hidden="true">▶</span>Next
+              <span class="next-arrow" aria-hidden="true">▶</span>{$gameState?.round === 'SR' ? 'Turn' : 'Next SR'}
             </span>{/if}</td>
           <td class="col-money cash-value">{formatMoney(currency, summary.cash)}</td>
           <td class="col-money total-value">{formatMoney(currency, summary.total)}</td>
@@ -138,7 +139,7 @@
   th {
     padding: 0.3rem 0.35rem;
     text-align: left;
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 800;
     color: #5a6a70;
     text-transform: uppercase;
@@ -205,7 +206,7 @@
     background: rgba(44, 62, 80, 0.09);
     color: #55636a;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     font-weight: 700;
     vertical-align: 1px;
   }
@@ -245,7 +246,7 @@
     border: 1px solid;
     border-radius: 999px;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 700;
     line-height: 1.25;
     background: rgba(255, 255, 255, 0.75);
@@ -259,7 +260,7 @@
   .short-more {
     flex-shrink: 0;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.66rem;
+    font-size: max(0.66rem, var(--type-floor, 0px));
     font-weight: 700;
     color: #b35c00;
     background: rgba(243, 156, 18, 0.16);
@@ -291,7 +292,7 @@
     background: #ffd54a;
     color: #241c00;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 900;
     letter-spacing: 0.6px;
     line-height: 1.2;
@@ -300,7 +301,7 @@
   }
 
   .next-arrow {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     line-height: 1;
   }
 
@@ -316,7 +317,7 @@
     margin-left: 0.25rem;
     vertical-align: 1px;
     font-family: inherit;
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.4px;
     text-transform: uppercase;

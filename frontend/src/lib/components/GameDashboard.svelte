@@ -11,6 +11,7 @@
   import HoldingsTable from './HoldingsTable.svelte';
   import BankPool from './BankPool.svelte';
   import LogPanel from './LogPanel.svelte';
+  import PrivatesPanel from './PrivatesPanel.svelte';
   import MarketPanel from './MarketPanel.svelte';
   import YouPanel from './YouPanel.svelte';
   import { loanInterestDue, shownLoanState } from '../loanTrack';
@@ -159,6 +160,8 @@
 
           <HoldingsTable />
 
+          <PrivatesPanel />
+
           <BankPool />
 
           {#if loanState}
@@ -184,7 +187,7 @@
       <!-- ── Zone 2: companies over the market ───────────────────────── -->
       <div class="center-column">
         {#if marketRowCount > 0}
-          <section class="zone-card market-card" class:is-tall={markedMarket} id="zone-market" aria-label="Stock market">
+          <section class="zone-card market-card" class:is-tall={markedMarket} class:is-grid={marketRowCount > 1} id="zone-market" aria-label="Stock market">
             <div class="zone-body market-body">
               <MarketPanel />
             </div>
@@ -254,7 +257,7 @@
     flex-wrap: wrap;
     gap: 0.2rem 0.3rem;
     margin-right: auto;
-    font-size: 0.74rem;
+    font-size: max(0.74rem, var(--type-floor, 0px));
     font-weight: 700;
     color: #55636a;
   }
@@ -313,7 +316,7 @@
 
   .zone-head h2 {
     margin: 0;
-    font-size: 0.82rem;
+    font-size: max(0.82rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.4px;
     text-transform: uppercase;
@@ -322,7 +325,7 @@
 
   .zone-chip {
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.7rem;
+    font-size: max(0.7rem, var(--type-floor, 0px));
     font-weight: 700;
     color: #6d7b82;
     background: #eef1f3;
@@ -353,6 +356,25 @@
     flex: 0 0 auto;
   }
 
+  /* A game with loans needs the height for the loan track: on a big screen the
+     repeated column titles and the fixed rules make way. */
+  @media (min-width: 901px) {
+    .has-loan-panel :global(.holdings-table thead),
+    .has-loan-panel :global(.rule-facts) {
+      display: none;
+    }
+  }
+
+  @media (min-width: 901px) and (max-height: 840px) {
+    .has-loan-panel :global(.players-table td) {
+      padding-block: 0.25rem;
+    }
+
+    .has-loan-panel :global(.holdings-table td) {
+      padding-block: 0.18rem;
+    }
+  }
+
   /* Zone 2: companies over market */
   .center-column {
     display: flex;
@@ -379,6 +401,11 @@
     min-height: 0;
   }
 
+  /* Eleven rows of prices need more height than eight companies do. */
+  .market-card.is-grid {
+    flex-grow: 1.35;
+  }
+
   .market-body {
     padding: 0.45rem 0.55rem 0.5rem;
   }
@@ -400,14 +427,14 @@
     margin: 0;
     font-size: 1.15rem;
     font-weight: 800;
-    color: #8798a0;
+    color: #65747c;
   }
 
   .empty-hint {
     margin: 0;
     max-width: 34ch;
-    font-size: 0.85rem;
-    color: #a7b3b9;
+    font-size: max(0.85rem, var(--type-floor, 0px));
+    color: #65747c;
   }
 
   /* Zone 3: history */
@@ -427,15 +454,15 @@
   }
 
   .turn-label {
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.4px;
     text-transform: uppercase;
-    color: #95a5a6;
+    color: #65747c;
   }
 
   .turn-list {
-    font-size: 0.72rem;
+    font-size: max(0.72rem, var(--type-floor, 0px));
     font-weight: 600;
     color: #55636a;
     white-space: nowrap;
@@ -446,7 +473,7 @@
 
   .turn-priority {
     margin-left: auto;
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 800;
     color: #8a6d12;
     background: rgba(230, 201, 106, 0.28);
@@ -478,7 +505,7 @@
 
   .loading-hint {
     font-size: 1rem;
-    color: #7f8c8d;
+    color: #65747c;
     margin: 0;
   }
 
@@ -533,6 +560,12 @@
     .market-card.is-tall {
       height: 60vh;
       min-height: 480px;
+    }
+
+    /* A board that scrolls sideways is as high as its rows. */
+    .market-card:has(:global(.is-scrolling)) {
+      height: auto;
+      min-height: 0;
     }
 
     .companies-card {

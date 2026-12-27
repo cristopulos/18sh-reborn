@@ -191,11 +191,11 @@ export interface Share {
 
 /**
  * Private-company roster entry (backend `State.Privates`). The engine records
- * ownership from the manual `buy <private>` console command; the display does
- * not render the roster, the type just mirrors the wire payload.
+ * ownership from the manual `buy <private>` console command.
  */
 export interface PrivateCompany {
   name: string;
+  fullName?: string;
   closed?: boolean;
   faceValue: number;
   revenue: number;

@@ -7,6 +7,7 @@
     showsPar,
     type CompanyCardData,
   } from '../companyCards';
+  import { companyStyle } from '../companyColors';
   import { BOND, formatMarketPrice, hasBond, marketCurrency } from '../rulesProfile';
 
   /**
@@ -58,7 +59,7 @@
   let flags = $derived(companyFlags($gameState, company));
   let bond = $derived(hasBond($gameState, company));
   let hasMeta = $derived(
-    hasPresident || secureKnown || showPar || queuePosition !== null || flags.length > 0
+    hasPresident || secureKnown || showPar || company.income > 0 || queuePosition !== null || flags.length > 0
   );
 
   let highlighted = $derived(
@@ -76,7 +77,7 @@
 
 <div
   class="company-card {highlighted ? 'card-flash' : ''} {status === 'RED' ? 'is-red' : ''} {status === 'LIQUIDATED' ? 'is-liquidated' : ''} {isActive ? 'is-active' : ''} {isDone ? 'is-done' : ''} {queuePosition !== null ? 'has-queue' : ''}"
-  style="background-color: {colors.background}; color: {colors.text};"
+  style={companyStyle(colors, 9)}
 >
   <div class="company-header" style="border-bottom-color: {colors.text}20;">
     <span class="company-title">
@@ -104,18 +105,10 @@
       {/if}
     </span>
     <span class="header-cash" style="color: {colors.text};">
-      {#if company.cash === 0 && company.income === 0}
+      {#if company.cash === 0}
         <span style="color: {colors.text};">—</span>
       {:else}
-        {#if company.cash > 0}
-          <span class="cash-value">{currency}{company.cash.toLocaleString()}</span>
-        {/if}
-        {#if company.cash > 0 && company.income > 0}
-          <span class="plus"> + </span>
-        {/if}
-        {#if company.income > 0}
-          <span class="income-value">{currency.length > 1 ? currency : ''}{company.income.toLocaleString()}{currency.length > 1 ? '' : currency}</span><span class="per-turn">/t</span>
-        {/if}
+        <span class="cash-value">{currency}{company.cash.toLocaleString()}</span>
       {/if}
     </span>
   </div>
@@ -161,6 +154,11 @@
           <span class="par-value">{parPrice(company.par ?? 0)}</span>
         </span>
       {/if}
+      {#if company.income > 0}
+        <span class="meta-chip income-chip" title="Income each operating round from private companies">
+          +{currency}{company.income.toLocaleString()}
+        </span>
+      {/if}
       {#each flags as flag (flag.key)}
         <span class="meta-chip flag-chip flag-{flag.key}" title={flag.title}>
           {shortFlags ? flag.short : flag.label}
@@ -171,7 +169,7 @@
 
   <div class="company-stats">
     <div class="stat share-price-stat">
-      <span class="label" style="color: {colors.text}cc;">Share Price</span>
+      <span class="label" style="color: {colors.text}cc;">Price</span>
       <span class="value share-price-value" style="color: {colors.text};">{currency}{company.value}</span>
     </div>
     <div class="stat shares">
@@ -251,7 +249,7 @@
     container-type: inline-size;
     background: white;
     border-radius: 10px;
-    padding: 0.8rem 0.95rem 0.7rem;
+    padding: 0.8rem 0.95rem 0.7rem calc(0.95rem + var(--band, 0px) * 0.6);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     border-left: 4px solid rgba(0, 0, 0, 0.2);
     transition: transform 0.1s ease, box-shadow 0.1s ease;
@@ -334,8 +332,9 @@
     gap: 0.26rem;
   }
 
+  /* The ticker is what identifies a company: everything beside it gives way first. */
   .company-name {
-    min-width: 0;
+    flex-shrink: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -345,7 +344,7 @@
   }
 
   .status-tag {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.75px;
     text-transform: uppercase;
@@ -377,7 +376,7 @@
     flex-shrink: 0;
     padding: 0.1rem 0.3rem;
     border-radius: 4px;
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 900;
     letter-spacing: 0.6px;
     line-height: 1;
@@ -400,12 +399,12 @@
   }
 
   .turn-check {
-    font-size: 0.62rem;
+    font-size: max(0.62rem, var(--type-floor, 0px));
     line-height: 1;
   }
 
   .turn-glyph {
-    font-size: 0.62rem;
+    font-size: max(0.62rem, var(--type-floor, 0px));
     line-height: 1;
   }
 
@@ -448,11 +447,14 @@
     white-space: nowrap;
   }
 
-  .header-cash .cash-value,
-  .header-cash .plus,
-  .header-cash .income-value,
-  .header-cash .per-turn {
+  .header-cash .cash-value {
     color: inherit;
+  }
+
+  .income-chip {
+    flex-shrink: 0;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-weight: 700;
   }
 
   /* President / security meta row */
@@ -467,7 +469,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.28rem;
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 600;
     line-height: 1;
     padding: 0.18rem 0.4rem;
@@ -493,7 +495,7 @@
   }
 
   .chip-icon {
-    font-size: 0.8rem;
+    font-size: max(0.8rem, var(--type-floor, 0px));
     line-height: 1;
   }
 
@@ -545,7 +547,7 @@
   }
 
   .par-label {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     text-transform: uppercase;
     letter-spacing: 0.5px;
     opacity: 0.85;
@@ -558,7 +560,8 @@
 
   .company-stats {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: repeat(3, auto);
+    justify-content: space-between;
     gap: 0.6rem;
     align-items: start;
   }
@@ -570,7 +573,7 @@
   }
 
   .stat .label {
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     text-transform: uppercase;
     letter-spacing: 0.5px;
     margin-bottom: 0.1rem;
@@ -631,7 +634,7 @@
   }
 
   .loans-label {
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -659,7 +662,7 @@
   }
 
   .loans-due {
-    font-size: 0.58rem;
+    font-size: max(0.58rem, var(--type-floor, 0px));
     font-weight: 700;
     letter-spacing: 0.3px;
     text-transform: uppercase;
@@ -678,7 +681,7 @@
     color: #3a2f0a;
     font-family: 'SF Mono', Monaco, monospace;
     font-variant-numeric: tabular-nums;
-    font-size: 0.64rem;
+    font-size: max(0.64rem, var(--type-floor, 0px));
     font-weight: 800;
     white-space: nowrap;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
@@ -714,7 +717,7 @@
   .loans-value {
     font-family: 'SF Mono', Monaco, monospace;
     font-weight: 700;
-    font-size: 0.85rem;
+    font-size: max(0.85rem, var(--type-floor, 0px));
     text-align: right;
     white-space: nowrap;
   }
@@ -743,7 +746,7 @@
 
   /* ── compact cards (7+ corporations) ─────────────────────────────────── */
   :global(.companies[data-density='compact']) .company-card {
-    padding: 0.45rem 0.62rem 0.4rem;
+    padding: 0.45rem 0.62rem 0.4rem calc(0.62rem + var(--band, 0px) * 0.8);
   }
 
   :global(.companies[data-density='compact']) .company-header {
@@ -765,13 +768,13 @@
   }
 
   :global(.companies[data-density='compact']) .meta-chip {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     padding: 0.1rem 0.32rem;
     gap: 0.2rem;
   }
 
   :global(.companies[data-density='compact']) .stat .label {
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     margin-bottom: 0;
   }
 
@@ -791,28 +794,28 @@
 
   :global(.companies[data-density='compact']) .loans-label,
   :global(.companies[data-density='compact']) .loans-value {
-    font-size: 0.66rem;
+    font-size: max(0.66rem, var(--type-floor, 0px));
   }
 
   :global(.companies[data-density='compact']) .status-tag {
-    font-size: 0.52rem;
+    font-size: max(0.52rem, var(--type-floor, 0px));
     padding: 0.06rem 0.24rem;
   }
 
   :global(.companies[data-density='compact']) .turn-tag {
-    font-size: 0.52rem;
+    font-size: max(0.52rem, var(--type-floor, 0px));
     padding: 0.08rem 0.26rem;
     letter-spacing: 0.4px;
   }
 
   :global(.companies[data-density='compact']) .queue-tag {
-    font-size: 0.82rem;
+    font-size: max(0.82rem, var(--type-floor, 0px));
     padding: 0.09rem 0.24rem;
   }
 
   /* ── slim cards (mid-game: 15+ corporations in a half-height tile) ────── */
   :global(.companies[data-density='slim']) .company-card {
-    padding: 0.3rem 0.5rem 0.26rem;
+    padding: 0.3rem 0.5rem 0.26rem calc(0.5rem + var(--band, 0px) * 0.8);
     border-left-width: 3px;
   }
 
@@ -837,12 +840,12 @@
     margin-bottom: 0.1rem;
   }
 
-  :global(.companies[data-density='slim']) .meta-chip:not(.president-chip, .flag-chip) {
+  :global(.companies[data-density='slim']) .meta-chip:not(.president-chip, .flag-chip, .income-chip) {
     display: none;
   }
 
   :global(.companies[data-density='slim']) .meta-chip {
-    font-size: 0.64rem;
+    font-size: max(0.64rem, var(--type-floor, 0px));
     padding: 0.05rem 0.26rem;
     gap: 0.18rem;
   }
@@ -878,7 +881,7 @@
 
   :global(.companies[data-density='slim']) .loans-label,
   :global(.companies[data-density='slim']) .loans-value {
-    font-size: 0.58rem;
+    font-size: max(0.58rem, var(--type-floor, 0px));
     letter-spacing: 0;
   }
 
@@ -887,14 +890,14 @@
   }
 
   :global(.companies[data-density='slim']) .turn-tag {
-    font-size: 0.48rem;
+    font-size: max(0.48rem, var(--type-floor, 0px));
     padding: 0.06rem 0.22rem;
     letter-spacing: 0.3px;
     gap: 0.12rem;
   }
 
   :global(.companies[data-density='slim']) .queue-tag {
-    font-size: 0.76rem;
+    font-size: max(0.76rem, var(--type-floor, 0px));
     padding: 0.07rem 0.22rem;
   }
 
@@ -904,7 +907,7 @@
      a measured fit so a loan-line card never clips top and bottom on a short
      laptop (1366×768 puts 4 rows in a ~290px tile). */
   :global(.companies[data-density='dense']) .company-card {
-    padding: 0.22rem 0.45rem 0.16rem;
+    padding: 0.22rem 0.45rem 0.16rem calc(0.45rem + var(--band, 0px) * 0.8);
     border-left-width: 3px;
   }
 
@@ -934,12 +937,12 @@
     margin-bottom: 0.08rem;
   }
 
-  :global(.companies[data-density='dense']) .meta-chip:not(.president-chip, .flag-chip) {
+  :global(.companies[data-density='dense']) .meta-chip:not(.president-chip, .flag-chip, .income-chip) {
     display: none;
   }
 
   :global(.companies[data-density='dense']) .meta-chip {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     padding: 0.05rem 0.25rem;
     gap: 0.15rem;
   }
@@ -975,7 +978,7 @@
 
   :global(.companies[data-density='dense']) .loans-label,
   :global(.companies[data-density='dense']) .loans-value {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     letter-spacing: 0;
   }
 
@@ -984,14 +987,14 @@
   }
 
   :global(.companies[data-density='dense']) .turn-tag {
-    font-size: 0.5rem;
+    font-size: max(0.5rem, var(--type-floor, 0px));
     padding: 0.05rem 0.16rem;
     letter-spacing: 0;
     gap: 0;
   }
 
   :global(.companies[data-density='dense']) .queue-tag {
-    font-size: 0.68rem;
+    font-size: max(0.68rem, var(--type-floor, 0px));
     padding: 0.05rem 0.18rem;
     min-width: 1.45em;
   }
@@ -1001,7 +1004,7 @@
   }
 
   :global(.companies[data-density='dense']) .turn-glyph {
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
   }
 
   /* Narrow *full* cards (a three-across centre column on a 1600px screen):
@@ -1009,16 +1012,40 @@
      columns, so the market keeps the height. */
   @container (max-width: 252px) {
     :global(.companies[data-density='full']) .stat .label {
-      font-size: 0.58rem;
+      font-size: max(0.58rem, var(--type-floor, 0px));
       letter-spacing: 0.3px;
     }
 
     :global(.companies[data-density='full']) .loans-value {
-      font-size: 0.72rem;
+      font-size: max(0.72rem, var(--type-floor, 0px));
     }
 
     :global(.companies[data-density='full']) .loans-label {
-      font-size: 0.6rem;
+      font-size: max(0.6rem, var(--type-floor, 0px));
+    }
+  }
+
+  /* Narrow full cards on a big screen: larger type, so the words give way. */
+  @media (min-width: 1700px) and (min-height: 900px) {
+    :global(:root:not(.font-size-small)) .stat .label {
+      letter-spacing: 0;
+      text-transform: none;
+    }
+
+    @container (max-width: 280px) {
+      :global(:root:not(.font-size-small)) .turn-word {
+        display: none;
+      }
+
+      :global(:root:not(.font-size-small)) .company-stats {
+        gap: 0.4rem;
+      }
+
+      :global(:root:not(.font-size-small) .companies[data-density='full']) .stat.share-price-stat .share-price-value,
+      :global(:root:not(.font-size-small) .companies[data-density='full']) .stat.revenue-stat .revenue-value,
+      :global(:root:not(.font-size-small) .companies[data-density='full']) .stat.shares .value {
+        font-size: 1.15rem;
+      }
     }
   }
 
@@ -1035,7 +1062,7 @@
 
     .queue-tag.tag-meta {
       display: inline-flex;
-      font-size: 0.68rem;
+      font-size: max(0.68rem, var(--type-floor, 0px));
       min-width: 1.4em;
       padding: 0.03rem 0.16rem;
     }
@@ -1044,12 +1071,12 @@
     :global(.companies[data-density='dense']) .stat.share-price-stat .share-price-value,
     :global(.companies[data-density='dense']) .stat.revenue-stat .revenue-value,
     :global(.companies[data-density='dense']) .stat.shares .value {
-      font-size: 0.8rem;
+      font-size: max(0.8rem, var(--type-floor, 0px));
     }
 
     :global(.companies[data-density='dense']) .loans-label,
     :global(.companies[data-density='dense']) .loans-value {
-      font-size: 0.5rem;
+      font-size: max(0.5rem, var(--type-floor, 0px));
     }
 
     /* Legacy payloads still drop the long interest tail here; loanState rows
@@ -1069,16 +1096,31 @@
       display: inline-flex;
       align-items: center;
       padding: 0.01rem 0.24rem;
-      font-size: 0.62rem;
+      font-size: max(0.62rem, var(--type-floor, 0px));
     }
 
     :global(.companies[data-density='dense']) .debt-row .loans-compact {
-      font-size: 0.56rem;
+      font-size: max(0.56rem, var(--type-floor, 0px));
       padding: 0.01rem 0.18rem;
     }
 
     .debt-row .loans-compact .loans-due {
-      font-size: 0.5rem;
+      font-size: max(0.5rem, var(--type-floor, 0px));
+    }
+
+    /* A big screen has tall dense cards: use the room. */
+    @media (min-width: 1700px) and (min-height: 900px) {
+      :global(:root:not(.font-size-small) .companies[data-density='dense']) .company-name,
+      :global(:root:not(.font-size-small) .companies[data-density='dense']) .header-cash {
+        font-size: 1.15rem;
+      }
+
+      :global(:root:not(.font-size-small) .companies[data-density='dense']) .stat .value,
+      :global(:root:not(.font-size-small) .companies[data-density='dense']) .stat.share-price-stat .share-price-value,
+      :global(:root:not(.font-size-small) .companies[data-density='dense']) .stat.revenue-stat .revenue-value,
+      :global(:root:not(.font-size-small) .companies[data-density='dense']) .stat.shares .value {
+        font-size: 1.05rem;
+      }
     }
 
     .debt-row {
@@ -1095,6 +1137,13 @@
 
     :global(.companies[data-density='dense']) .company-header {
       margin-bottom: 0.02rem;
+    }
+
+    /* Four lines on the lowest card. */
+    :global(.companies[data-density='dense']) .company-card:has(.debt-row) .company-header,
+    .company-stats:has(+ .debt-row) {
+      padding-bottom: 0;
+      line-height: 1;
     }
 
     :global(.companies[data-density='dense']) .company-meta {

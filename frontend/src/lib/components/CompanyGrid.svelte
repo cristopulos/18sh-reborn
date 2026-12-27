@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import CompanyCard from './CompanyCard.svelte';
   import { gameState } from '../stores';
+  import { settings } from '../stores/settings';
   import { solveCardLayout } from '../cardLayout';
   import { buildCompanyCards } from '../companyCards';
 
@@ -33,7 +35,9 @@
     return () => query.removeEventListener('change', update);
   });
 
-  let layout = $derived(solveCardLayout(cards.length, gridWidth, tileHeight, phoneMode));
+  const big = new MediaQuery('(min-width: 1700px) and (min-height: 900px)');
+
+  let layout = $derived(solveCardLayout(cards.length, gridWidth, tileHeight, phoneMode, big.current && $settings.fontSize === 'large'));
   let density = $derived(layout.density);
   let showLegend = $derived(density === 'slim' || density === 'dense');
 </script>
@@ -46,11 +50,11 @@
   {#if showLegend}
     <div class="dense-legend" aria-hidden="true">
       {#if variant === '1862'}
-        <span class="sign-legend">C chartered · U unchartered · ● tokens · ½ no trains, half value</span>
+        <span class="sign-legend">C chartered · U unchartered · R receivership · ● tokens · ½ no trains, half value</span>
       {:else if variant === '1849' && cards.some((c) => c.company.eToken)}
         <span class="sign-legend">E E-token</span>
       {/if}
-      share price · shares · revenue
+      price · shares · revenue
     </div>
   {/if}
   <div
@@ -87,11 +91,11 @@
 
   .dense-legend {
     flex-shrink: 0;
-    font-size: 0.56rem;
+    font-size: max(0.56rem, var(--type-floor, 0px));
     font-weight: 700;
     letter-spacing: 0.6px;
     text-transform: uppercase;
-    color: #a7b3b9;
+    color: #65747c;
     text-align: right;
   }
 

@@ -139,7 +139,7 @@ export function companyFlags(state: GameState | null, company: Company): Company
       return out;
     }
     if (company.receivership) {
-      add('receivership', 'Receivership', 'Receivership', 'No president: nobody holds 30%. It operates, but pays no dividends');
+      add('receivership', 'Receivership', 'R', 'No president: nobody holds 30%. It operates, but pays no dividends');
     }
     if (company.chartered) {
       add('charter', 'Chartered', 'C', 'Chartered: unsold shares cost par and pay the bank');

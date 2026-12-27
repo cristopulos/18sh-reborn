@@ -294,7 +294,7 @@ test.describe('Phone dashboard (≤900px)', () => {
     await expect(page.locator('.phone-bar')).toBeHidden();
   });
 
-  test('during a stock round the bar points at the next SR player', async ({
+  test('during a stock round the bar names the player whose turn it is', async ({
     page,
     gameDisplay,
   }) => {
@@ -304,7 +304,7 @@ test.describe('Phone dashboard (≤900px)', () => {
 
     const bar = page.locator('.phone-bar');
     await expect(bar.locator('.phone-round')).toHaveText('SR 4');
-    await expect(bar.locator('.actor-label')).toHaveText('Next SR');
+    await expect(bar.locator('.actor-label')).toHaveText('Turn:');
     await expect(bar.locator('.phone-actor')).toContainText('Bob');
     // No operating company during an SR: no company dot.
     await expect(bar.locator('.actor-dot')).toHaveCount(0);

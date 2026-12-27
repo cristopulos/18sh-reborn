@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { gameState } from '../stores';
+  import { companyDotStyle, companyStyle } from '../companyColors';
   import type { MarketCell } from '../types';
   import {
     awaitsPar,
@@ -11,8 +14,11 @@
     type PlacedCompany,
   } from '../marketPlacement';
   import {
+    SCROLL_CELL,
+    gridPriceSize,
     marketDensity,
     planChips,
+    planGridChips,
     priceFontSize,
     solveTrack,
     tickerFontSize,
@@ -34,7 +40,7 @@
    * for linear markets (18USA, 1846), several for grid markets (1830, 1889).
    * marketPlacement.ts puts the companies on their cells, and marketSizing.ts
    * fits the board into the measured track area (`clientWidth` ×
-   * `clientHeight`): nothing scrolls, ever.
+   * `clientHeight`). Only a grid market on a phone scrolls, sideways.
    */
 
   let rows = $derived(marketRows($gameState));
@@ -66,25 +72,42 @@
   let trackWidth = $state(0);
   let trackHeight = $state(0);
 
-  let track = $derived(solveTrack(rows.length, columnCount, trackWidth, trackHeight));
+  const phone = new MediaQuery('max-width: 900px');
+  const big = new MediaQuery('(min-width: 1700px) and (min-height: 900px)');
+  let scrolls = $derived(
+    !isSingleRow && phone.current && trackWidth > 0 && trackWidth < columnCount * SCROLL_CELL
+  );
+
+  let track = $derived(
+    scrolls
+      ? { cols: columnCount, rows: rows.length, cellW: SCROLL_CELL, cellH: SCROLL_CELL }
+      : solveTrack(rows.length, columnCount, trackWidth, trackHeight)
+  );
   let density = $derived(marketDensity(track, marked));
-  let priceSize = $derived(priceFontSize(track, marked));
-  let tickerSize = $derived(tickerFontSize(priceSize));
+  let priceSize = $derived.by(() => {
+    if (isSingleRow) return priceFontSize(track, marked);
+    const digits = Math.max(...rows.flat().map((cell) => String(cell.value).length), 1);
+    // The symbol is only printed on cells with room for it.
+    const symbol = density === 'micro' ? 0 : (priceSymbol?.length ?? 0);
+    const size = gridPriceSize(track, digits + symbol);
+    return size >= 12 ? size : gridPriceSize(track, digits);
+  });
+  let tickerSize = $derived(tickerFontSize(priceSize, track));
 
   // Rounding up would push the first and last line over the edge.
   let cellHeight = $derived(marked ? Math.floor(track.cellH) : Math.round(track.cellH));
 
   // The currency goes when the longest price would not fit with it.
   let showSymbol = $derived.by(() => {
-    if (!marked || track.cellW === 0) return true;
+    if ((!marked && isSingleRow) || track.cellW === 0) return true;
     const longest = Math.max(
       ...rows.flat().map((cell) => formatMarketPrice(cell.value, priceSymbol).length)
     );
-    return longest * priceSize * 0.6 <= track.cellW - 6;
+    return longest * priceSize * 0.6 <= track.cellW - (isSingleRow ? 6 : 5);
   });
 
   function chipPlan(placed: PlacedCompany[], cell: MarketCell | null): ChipPlan {
-    return planChips(placed, {
+    return (isSingleRow ? planChips : planGridChips)(placed, {
       cellW: track.cellW,
       cellH: cellHeight,
       density,
@@ -131,6 +154,34 @@
   let offMarket = $derived(companiesOffMarket($gameState, rows));
   let awaitingPar = $derived(awaitsPar($gameState, rows));
   let zonesPresent = $derived(zonesOnBoard($gameState, rows));
+
+  /** Cells where names are left out or too small to read: the line above the board names them all. */
+  let crowded = $derived(
+    isSingleRow
+      ? []
+      : [...companiesOnMarket].flatMap(([key, placed]) => {
+          const [row, col] = key.split(':').map(Number);
+          const cell = rows[row][col];
+          const plan = chipPlan(placed, cell);
+          return plan.hidden.length || (placed.length > 1 && (plan.fontSize ?? 12) < (big.current ? 14 : 10.5)) ? [{ key, value: cell.value, placed }] : [];
+        })
+  );
+
+  let scrollEl = $state<HTMLDivElement | null>(null);
+  let scrolledFor = '';
+
+  // Starts where the companies are, or at the par prices before the first one.
+  $effect(() => {
+    const game = $gameState?.gameName ?? '';
+    if (!scrolls || !scrollEl || scrolledFor === game) return;
+    scrolledFor = game;
+    const el = scrollEl;
+    tick().then(() => {
+      const cell = el.querySelector<HTMLElement>('.market-cell:has(.company-chip)') ??
+        el.querySelector<HTMLElement>('.market-cell[data-zone="par"]');
+      if (cell) el.scrollLeft = cell.offsetLeft - (el.clientWidth - cell.offsetWidth) / 2;
+    });
+  });
 
   let marketKind = $derived(
     rows.length === 0
@@ -192,13 +243,13 @@
   >
     {@render zoneMarks(cell, placed.length > 0)}
     {#if cell}
-      <span class="cell-value">{cellValue(cell)}</span>
+      <span class="cell-value" style={plan.priceSize ? `font-size: ${plan.priceSize}px;` : undefined}>{cellValue(cell)}</span>
     {/if}
     {#if placed.length > 0}
       <div
         class="cell-companies"
         data-mode={plan.mode}
-        style="--chip-columns: {plan.columns};"
+        style="--chip-columns: {plan.columns};{plan.fontSize ? ` --ticker-size: ${plan.fontSize}px;` : ''}"
       >
         {#each plan.visible as company (company.name)}
           <span
@@ -206,7 +257,7 @@
             class:is-red={company.red}
             class:is-liquidated={company.liquidated}
             class:is-done={company.done}
-            style="background-color: {company.colors.background}; color: {company.colors.text};"
+            style={companyStyle(company.colors, 4)}
             title={chipTooltip(company)}
           >
             <span class="chip-dot" style="background-color: {company.colors.background};"></span>
@@ -258,6 +309,8 @@
 <div
   class="market-panel"
   class:is-marked={marked}
+  class:is-grid={!isSingleRow}
+  class:is-scrolling={scrolls}
   class:is-short={marked && track.cellH < 34}
   class:is-narrow={track.cellW < 24}
   class:has-yellow-par={!!notes['par-green']}
@@ -269,6 +322,19 @@
       {@render legend()}
     {:else}
       <span class="market-kind">{marketKind}</span>
+      {#if !isSingleRow}{@render legend()}{/if}
+    {/if}
+    {#if crowded.length > 0}
+      <div class="crowded">
+        {#each crowded as { key, value, placed } (key)}
+          <span class="crowded-cell">
+            <span>{price(value)}</span>
+            {#each placed as company (company.name)}
+              <span class="company-chip" style={companyStyle(company.colors, 4)}>{company.name}</span>
+            {/each}
+          </span>
+        {/each}
+      </div>
     {/if}
     <div class="market-meta">
       {#if priceSymbol && priceSymbol !== '$'}
@@ -279,12 +345,14 @@
     </div>
   </div>
 
-  {#if !marked}{@render legend()}{/if}
+  {#if !marked && isSingleRow}{@render legend()}{/if}
+  {#if scrolls}<p class="swipe-hint">Swipe sideways to see every price.</p>{/if}
 
   <div
     class="market-scroll"
     data-rows={rows.length}
     data-columns={columnCount}
+    bind:this={scrollEl}
     bind:clientWidth={trackWidth}
     bind:clientHeight={trackHeight}
   >
@@ -313,7 +381,7 @@
       <span class="off-market-label">Not on market</span>
       {#each offMarket as company (company.name)}
         <span class="off-chip" title={chipTooltip(company)}>
-          <span class="off-swatch" style="background-color: {company.colors.background};"></span>
+          <span class="off-swatch" style={companyDotStyle(company.colors)}></span>
           <span class="chip-ticker">{company.name}</span>
         </span>
       {/each}
@@ -343,7 +411,7 @@
   }
 
   .market-kind {
-    font-size: 0.72rem;
+    font-size: max(0.72rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 1.2px;
     text-transform: uppercase;
@@ -359,7 +427,7 @@
 
   .market-currency {
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.66rem;
+    font-size: max(0.66rem, var(--type-floor, 0px));
     font-weight: 600;
     color: #5a6a5c;
     background: rgba(90, 106, 92, 0.09);
@@ -381,7 +449,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    font-size: 0.62rem;
+    font-size: max(0.62rem, var(--type-floor, 0px));
     font-weight: 600;
     color: #5f6b70;
   }
@@ -438,7 +506,7 @@
     inset: -3px 0 0 1px;
     font-size: 9px;
     font-weight: 700;
-    color: #7f8c8d;
+    color: #65747c;
     line-height: 1;
   }
 
@@ -456,6 +524,44 @@
     min-height: 0;
     overflow: hidden;
     display: flex;
+  }
+
+  .is-scrolling .market-scroll {
+    position: relative;
+    flex: none;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .is-scrolling .market-grid {
+    flex: none;
+    grid-template-columns: repeat(var(--market-columns, 1), 46px);
+  }
+
+  .swipe-hint {
+    margin: 0;
+    font-size: max(0.85rem, var(--type-floor, 0px));
+    color: #55636a;
+  }
+
+  .crowded {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.7rem;
+    margin-left: auto;
+  }
+
+  .crowded-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    font-size: max(0.78rem, var(--type-floor, 0px));
+    font-weight: 700;
+    color: #2c3e50;
+  }
+
+  .crowded .company-chip {
+    --ticker-size: max(0.75rem, var(--type-floor, 0px));
   }
 
   .market-strip {
@@ -563,13 +669,13 @@
     position: absolute;
     top: 1px;
     right: 2px;
-    font-size: 0.42rem;
+    font-size: max(0.42rem, var(--type-floor, 0px));
     line-height: 1;
     color: #b8860b;
   }
 
   .zone-tag-endgame {
-    font-size: 0.4rem;
+    font-size: max(0.4rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.6px;
     line-height: 1;
@@ -581,7 +687,7 @@
     left: 2px;
     bottom: 1px;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.55rem;
+    font-size: max(0.55rem, var(--type-floor, 0px));
     font-weight: 700;
     line-height: 1;
     color: #5f6b70;
@@ -625,6 +731,7 @@
   /* Piles wrap into a mini-grid instead of a tall column: two columns for
      tickers, three for colour dots on micro cells. */
   .cell-companies[data-mode='dense'],
+  .cell-companies[data-mode='pairs'],
   .cell-companies[data-mode='dots'] {
     display: grid;
     grid-template-columns: repeat(var(--chip-columns, 2), minmax(0, 1fr));
@@ -648,7 +755,7 @@
     justify-content: center;
     gap: 0.15rem;
     max-width: 100%;
-    padding: 0.02rem 0.16rem;
+    padding: 0.02rem 0.16rem 0.02rem calc(0.16rem + var(--band, 0px));
     border-radius: 3px;
     font-family: 'SF Mono', Monaco, monospace;
     font-size: var(--ticker-size, 9px);
@@ -720,11 +827,11 @@
   }
 
   .off-market-label {
-    font-size: 0.58rem;
+    font-size: max(0.58rem, var(--type-floor, 0px));
     font-weight: 800;
     letter-spacing: 0.8px;
     text-transform: uppercase;
-    color: #95a5a6;
+    color: #65747c;
   }
 
   .off-chip {
@@ -735,7 +842,7 @@
     border: 1px solid #cfd8dc;
     border-radius: 999px;
     font-family: 'SF Mono', Monaco, monospace;
-    font-size: 0.6rem;
+    font-size: max(0.6rem, var(--type-floor, 0px));
     font-weight: 700;
     color: #4a4a4a;
     background: #fff;
@@ -787,7 +894,7 @@
   }
 
   .is-marked.is-narrow[data-density='dense'] .company-chip {
-    padding-inline: 0;
+    padding-inline: var(--band, 0px) 0;
   }
 
   /* No room for the check beside the name; the dimming stays. */
@@ -797,7 +904,7 @@
 
   .is-marked .legend-item {
     gap: 0.3rem;
-    font-size: 0.72rem;
+    font-size: max(0.72rem, var(--type-floor, 0px));
     color: #44525a;
   }
 
@@ -884,23 +991,43 @@
   }
 
   .market-panel[data-density='dense'] .company-chip {
-    padding: 0 0.1rem;
+    padding: 0 0.1rem 0 calc(0.1rem + var(--band, 0px));
     letter-spacing: 0;
+  }
+
+  /* Grid markets: the ticker is what tells two blue companies apart, so it is
+     always there; the cell decides its size. */
+  .is-grid .market-cell {
+    gap: 1px;
+    padding: 0;
+  }
+
+  .is-grid .company-chip {
+    padding: 0 1px 0 calc(1px + var(--band, 0px));
+    border-radius: 2px;
+    line-height: 1.1;
+    letter-spacing: -0.2px;
+    box-shadow: none;
+  }
+
+  .is-grid .cell-companies .chip-done,
+  .is-grid .zone-tag-endgame {
+    display: none;
   }
 
   /* Below ~36px cells the ticker text no longer fits: the company colour dot
      becomes the marker (the full name stays in the tooltip / aria-label). */
-  .market-panel[data-density='micro'] .chip-ticker {
+  .market-panel[data-density='micro']:not(.is-grid) .chip-ticker {
     display: none;
   }
 
-  .market-panel[data-density='micro'] .chip-dot {
+  .market-panel[data-density='micro']:not(.is-grid) .chip-dot {
     display: block;
     width: 8px;
     height: 8px;
   }
 
-  .market-panel[data-density='micro'] .company-chip {
+  .market-panel[data-density='micro']:not(.is-grid) .company-chip {
     padding: 0.05rem;
     background: transparent !important;
     box-shadow: none;

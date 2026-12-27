@@ -6,7 +6,7 @@
 // dots, labels). Kept separate so the transformation can be reasoned about
 // and tested without mounting a component.
 
-import { getCompanyColor } from './companyColors';
+import { companyDotStyle, getCompanyColor, resolveCompanyColors } from './companyColors';
 import { roundTypeLabel } from './roundLabel';
 import type { LogEntry } from './types';
 
@@ -47,7 +47,8 @@ export interface LogRow {
 	done: boolean;
 	/** The entries as they were recorded. */
 	full: string;
-	dotColor: string;
+	/** Inline style of the colored dot. */
+	dotStyle: string;
 	kind: 'player' | 'company' | 'system';
 	// The newest rows render unconditionally (their measured heights keep the
 	// sticky-top anchor exact); older rows opt into content-visibility.
@@ -80,19 +81,20 @@ function shortTime(raw: string | undefined): string {
 	return parts[parts.length - 1] ?? raw;
 }
 
-function dotFor(entry: LogEntry, ctx: LogRowContext): { color: string; kind: 'player' | 'company' | 'system' } {
+function dotFor(entry: LogEntry, ctx: LogRowContext): { style: string; kind: 'player' | 'company' | 'system' } {
 	const actor = entry.actor;
-	if (!actor) return { color: 'transparent', kind: 'system' };
+	if (!actor) return { style: '', kind: 'system' };
 
 	// Player colors come from the state palette.
 	const playerColor = ctx.playerColors[actor];
-	if (playerColor) return { color: playerColor, kind: 'player' };
+	if (playerColor) return { style: `background-color: ${playerColor};`, kind: 'player' };
 
 	// Company variant colors come from the shared color map.
-	const companyColor = getCompanyColor(ctx.variant, actor);
-	if (companyColor) return { color: companyColor.background, kind: 'company' };
+	if (getCompanyColor(ctx.variant, actor)) {
+		return { style: companyDotStyle(resolveCompanyColors(ctx.variant, actor)), kind: 'company' };
+	}
 
-	return { color: '#888888', kind: ctx.companyNames.has(actor) ? 'company' : 'system' };
+	return { style: 'background-color: #888888;', kind: ctx.companyNames.has(actor) ? 'company' : 'system' };
 }
 
 const DONE = 'company_done';
@@ -190,7 +192,7 @@ function buildRow(entries: LogEntry[], ctx: LogRowContext): Omit<LogRow, 'tail'>
 	// An option arrives with its own name as the actor.
 	const actor = REWORDED.has(ctx.variant) && /^Option \S+ (on|off)$/.test(first.summary) ? '' : (first.actor ?? '');
 	const separator = isRoundBoundary(first);
-	const dot = separator ? { color: 'transparent', kind: 'system' as const } : dotFor({ ...first, actor }, ctx);
+	const dot = separator ? { style: '', kind: 'system' as const } : dotFor({ ...first, actor }, ctx);
 
 	const lines: LogLine[] = [];
 	let from = '';
@@ -243,17 +245,23 @@ function buildRow(entries: LogEntry[], ctx: LogRowContext): Omit<LogRow, 'tail'>
 		full: entries
 			.map((e) => [shortTime(e.time), e.summary, ...(e.effects ?? [])].filter(Boolean).join(' · '))
 			.join('\n'),
-		dotColor: dot.color,
+		dotStyle: dot.style,
 		kind: dot.kind,
 	};
+}
+
+/** The label of the round the log starts in; no entry was recorded for it. */
+function startOfLog(first: LogEntry, ctx: LogRowContext): Omit<LogRow, 'tail'> {
+	return { ...buildRow([{ ...first, command: 'next', actor: '', summary: '', effects: [] }], ctx), key: first.seq - 0.5 };
 }
 
 /**
  * Build the display rows for the log panel: newest first (the backend sends
  * the log oldest-first, and reading downward walks back through the game).
  * Consecutive entries of one player or company in a round become one row; a
- * company's `done` closes its row. The newest `tailCount` rows are flagged so
- * the component can render them unconditionally.
+ * company's `done` closes its row. Each round's label stands above the events
+ * of that round. The newest `tailCount` rows are flagged so the component can
+ * render them unconditionally.
  */
 export function buildLogRows(log: LogEntry[], ctx: LogRowContext, tailCount: number): LogRow[] {
 	const groups: LogEntry[][] = [];
@@ -265,5 +273,15 @@ export function buildLogRows(log: LogEntry[], ctx: LogRowContext, tailCount: num
 			groups.push([entry]);
 		}
 	}
-	return groups.reverse().map((entries, i) => ({ ...buildRow(entries, ctx), tail: i < tailCount }));
+	const rounds: Omit<LogRow, 'tail'>[][] = [];
+	for (const entries of groups) {
+		const row = buildRow(entries, ctx);
+		if (row.separator) rounds.push([row]);
+		else {
+			// The log starts with the first round, or is cut off in the middle of one.
+			if (!rounds.length) rounds.push([startOfLog(entries[0], ctx)]);
+			rounds.at(-1)!.splice(1, 0, row);
+		}
+	}
+	return rounds.reverse().flat().map((row, i) => ({ ...row, tail: i < tailCount }));
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { settings } from '../stores/settings';
   import { gameState } from '../stores';
+  import { modal } from '../modal';
   
   interface Props {
     onClose: () => void;
@@ -41,11 +42,12 @@
   onkeydown={(e) => {
     if (e.key === 'Escape') onClose();
   }}
+  use:modal
 >
   <div class="settings-panel">
     <div class="settings-header">
       <h3 id="settings-panel-title">Game Settings</h3>
-      <button class="close-btn" onclick={onClose}>×</button>
+      <button class="close-btn" aria-label="Close" onclick={onClose}>×</button>
     </div>
 
     {#if $gameState}
@@ -70,7 +72,7 @@
           <h4>Bank Settings</h4>
           <div class="setting-row">
             <span class="label">Bank Size:</span>
-            <span class="value">{$gameState?.bankSize.toLocaleString()}</span>
+            <span class="value">{$gameState.bankSize ? `${$gameState.currency}${$gameState.bankSize.toLocaleString()}` : 'Unlimited'}</span>
           </div>
           <div class="setting-row">
             <span class="label">Company Credits:</span>
