@@ -40,6 +40,7 @@ func (c *Client) handleRoutes(raw json.RawMessage) {
 		return
 	}
 	b.SyncHomes(homes(def, state))
+	syncTable(def, b, state)
 	floated := map[string]bool{}
 	for name, company := range state.Companies {
 		floated[name] = company.Floated

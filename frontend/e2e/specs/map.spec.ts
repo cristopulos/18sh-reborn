@@ -517,3 +517,70 @@ test('plays 1862 with joint routes, subsidy, London link and hidden towns', asyn
   await page.setViewportSize({ width: 390, height: 800 });
   await page.screenshot({ path: '/tmp/opencode/ux/maps/1862-390x800.png' });
 });
+
+test('plays 1860 with the trains, leases and stages of the game', async ({ page }) => {
+  // The trains come from the game: each step writes the game as the terminal would.
+  const table = async (companies: Record<string, object>, trainsSold: Record<string, number>, more = {}) => {
+    createTestGame('map1860', {
+      gameVariant: '1860', currency: '£', round: 'OR', roundNumber: 1, orNumber: 1, auctionOver: true,
+      companies: Object.fromEntries(Object.entries(companies).map(([name, own]) => [name, { ...company(name), ...own }])),
+      orQueue: ['C&N', 'IOW'], activeCompany: 'C&N', trainsSold, ...more,
+    } as never);
+    await page.goto('/map?game=map1860&host=localhost&port=9998');
+  };
+  const panel = page.getByLabel('Best routes', { exact: true });
+  const total = page.getByTestId('total');
+  const trains = page.getByTestId('trains');
+  const open = async (name: string) => {
+    await page.getByRole('button', { name: 'Best routes' }).click();
+    await panel.getByRole('button', { name, exact: true }).click();
+  };
+
+  // C&N: Cowes with a small station and a halt, the halt at Cement Mills, Newport.
+  await table({ 'C&N': { trains: ['2+1'] }, IOW: { insolvent: true } }, { '2+1': 1 });
+  await layTurned(page, 'F2 Cowes', '787', 0);
+  await layTurned(page, 'F4 Cement Mills', '742', 3);
+  await open('C&N');
+  await expect(trains).toHaveText('Trains: 2+1');
+  await expect(total).toContainText('Total £60');
+  await expect(total).toContainText('Revenue £60 · Subsidy £0');
+  await expect(panel).toContainText('passes Cowes, Cement Mills');
+  await expect(panel.getByRole('button', { name: /^(Add|Remove|Lease) / })).toHaveCount(0);
+
+  // The 2+1 trains are sold out: the insolvent IOW leases a 3+2 now. It runs
+  // from Ryde Pier over Ryde Esplanade to Ryde: 40 and 20 for each station.
+  await table({ 'C&N': { trains: ['3+2'] }, IOW: { insolvent: true } }, { '2+1': 5, '3+2': 1 });
+  await layTurned(page, 'J4 Ryde', '5', 1);
+  await layTurned(page, 'I3 Ryde Esp', '758', 0);
+  await open('C&N');
+  await expect(total).toContainText('Revenue £60 · Subsidy £20');
+  await expect(page.getByTestId('route')).toHaveCount(1);
+  await panel.getByRole('button', { name: 'IOW', exact: true }).click();
+  await expect(trains).toHaveText('No train: leases a 3+2');
+  await expect(total).toContainText('Total £100');
+  await expect(panel).toContainText('Leased train: the company keeps this revenue');
+
+  await table({ 'C&N': { trains: ['3+2'] }, IOW: { trains: ['3+2'] } }, { '2+1': 5, '3+2': 2 });
+  await open('IOW');
+  await expect(total).toContainText('Total £90');
+  await expect(panel).not.toContainText('Leased train');
+  await expect(panel).toContainText('Ryde Pier – Ryde Esp – Ryde');
+
+  // Halts no longer count once the Southern Railway runs the trains, and no
+  // more track is laid.
+  const all = { '2+1': 5, '3+2': 4, '4+2': 3, '5+3': 2, '6+3': 2, '7+4': 1, '8+4': 1, '9+5': 1 };
+  await table({ 'C&N': { trains: ['9+5'] }, IOW: { trains: ['8+4'] } }, all, { phase: '9', southernRound: 1, roundNumber: 2 });
+  await open('C&N');
+  await expect(page.getByTestId('stage')).toContainText('Southern Railway');
+  await expect(total).toContainText('Revenue £60 · Subsidy £0');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await hex(page, 'D8').click();
+  await expect(page.getByLabel('Edit hex')).toContainText('No tile can be laid here now.');
+  await page.getByLabel('Edit hex').getByRole('button', { name: 'Close' }).click();
+  await open('C&N');
+
+  await page.setViewportSize({ width: 1500, height: 1250 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1860-1500x1250.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.screenshot({ path: '/tmp/opencode/ux/maps/1860-390x800.png' });
+});

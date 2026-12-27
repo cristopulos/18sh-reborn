@@ -14,6 +14,9 @@ type Train struct {
 	// Letter is the 1862 train letter A-H (its phase and rust group).
 	Letter string `json:"letter,omitempty"`
 	Stops  int    `json:"stops,omitempty"` // 0: no limit
+	// Small is the second number of an 1860 train: small stations and halts it
+	// may call at besides the Stops large stations.
+	Small int `json:"small,omitempty"`
 	// Visit and Pay describe an a/b train: it visits up to Visit stops and is
 	// paid for the best Pay of them (one of them must hold its station).
 	Visit int `json:"visit,omitempty"`

@@ -118,7 +118,7 @@ func (gs *GameService) revenue1860(cmd *game.Command) *game.Result {
 	if problem := gs.excessProblem1860(comp); problem != "" {
 		return no1860("%s", problem)
 	}
-	leases := len(comp.Trains) == 0 && (comp.Insolvent || comp.Receivership)
+	leases := s.Leasing1860(comp)
 	switch {
 	case amount < 0 || subsidy < 0:
 		return no1860("Revenue cannot be negative")

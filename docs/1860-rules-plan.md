@@ -11,7 +11,8 @@ Where the two editions differ the third one counts; where 18xx.games differs
 from the rulebook the rulebook counts. Every difference found is listed below.
 
 The tracker keeps the money, shares, prices, private companies and trains. Track,
-bases, terrain and routes stay on the board: the table types the revenue.
+bases, terrain and routes stay on the board: the table types the revenue. The map
+page keeps a copy of the board and works out the best routes; see "Map page".
 
 **A** = automatic, **C** = by command, **T** = left to the table.
 
@@ -158,6 +159,25 @@ not operated sell at the full price), `anyorder` (no layers), `two7` (two 7+4),
 `simplelease` (always the most a leased train can earn). Destinations are entered
 with `C&N cash +50`. The first map, the small stations of the original game and
 the re-use of hexes concern the board only.
+
+## Map page
+
+The game is the only source of trains, leases, the newest train and the stage of
+the game; the map copies them after every command (`syncTable` in
+`internal/infrastructure/websocket/board.go`), also after an undo. The map never
+changes the game.
+
+| Map | From the game |
+|---|---|
+| Trains of a company | `Company.Trains`, also those over the limit |
+| Newest train: tile colours, Ryde Pier 0/20/40 | the last type sold by the bank |
+| Leased train | the bank's smallest, for a floated company without a train that is insolvent or in receivership and cannot pay for it; not with `originallease` and `simplelease` |
+| `southern`: halts do not count | the stock round after the first 9+5 has begun |
+| `british`: only the first number counts | the railways are nationalised |
+| No more track | as `southern`, and it stays so under `british`. When nationalisation comes first, track stays open: "these actions may be taken up until the end of the game" |
+| Turns that wait for a tile | the operating companies, without those in receivership ("The company lays no track") |
+| Stations of a bankrupt company | on the board but turned over: they "do not prevent other companies from running trains through the cities" |
+| Stations of a closed company | unchanged; no rule removes them |
 
 ## Second and third edition
 

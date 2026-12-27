@@ -42,6 +42,12 @@ type Board struct {
 	// Homes holds the 1846 home cities that do not follow their company's
 	// float: HomeStation, HomeRemoved or HomeFree. It is worked out from the game.
 	Homes map[string]string `json:"homes,omitempty"`
+	// Era is the later stage of an 1860 game: EraSouthern, EraBritish or "".
+	Era string `json:"era,omitempty"`
+	// TracksClosed: no more track and bases are built (1860).
+	TracksClosed bool `json:"tracksClosed,omitempty"`
+	// Leases holds the train an insolvent 1860 company leases.
+	Leases map[string]string `json:"leases,omitempty"`
 }
 
 // New returns an empty board.
@@ -88,6 +94,8 @@ func For(variant string) *Def {
 		return m1846
 	case "1849":
 		return m1849
+	case "1860":
+		return m1860
 	case "1862":
 		return m1862
 	}
@@ -143,7 +151,11 @@ func (b *Board) Apply(def *Def, e Edit, floated ...map[string]bool) error {
 		if hex.Tile.Color == "gray" || hex.Tile.Color == "red" || hex.Tile.Color == "blue" {
 			return fmt.Errorf("%s cannot hold a tile", e.Hex)
 		}
-		if !tile.fits(hex) {
+		fits := tile.fits(hex)
+		if def.UpgradeMode == "1860" {
+			fits = tile.fits1860(hex)
+		}
+		if !fits {
 			return fmt.Errorf("tile %s does not fit %s", e.Tile, e.Hex)
 		}
 		b.Tiles[e.Hex] = Placed{Tile: e.Tile, Rot: e.Rot}

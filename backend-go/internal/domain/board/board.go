@@ -8,7 +8,7 @@ import "strings"
 // TileStop is one stop of a tile besides its first one: a second city of an OO
 // tile or New York, a second town, or one of Chicago's cities.
 type TileStop struct {
-	Kind    string `json:"kind,omitempty"` // "city", "town" or "offboard"
+	Kind    string `json:"kind,omitempty"` // "city", "town", "halt" or "offboard"
 	Revenue string `json:"revenue,omitempty"`
 	Slots   int    `json:"slots,omitempty"`
 	Edges   []int  `json:"edges,omitempty"`
@@ -24,7 +24,7 @@ type Tile struct {
 	ID    string `json:"id,omitempty"`
 	Color string `json:"color"`
 	Count int    `json:"count,omitempty"` // 0 means unlimited
-	Kind  string `json:"kind,omitempty"`  // "city", "town", "offboard" or "" (plain track)
+	Kind  string `json:"kind,omitempty"`  // "city", "town", "halt", "offboard" or "" (plain track)
 	// Revenue is the stop's value; offboard values change with the phase
 	// ("30/60/100" for yellow, brown and diesel).
 	Revenue string `json:"revenue,omitempty"`
@@ -36,12 +36,16 @@ type Tile struct {
 	// Group joins offboards that are one place (1862 regions and London).
 	Group string `json:"group,omitempty"`
 	// More lists further stops on the same tile.
-	More        []TileStop `json:"more,omitempty"`
-	Paths       [][2]int   `json:"paths,omitempty"`       // edges joined to each other
-	NarrowPaths [][2]int   `json:"narrowPaths,omitempty"` // paths with narrow gauge
-	DualPaths   [][2]int   `json:"dualPaths,omitempty"`   // paths with dual gauge
-	Port        bool       `json:"port,omitempty"`        // only for port hexes
-	Hex         string     `json:"hex,omitempty"`         // only for this hex, where it replaces the ordinary tiles
+	More []TileStop `json:"more,omitempty"`
+	// Joins lists pairs of stops joined by track inside the tile (1860).
+	Joins [][2]int `json:"joins,omitempty"`
+	// Fixed marks a tile that may only be laid unturned (1860).
+	Fixed       bool     `json:"fixed,omitempty"`
+	Paths       [][2]int `json:"paths,omitempty"`       // edges joined to each other
+	NarrowPaths [][2]int `json:"narrowPaths,omitempty"` // paths with narrow gauge
+	DualPaths   [][2]int `json:"dualPaths,omitempty"`   // paths with dual gauge
+	Port        bool     `json:"port,omitempty"`        // only for port hexes
+	Hex         string   `json:"hex,omitempty"`         // only for this hex, where it replaces the ordinary tiles
 	// Fits widens the spaces a special tile can go on: "city" for a plain
 	// junction that replaces a city, "any" for a city on any empty space.
 	Fits string `json:"fits,omitempty"`
@@ -127,7 +131,13 @@ type Def struct {
 	JointRoutes bool `json:"jointRoutes,omitempty"`
 	// LondonGroup is the offboard group that needs the rail link power.
 	LondonGroup string `json:"londonGroup,omitempty"`
-	// UpgradeMode selects map-specific tile upgrade rules ("1862").
+	// HaltRoutes uses the 1860 solver: large stations, small stations and halts
+	// count separately, and halts earn the company a subsidy.
+	HaltRoutes bool `json:"haltRoutes,omitempty"`
+	// FromGame maps take trains, leases and the stage of the game from the
+	// tracker (1860, see Table); the page does not edit them.
+	FromGame bool `json:"fromGame,omitempty"`
+	// UpgradeMode selects map-specific tile rules ("1860" or "1862").
 	UpgradeMode string `json:"upgradeMode,omitempty"`
 	// LabelChanges lets a city change label on upgrade at a named hex (1862).
 	LabelChanges []LabelChange `json:"labelChanges,omitempty"`

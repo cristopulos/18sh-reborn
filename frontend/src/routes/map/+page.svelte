@@ -104,6 +104,9 @@
   // Follows the operating company unless a missed turn is being filled in.
   let turn = $derived(missed.find((t) => picked && sameTurn(t, picked)) ?? activeTurn);
 
+  // 1860 companies that may lay no track still run trains, without a turn on the map.
+  let runner = $derived(turn?.company ?? (def?.fromGame && game?.round === 'OR' ? game.activeCompany : undefined));
+
   let view = $derived.by(() => {
     if (!def) return { box: '0 0 1 1', width: 1, height: 1 };
     const points = def.hexes.map((h) => center(h.coord, def!.pointy, def!.swapAxes));
@@ -233,7 +236,7 @@
   /** 1846 Independent Railroads run trains without ever floating. */
   let floated = $derived(
     [
-      ...companies.filter((name) => game?.companies[name]?.floated),
+      ...companies.filter((name) => game?.companies[name]?.floated && game.companies[name].status !== 'NATIONALISED'),
       ...companies.filter((name) => board?.homes?.[name] === 'station'),
     ].map((name) => ({ name, ...colors(name) }))
   );
@@ -373,7 +376,8 @@
     });
     return [
       ...shown.map((name) => ({ name, ...colors(name), faded: !present(name) })),
-      ...tokens.map((name) => ({ name, ...colors(name) })),
+      // A bankrupt 1860 company's stations are turned over until it floats again.
+      ...tokens.map((name) => ({ name, ...colors(name), faded: !!def!.fromGame && !present(name) })),
     ];
   }
 
@@ -405,7 +409,7 @@
     {#if def && board}
       <button
         class:right={!def.values}
-        onclick={() => showRoutes(routing || (floated.find((c) => c.name === turn?.company) ?? floated[0])?.name || '')}
+        onclick={() => showRoutes(routing || (floated.find((c) => c.name === runner) ?? floated[0])?.name || '')}
       >{routing && routes ? `${routing} ${money(routes.total)}` : 'Best routes'}</button>
     {/if}
     {#if !online}<span class="offline">Offline, reconnecting…</span>{/if}
@@ -443,7 +447,7 @@
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if unsupported}
-    <p class="note">This game has no map yet. 1889, 18USA, 1830, 1846, 1849 and 1862 have maps.</p>
+    <p class="note">This game has no map yet. 1889, 18USA, 1830, 1846, 1849, 1860 and 1862 have maps.</p>
   {:else if def && board}
     <div class="map" bind:this={mapEl}>
       <svg
@@ -467,7 +471,7 @@
             onclick={() => openHex(hex)}
             onkeydown={(e) => onHexKey(e, hex)}
           >
-            <TileArt {tile} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} stations={stopsOf(tile).map((_, i) => stations(hex.coord, tile, i))} />
+            <TileArt {tile} pointy={def.pointy} step={def.jointRoutes || def.haltRoutes ? valueStep : undefined} stations={stopsOf(tile).map((_, i) => stations(hex.coord, tile, i))} />
             {#if ew > 0}
               <text class="ew" x={def.pointy ? 27 : 32} y={def.pointy ? -14 : 5}>+{ew}</text>
             {/if}
@@ -569,7 +573,7 @@
               onclick={() => lay({ tile: choice.tile.id!, rot: isLying ? nextRotation(choice, rot) : rot })}
             >
               <svg viewBox={`${-SIDE - 2} ${-SIDE - 2} ${2 * SIDE + 4} ${2 * SIDE + 4}`}>
-                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} step={def.jointRoutes ? valueStep : undefined} />
+                <TileArt tile={tileOn(def, open.hex, { tile: choice.tile.id!, rot })} pointy={def.pointy} step={def.jointRoutes || def.haltRoutes ? valueStep : undefined} />
               </svg>
               <small>
                 {#if hiddenTile}

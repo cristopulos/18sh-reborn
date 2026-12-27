@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"18sh-backend/internal/domain/board"
 	"18sh-backend/internal/domain/game"
@@ -29,9 +30,57 @@ func encode(kind string, payload any) []byte {
 // syncBoard brings the map's turns, stations and trains up to date with the
 // game. It reports whether anything changed.
 func syncBoard(def *board.Def, b *board.Board, state *game.State) bool {
-	turns := state.Round == game.RoundOR && b.SyncTurns(state.RoundNumber, state.ORNumber, state.ORQueue)
+	queue := state.ORQueue
+	table := syncTable(def, b, state)
+	if def.FromGame {
+		queue = tileLayers(state)
+	}
+	turns := state.Round == game.RoundOR && b.SyncTurns(state.RoundNumber, state.ORNumber, queue)
 	moved := b.SyncTakeovers(def, takeovers(state))
-	return b.SyncHomes(homes(def, state)) || moved || turns
+	return b.SyncHomes(homes(def, state)) || moved || turns || table
+}
+
+// syncTable copies the trains, leases and stage of an 1860 game to its map.
+func syncTable(def *board.Def, b *board.Board, state *game.State) bool {
+	if !def.FromGame {
+		return false
+	}
+	table := board.Table{Trains: map[string][]string{}, Leases: map[string]string{}, TracksClosed: state.TracksClosed1860()}
+	for _, train := range game.Trains1860 {
+		if state.TrainsSold[train.Name] > 0 {
+			table.Newest = train.Name
+		}
+	}
+	switch {
+	case state.Nationalised:
+		table.Era = board.EraBritish
+	case table.TracksClosed:
+		table.Era = board.EraSouthern
+	}
+	// Under the two lease options a leased train does not earn 40 and 20 for
+	// each station, so the map leaves it to the table.
+	leases := !state.Options[game.Option1860OriginalLease] && !state.Options[game.Option1860SimpleLease]
+	bank := state.SmallestBankTrain1860()
+	for name, comp := range state.Companies {
+		if len(comp.Trains) > 0 {
+			table.Trains[name] = slices.Clone(comp.Trains)
+		} else if leases && comp.Floated && state.Leasing1860(comp) && comp.Cash < bank.Cost {
+			table.Leases[name] = bank.Name
+		}
+	}
+	return b.SyncTable(table)
+}
+
+// tileLayers lists the companies of an 1860 operating round that may lay track:
+// none once the Southern Railway has closed it, and none in receivership.
+func tileLayers(state *game.State) []string {
+	if state.TracksClosed1860() {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(state.ORQueue), func(name string) bool {
+		comp := state.Companies[name]
+		return comp != nil && comp.Receivership
+	})
 }
 
 // homes says what the 1846 home cities hold where that does not follow from
@@ -108,7 +157,7 @@ func (c *Client) handleMap(raw json.RawMessage, editing bool) {
 	if editing {
 		var edit board.Edit
 		if err = json.Unmarshal(raw, &edit); err == nil {
-			err = checkCompany(def, state, edit)
+			err = checkEdit(def, state, edit)
 		}
 		if err == nil {
 			floated := map[string]bool{}
@@ -133,10 +182,14 @@ func (c *Client) handleMap(raw json.RawMessage, editing bool) {
 	}
 }
 
-// checkCompany refuses to add anything for a company that is not in the game,
-// on maps that do not list their companies themselves (18USA). Removing stays
-// possible, so leftovers can be cleaned up.
-func checkCompany(def *board.Def, state *game.State, e board.Edit) error {
+// checkEdit refuses trains on a map that takes them from the game (1860), and
+// to add anything for a company that is not in the game, on maps that do not
+// list their companies themselves (18USA). Removing stays possible, so
+// leftovers can be cleaned up.
+func checkEdit(def *board.Def, state *game.State, e board.Edit) error {
+	if def.FromGame && (e.Op == "train" || e.Op == "newest") {
+		return fmt.Errorf("the map takes the trains of %s from the game: enter them in the terminal", state.GameVariant)
+	}
 	if !e.On || e.Company == "" || len(def.Homes) > 0 || state.Companies[e.Company] != nil {
 		return nil
 	}

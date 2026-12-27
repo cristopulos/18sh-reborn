@@ -21,15 +21,21 @@ type Segment struct {
 // Stop stands for the hex's stop at either end of a Segment.
 const Stop = -1
 
+// joinEnd stands for stop slot of a tile at the end of a Segment that joins two
+// stops inside one hex (1860).
+func joinEnd(slot int) int { return -10 - slot }
+
 // Route is one train's run.
 type Route struct {
 	Train string    `json:"train"`
 	Value int       `json:"value"`
 	Stops []string  `json:"stops"` // hexes in running order; empty when the train cannot run
 	Track []Segment `json:"track"`
+	// Passed lists the small stations and halts an 1860 train does not call at.
+	Passed []string `json:"passed,omitempty"`
 	// Pullman, Skips and Extra tell what helped the train: the Pullman car, a
 	// city it passed (Union Switch) and a stop beyond its limit (Double Heading).
-	Subsidy int    `json:"subsidy,omitempty"` // 1862 local subsidy, paid to the treasury
+	Subsidy int    `json:"subsidy,omitempty"` // 1862 local or 1860 halt subsidy, paid to the treasury
 	Pullman bool   `json:"pullman,omitempty"`
 	Skips   string `json:"skips,omitempty"`
 	Extra   bool   `json:"extra,omitempty"`
@@ -41,12 +47,15 @@ type Route struct {
 type Routes struct {
 	Company string `json:"company"`
 	Total   int    `json:"total"`
-	// Revenue and Subsidy split the total in 1862: revenue is paid as dividend,
-	// subsidy goes to the treasury. Left zero by the other games.
-	Revenue int     `json:"revenue,omitempty"`
-	Subsidy int     `json:"subsidy,omitempty"`
-	Proven  bool    `json:"proven"`
-	Routes  []Route `json:"routes"`
+	// Revenue and Subsidy split the total in 1860 and 1862: revenue is paid as
+	// dividend, subsidy goes to the treasury. Left zero by the other games.
+	Revenue int `json:"revenue,omitempty"`
+	Subsidy int `json:"subsidy,omitempty"`
+	// Leased marks an insolvent 1860 company's run with a leased train; its
+	// revenue has to stay in the treasury.
+	Leased bool    `json:"leased,omitempty"`
+	Proven bool    `json:"proven"`
+	Routes []Route `json:"routes"`
 }
 
 // BestRoutes finds the most valuable runs for a company's trains. Every route
@@ -59,6 +68,9 @@ type Routes struct {
 func (b *Board) BestRoutes(ctx context.Context, def *Def, company string, floated map[string]bool, powers ...string) Routes {
 	if def.JointRoutes {
 		return b.BestJointRoutes(ctx, def, company, floated, powers...)
+	}
+	if def.HaltRoutes {
+		return b.bestHaltRoutes(ctx, def, company, floated)
 	}
 	trains := b.Running(def, company)
 	slices.SortStableFunc(trains, func(x, y Train) int { return y.reach() - x.reach() })

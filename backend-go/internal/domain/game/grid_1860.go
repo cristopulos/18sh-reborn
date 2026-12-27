@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"18sh-backend/internal/domain/entity"
 )
 
 // Market1860Cells is the printed 1860 market.
@@ -253,6 +255,12 @@ func (s *State) SmallestBankTrain1860() Train1860 {
 		}
 	}
 	return smallest
+}
+
+// Leasing1860 reports whether a company runs a leased train: it has none of its
+// own and is insolvent, or in receivership, where that needs no declaration.
+func (s *State) Leasing1860(comp *entity.Company) bool {
+	return len(comp.Trains) == 0 && (comp.Insolvent || comp.Receivership)
 }
 
 // TrainLimit1860 is the most trains a company may own (0 = no limit).

@@ -39,6 +39,10 @@
     Object.values(board.tokens).some((names) => names.includes(company)) ||
       (!!def.homes[company] && !['free', 'removed'].includes(board.homes?.[company] ?? ''))
   );
+  /** An insolvent 1860 company leases a train; it must not have one of its own. */
+  let lease = $derived(owned.length ? undefined : board.leases?.[company]);
+  let runs = $derived(owned.length > 0 || !!lease);
+  const eraNames = { southern: 'Southern Railway', british: 'British Rail' };
   const powerNames: Record<string, string> = {
     P17: 'Great Northern', P19: 'Union Switch', P30: 'Double Heading', MAIL: 'Mail Contract',
     LONDON: 'London rail link',
@@ -71,28 +75,36 @@
   </div>
 
   {#if company}
-    <div class="row">
-      <span>Trains:</span>
-      {#each owned as name, i (i)}
-        <button
-          class="owned"
-          disabled={!online}
-          aria-label={`Remove ${name}-train`}
-          onclick={() => send({ op: 'train', company, train: name, on: false })}
-        >{kind(name)?.car ? 'Pullman' : name}{isUsable(name) || kind(name)?.car ? '' : ' (last run)'} ✕</button>
-      {/each}
-      <span>Add:</span>
-      {#each usable as train (train.name)}
-        <button
-          disabled={!online}
-          aria-label={`Add ${train.name}-train`}
-          onclick={() => send({ op: 'train', company, train: train.name, on: true })}
-        >+{train.name}</button>
-      {/each}
-      {#each cars as car (car.name)}
-        <button disabled={!online} onclick={() => send({ op: 'train', company, train: car.name, on: true })}>+Pullman</button>
-      {/each}
-    </div>
+    {#if def.fromGame}
+      <p data-testid="trains">
+        {#if owned.length}Trains: <strong>{owned.join(', ')}</strong>
+        {:else if lease}No train: leases a <strong>{lease}</strong>
+        {:else}No train{/if}
+      </p>
+    {:else}
+      <div class="row">
+        <span>Trains:</span>
+        {#each owned as name, i (i)}
+          <button
+            class="owned"
+            disabled={!online}
+            aria-label={`Remove ${name}-train`}
+            onclick={() => send({ op: 'train', company, train: name, on: false })}
+          >{kind(name)?.car ? 'Pullman' : name}{isUsable(name) || kind(name)?.car ? '' : ' (last run)'} ✕</button>
+        {/each}
+        <span>Add:</span>
+        {#each usable as train (train.name)}
+          <button
+            disabled={!online}
+            aria-label={`Add ${train.name}-train`}
+            onclick={() => send({ op: 'train', company, train: train.name, on: true })}
+          >+{train.name}</button>
+        {/each}
+        {#each cars as car (car.name)}
+          <button disabled={!online} onclick={() => send({ op: 'train', company, train: car.name, on: true })}>+Pullman</button>
+        {/each}
+      </div>
+    {/if}
     {#if def.powers}
       <div class="row">
         <span>Private companies:</span>
@@ -113,7 +125,7 @@
         <strong>{company} has no home station on the map, so it cannot run a route.</strong>
         Close this, tap the hex of its home city, then tap {company} next to “Stations”.
       </p>
-    {:else if routes && owned.length}
+    {:else if routes && runs}
       <ol>
         {#each routes.routes as route, i (i)}
           <li>
@@ -123,6 +135,7 @@
               <strong>{money(route.value)}</strong>
               {#if route.subsidy}<em>{money(route.subsidy)} subsidy (treasury)</em>{/if}
               <span>{route.stops.map(place).join(' – ')}</span>
+              {#if route.passed?.length}<em>passes {route.passed.map(place).join(', ')}</em>{/if}
               {#if route.pullman}<em>with Pullman</em>{/if}
               {#if route.skips}<em>skips {place(route.skips)}</em>{/if}
               {#if route.extra}<em>one extra stop</em>{/if}
@@ -135,26 +148,34 @@
       </ol>
       <p data-testid="total">
         <strong>Total {money(routes.total)}</strong>
-        {#if def.jointRoutes || routes.subsidy !== undefined || routes.revenue !== undefined}
+        {#if def.jointRoutes || def.haltRoutes || routes.subsidy !== undefined || routes.revenue !== undefined}
           <span class="split">
             Revenue {money(routes.revenue ?? routes.total - (routes.subsidy ?? 0))} · Subsidy {money(routes.subsidy ?? 0)}
           </span>
         {/if}
       </p>
+      {#if routes.leased}<p>Leased train: the company keeps this revenue and pays no dividend.</p>{/if}
       {#if !routes.proven}<p class="warning">Time ran out: a better combination may exist.</p>{/if}
     {/if}
   {/if}
 
-  <label>
-    Newest train bought by anyone:
-    <select
-      disabled={!online}
-      value={newest < 0 ? def.trains[0].name : board.newest}
-      onchange={(e) => send({ op: 'newest', train: e.currentTarget.value })}
-    >
-      {#each def.trains.filter((t) => !t.car) as train (train.name)}<option>{train.name}</option>{/each}
-    </select>
-  </label>
+  {#if def.fromGame}
+    <p data-testid="stage">
+      {board.era ? eraNames[board.era] : `Newest train: ${board.newest || 'none yet'}`}.
+      Trains are entered in the terminal.
+    </p>
+  {:else}
+    <label>
+      Newest train bought by anyone:
+      <select
+        disabled={!online}
+        value={newest < 0 ? def.trains[0].name : board.newest}
+        onchange={(e) => send({ op: 'newest', train: e.currentTarget.value })}
+      >
+        {#each def.trains.filter((t) => !t.car) as train (train.name)}<option>{train.name}</option>{/each}
+      </select>
+    </label>
+  {/if}
 </section>
 
 <style>

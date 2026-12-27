@@ -56,6 +56,9 @@
         return { d: `M${at.x} ${at.y}L${point.x} ${point.y}`, gauge: gaugeOfEdge(stop, edge) };
       })
     ),
+    ...(tile.joins ?? []).map(([a, b]) => ({
+      d: `M${points[a].x} ${points[a].y}L${points[b].x} ${points[b].y}`, gauge: 'normal',
+    })),
   ]);
   let multi = $derived(stops.length > 1);
   let radius = $derived(stops.length >= 4 ? 8.5 : multi ? 10 : 12.5);
@@ -71,8 +74,8 @@
           slots: spots.map(([x, y], k) => ({ x: point.x + x, y: point.y + y, station: there[k] as Station | undefined })),
         };
       }
-      if (stop.kind === 'town') {
-        return { kind: 'town' as const, point: points[i] ?? { x: 0, y: 0 } };
+      if (stop.kind === 'town' || stop.kind === 'halt') {
+        return { kind: stop.kind, point: points[i] ?? { x: 0, y: 0 } };
       }
       return null;
     })
@@ -125,6 +128,9 @@
     {/each}
   {:else if stop?.kind === 'town'}
     <circle cx={stop.point.x} cy={stop.point.y} r={multi ? 6 : 7} fill="#20262d" stroke="#fff" stroke-width="2" />
+  {:else if stop?.kind === 'halt'}
+    <circle cx={stop.point.x} cy={stop.point.y} r="7" fill="#b9bec4" stroke="#20262d" stroke-width="1.5" />
+    <text x={stop.point.x} y={stop.point.y + 3.5} class="halt">£</text>
   {/if}
 {/each}
 {#if !multi && values.length}
@@ -159,6 +165,7 @@
   }
   .band { fill: none; pointer-events: none; }
   .station { font-size: 10.5px; }
+  .halt { font-size: 9.5px; fill: #20262d; }
   .value, .label {
     fill: #20262d;
     stroke: rgba(255, 255, 255, 0.85);
