@@ -13,6 +13,34 @@ import (
 	"18sh-backend/internal/domain/game/variants"
 )
 
+// privateRoster lists the game's privates. Before the first purchase the state
+// has none; the printed list then stands in and is not yet part of the state.
+func (gs *GameService) privateRoster() []*game.PrivateCompany {
+	if len(gs.state.Privates) > 0 {
+		return gs.state.Privates
+	}
+	return variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
+}
+
+// unknownPrivate refuses a name that fits no private, or several.
+func unknownPrivate(typed string, candidates []string, roster []*game.PrivateCompany) *game.Result {
+	typed = strings.ToUpper(typed)
+	if len(candidates) > 1 {
+		return ambiguous(typed, candidates)
+	}
+	var names []string
+	for _, private := range roster {
+		names = append(names, private.Name)
+	}
+	return game.NewResult(false, fmt.Sprintf("There is no private company %s — the privates are: %s", typed, strings.Join(names, ", ")), false)
+}
+
+// ambiguous refuses a name that fits several things and lists them.
+func ambiguous(typed string, candidates []string) *game.Result {
+	return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
+		strings.ToUpper(typed), strings.Join(candidates, ", ")), false)
+}
+
 // buyPrivateDirect records a manual private acquisition for any variant with a
 // private roster (1830, 1846, 18USA, 1889). The private draft/auction is played
 // physically at the table, so the tracker only records who ended up with which
@@ -48,14 +76,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	if rules := gs.rules(); rules.Phases.Enabled && rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
 		return game.NewResult(false, fmt.Sprintf("All private companies closed in phase %s", rules.PrivateClosePhase), false)
 	}
-	privates := gs.state.Privates
-	pendingRoster := false
+	privates := gs.privateRoster()
 	if len(privates) == 0 {
-		privates = variants.GetPrivateCompaniesForPlayers(gs.state.GameVariant, len(gs.state.Players))
-		if len(privates) == 0 {
-			return game.NewResult(false, fmt.Sprintf("Variant %q has no private companies", gs.state.GameVariant), false)
-		}
-		pendingRoster = true
+		return game.NewResult(false, fmt.Sprintf("Variant %q has no private companies", gs.state.GameVariant), false)
 	}
 
 	// 1849: a private that left the game with its company (11) has no owner
@@ -77,14 +100,10 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 			return game.NewResult(false, "All private companies are already owned", false)
 		}
 	} else {
-		for _, c := range privates {
-			if c.Name == companyName || (c.ID != "" && c.ID == companyName) {
-				company = c
-				break
-			}
-		}
+		var candidates []string
+		company, candidates, _ = game.FindPrivate(privates, gs.state.GameVariant, companyName)
 		if company == nil {
-			return game.NewResult(false, fmt.Sprintf("Private company %s not found", companyName), false)
+			return unknownPrivate(companyName, candidates, privates)
 		}
 		if gone(company) {
 			return game.NewResult(false, fmt.Sprintf("%s is closed", company.Name), false)
@@ -154,9 +173,7 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 	if player.Cash < price {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d for %s (has $%d)", buyer, price, company.Name, player.Cash), false)
 	}
-	if pendingRoster {
-		gs.state.Privates = privates
-	}
+	gs.state.Privates = privates
 	player.Cash -= price
 	company.Owner = buyer
 	company.SoldFor = price
@@ -266,6 +283,33 @@ func (gs *GameService) removePrivateIncome(private *game.PrivateCompany) {
 	}
 }
 
+// closeTarget finds what `close NAME` closes: the company of that exact name
+// (1830 `close B&O` is the railroad), then the private of that name (`close BO`,
+// `close Mohawk`), then whatever the start of a name fits.
+func (gs *GameService) closeTarget(name string) (*game.PrivateCompany, string, *game.Result) {
+	if _, exists := gs.state.Companies[name]; exists {
+		return nil, name, nil
+	}
+	private, candidates, exact := game.FindPrivate(gs.state.Privates, gs.state.GameVariant, name)
+	company, companies, _ := gs.state.ResolveCompanyToken(name)
+	if exact || private != nil && company == "" && len(companies) == 0 {
+		return private, "", nil
+	}
+	if company != "" && (private == nil && len(candidates) == 0 || game.SameToken(company, name)) {
+		return nil, company, nil
+	}
+	if private != nil {
+		candidates = append(candidates, private.Name)
+	}
+	if company != "" {
+		candidates = append(candidates, company)
+	}
+	if candidates = append(candidates, companies...); len(candidates) > 0 {
+		return nil, "", ambiguous(name, candidates)
+	}
+	return nil, "", game.NewResult(false, fmt.Sprintf("Company %s not found", name), false)
+}
+
 // closePrivateResult closes one named private company.
 func (gs *GameService) closePrivateResult(name string, private *game.PrivateCompany) *game.Result {
 	if !gs.closePrivate(private) {
@@ -302,14 +346,10 @@ func (gs *GameService) buyPrivateCompanyForRule(params map[string]interface{}) *
 		return game.NewResult(false, fmt.Sprintf("%s has not floated", buyer), false)
 	}
 
-	private, candidates, ok := gs.state.ResolvePrivateToken(privateName)
-	if !ok {
-		if len(candidates) > 1 {
-			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
-				strings.ToUpper(privateName), strings.Join(candidates, ", ")), false)
-		}
-		return game.NewResult(false, fmt.Sprintf("Private %s is not owned by a player (record ownership first: buy %s <player>)",
-			strings.ToUpper(privateName), strings.ToUpper(privateName)), false)
+	roster := gs.privateRoster()
+	private, candidates, _ := game.FindPrivate(roster, gs.state.GameVariant, privateName)
+	if private == nil {
+		return unknownPrivate(privateName, candidates, roster)
 	}
 	if private.Closed {
 		return game.NewResult(false, fmt.Sprintf("%s is closed", private.Name), false)
@@ -323,7 +363,7 @@ func (gs *GameService) buyPrivateCompanyForRule(params map[string]interface{}) *
 	owner := gs.state.Players[private.Owner]
 	if owner == nil {
 		if private.Owner == "" {
-			return game.NewResult(false, fmt.Sprintf("%s is not owned by a player", private.Name), false)
+			return game.NewResult(false, fmt.Sprintf("%s is not owned by a player (record ownership first: buy %s <player>)", private.Name, private.Name), false)
 		}
 		return game.NewResult(false, fmt.Sprintf("%s is owned by %s, not a player — companies can only buy a player's private",
 			private.Name, private.Owner), false)

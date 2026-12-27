@@ -961,6 +961,10 @@ func (gs *GameService) buyPrivateCompany(params map[string]interface{}) *game.Re
 	buyer := strings.ToUpper(getString(params, "buyer"))
 	privateName := strings.ToUpper(getString(params, "private"))
 	price := getInt(params, "price")
+	private, candidates, _ := game.FindPrivate(gs.privateRoster(), gs.state.GameVariant, privateName)
+	if private != nil {
+		privateName = private.Name
+	}
 
 	if !containsName(rules.CompanyOrder, buyer) {
 		return game.NewResult(false, fmt.Sprintf("%s is not an 1849 company — use %s",
@@ -980,9 +984,8 @@ func (gs *GameService) buyPrivateCompany(params map[string]interface{}) *game.Re
 	if rules.PrivateClosePhase != "" && gs.phaseAtLeast(rules.PrivateClosePhase) {
 		return game.NewResult(false, fmt.Sprintf("Companies can no longer buy privates from phase %s", rules.PrivateClosePhase), false)
 	}
-	private := gs.state.GetPrivate(privateName)
 	if private == nil {
-		return game.NewResult(false, fmt.Sprintf("Private %s is not owned by a player (record ownership first: buy %s <player>)", privateName, privateName), false)
+		return unknownPrivate(privateName, candidates, gs.privateRoster())
 	}
 	if private.Closed {
 		return game.NewResult(false, fmt.Sprintf("%s is closed", private.Name), false)

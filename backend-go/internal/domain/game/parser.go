@@ -28,6 +28,13 @@ var entityVerbAliases = map[string]string{
 	"div": "dividends",
 }
 
+// namingVerbs are the global commands whose second token is a name, so that
+// `player div 600` adds a player called DIV.
+var namingVerbs = map[string]bool{
+	"player": true, "p": true, "remove": true, "close": true, "order": true, "turnorder": true, "merge": true,
+	"corporder": true, "corp-order": true, "bankrupt": true, "lastcert": true, "buy": true, "variant": true, "var": true,
+}
+
 // normalizeVerbAliases rewrites the entity verb (the second token) to its
 // canonical form. Global verbs and single-token commands are untouched.
 func normalizeVerbAliases(parts []string) []string {
@@ -51,18 +58,32 @@ func normalizeVerbAliases(parts []string) []string {
 // comes back as CmdInvalid instead of silently running with a zero.
 func ParseCommandParts(parts []string) *Command {
 	var args argParser
-	cmd := args.parse(parts)
-	if cmd != nil && args.bad != "" {
+	return args.command(parts)
+}
+
+func (p *argParser) command(parts []string) *Command {
+	cmd := p.parse(parts)
+	if cmd != nil && p.bad != "" {
 		return &Command{
 			Type:   CmdInvalid,
-			Params: map[string]interface{}{"error": args.bad},
+			Params: map[string]interface{}{"error": p.bad},
 		}
 	}
 	return cmd
 }
 
+// ParseEntityCommandParts parses a line that starts with a player or company,
+// even when its name is also a command word (a player P).
+func ParseEntityCommandParts(parts []string) *Command {
+	args := argParser{entityFirst: true}
+	return args.command(parts)
+}
+
 // argParser remembers the first malformed argument seen while parsing.
-type argParser struct{ bad string }
+type argParser struct {
+	bad         string
+	entityFirst bool // the first token names a player or company
+}
 
 // maxTypedNumber is the single bound on whole numbers written by the user.
 // It keeps every command's arithmetic far from integer overflow.
@@ -160,10 +181,16 @@ func (p *argParser) parse(parts []string) *Command {
 	if len(parts) == 0 {
 		return nil
 	}
-	parts = normalizeVerbAliases(parts)
+	global := strings.ToLower(parts[0])
+	if p.entityFirst {
+		global = ""
+	}
+	if !namingVerbs[global] {
+		parts = normalizeVerbAliases(parts)
+	}
 
 	// Check for global commands first
-	switch strings.ToLower(parts[0]) {
+	switch global {
 	case "player", "p":
 		if len(parts) >= 3 {
 			return &Command{

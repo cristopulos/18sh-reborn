@@ -10,6 +10,7 @@ package application_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -50,7 +51,7 @@ type tableView struct {
 	credits, toBank      bool
 	lner, gameOver       bool
 	certCounts           map[string]int
-	scores               map[string]int
+	scores, worth        map[string]int
 	gone, removed        []string        // companies that left play; 1846: not in this game
 	decided              map[string]bool // companies that paid or kept revenue this operating round
 	ran                  map[string]bool // the same, with a Hudson manoeuvre or a turn ended without revenue
@@ -73,7 +74,7 @@ func viewOf(st *game.State) *tableView {
 		order: slices.Clone(st.TurnOrder), queue: slices.Clone(st.ORQueue), active: st.ActiveCompany,
 		orRate: st.ORInterestRate, rate: st.InterestRate, loansTaken: st.LoansTaken, bankSize: st.BankSize,
 		credits: st.CompanyCredits, toBank: st.SharesToBank, lner: st.LNERFormed, gameOver: st.GameOver,
-		certCounts: map[string]int{}, scores: map[string]int{},
+		certCounts: map[string]int{}, scores: map[string]int{}, worth: maps.Clone(st.NetWorth),
 		removed: slices.Clone(st.RemovedCorps), decided: map[string]bool{}, ran: map[string]bool{},
 		eTokenSold: st.ETokenSold, roundingMethod: st.RoundingMethod, layout: st.MarketLayout,
 		seats: st.PlayerCount, certLimit: st.CertLimit,
@@ -1657,9 +1658,6 @@ func checkSharesMoved(cmd *game.Command, before, after *tableView) []problem {
 // checkScores works out the final scores from the table: money, shares at the
 // market price and open privates, less open shorts.
 func checkScores(v *tableView) []problem {
-	if !v.gameOver {
-		return nil
-	}
 	var out []problem
 	for _, name := range sortedKeys(v.players) {
 		p := v.players[name]
@@ -1688,7 +1686,10 @@ func checkScores(v *tableView) []problem {
 		if v.variant == "1849" {
 			want = max(0, want-p.Penalty)
 		}
-		if got := v.scores[name]; got != want {
+		if got := v.worth[name]; got != want {
+			out = append(out, problem{key: "net worth", text: fmt.Sprintf("%s's net worth is %d, want %d", name, got, want)})
+		}
+		if got := v.scores[name]; v.gameOver && got != want {
 			out = append(out, problem{key: "score", text: fmt.Sprintf("%s's score is %d, want %d", name, got, want)})
 		}
 	}

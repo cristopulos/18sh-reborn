@@ -224,7 +224,7 @@ func TestFreeShareBeforePresident(t *testing.T) {
 			refuse(t, svc, "A buys 1 "+c.company+" from "+c.company, "president")
 			mustPlay(t, svc, "next OR", "next SR")
 			refuse(t, svc, "A sells 1 "+c.company, "president")
-			refuse(t, svc, c.company+" par "+c.pars[1]+" ZED", "not found")
+			refuse(t, svc, c.company+" par "+c.pars[1]+" ZED", "no player ZED")
 			mustPlay(t, svc, c.company+" par "+c.pars[1]+" B")
 			st := svc.GetState()
 			comp := st.Companies[c.company]

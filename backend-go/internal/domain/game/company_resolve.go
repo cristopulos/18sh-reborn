@@ -25,6 +25,12 @@ func normalizeCompanyToken(token string) string {
 	return b.String()
 }
 
+// SameToken reports whether two tokens are the same name apart from case and
+// punctuation ("bo" and "B&O").
+func SameToken(a, b string) bool {
+	return normalizeCompanyToken(a) != "" && normalizeCompanyToken(a) == normalizeCompanyToken(b)
+}
+
 // ResolveCompanyToken maps a typed company token to the canonical company key.
 //
 // Rules, in order:

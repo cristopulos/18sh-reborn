@@ -89,6 +89,19 @@ next OR
 Each accepted command prints a short result in the terminal, and the result is
 added to the history on the dashboard.
 
+## The terminal screen
+
+The line above the input shows the round, whose turn it is (a player, or in an
+operating round the company and its president) and what the bank has left. The
+18USA bank is unlimited; `not set` means that the variant has no bank until you
+type `banksize`.
+
+The company list is in operating order during an operating round and in
+alphabetical order otherwise, so it does not jump when a price changes. In 18Mex,
+which has no operating order, it is always alphabetical. The lists grow with the
+terminal. When rows do not fit, the lower border says how many are hidden; PgUp
+and PgDn scroll.
+
 ## Commands
 
 Commands are typed in the TUI. The grammar is `<entity> <action> <params>` for
@@ -102,6 +115,14 @@ anything a player or a company does; the rest are global commands.
   private company (see Privates). 1862 has fixed prices and refuses it.
 - A share count with no number means 1.
 - Player names are upper-cased.
+- Common variants of a command work too, as long as they can mean only one
+  thing: `ALICE buy 2 PRR`, `ALICE buys 2 PRR from the IPO`, `ALICE sell 2 PRR`,
+  `ALICE buys 2 PRR for $67 each`, `BOB pays ALICE 50`, `PRR withholds 200`,
+  `next stock round`, and `pass` or `done` for whoever's turn it is.
+- A line that could mean two things is refused, with the ways to say each:
+  `ALICE buys PRR 2` (two shares, or a price of 2?), `ALICE sells 2 PRR for 134`
+  (each, or for both?). Other refusals name the mistake and show a correct
+  command with your own players and companies.
 - Company tokens match an existing company by exact name or a unique prefix,
   ignoring punctuation: `bo` and `b&o` both mean B&O.
 - The variant and the player list lock once the game has started.
@@ -151,7 +172,9 @@ start with `par` at 10 shares.
 | `PLAYER short n CO [@price]` | Short shares (18USA and 18Mex) | `Charlie short 1 PRR @100` |
 | `PLAYER transfer n CO to PLAYER2` | Friendly sale at market value (18USA M&A round) | `Alice transfer 2 PRR to Bob` |
 
-- `from <CO>` takes the company's own unsold stock. Before the company floats
+- `from <CO>` takes the company's own unsold stock; `from IPO`, `from treasury`
+  and `from the company` say the same. `from POOL` and `from the market` are the
+  bank pool. Before the company floats
   that is the only way to buy its unsold shares; shares already in the bank pool
   can still be bought at the market price, and the money goes to the bank. In 1862 chartered IPO shares cost par
   and the money goes to the bank; an unchartered company's treasury shares cost
@@ -228,6 +251,15 @@ start with `par` at 10 shares.
 | `CO buy PRIVATE PRICE` | A company buys a player's private (1830/1889: half to twice face; 1846: $1 to list price; 1849: 1–2× value) | `PRR buy SVN 40` |
 | `PLAYER buy PRIVATE PRICE` | In 1830, buy a private from another player at the agreed price | `BOB buy M&H 150` |
 | `closeprivates` (`closeprivs`) | Close every closable private; its income leaves the owner once | `closeprivates` |
+
+A private can be typed by its token in any case, with or without `&` (`D&H`,
+`dh`), by its printed name (`Delaware & Hudson`, `Delaware and Hudson`) or by the
+start of either (`moh`, `Delaware`). When several fit, the refusal lists them.
+
+`PLAYER buys PRIVATE [PRICE]` and `PLAYER sells PRIVATE to CO for PRICE` work as
+well. Where a private and a railroad share a name (1830 B&O, 1889 TR), `buy B&O`
+is the private and `buys B&O` a share; a line that leaves it open is refused with
+both forms.
 
 Private companies exist in 1830, 1846, 1889 Shikkoku, 18USA (P1–P30) and 1849
 (SCE, SIGI, CNM, SMS, RSA); 1862 has none. The private auction (1830) and the
@@ -692,7 +724,8 @@ The TUI serves the built web pages on the same port as the WebSocket server
 `/` without a game name lists the saved games.
 
 The dashboard is read-only: it cannot change the game. It shows the players
-with their cash, income, holdings and net worth, the companies, the stock
+with their cash, income, holdings and net worth (what they would score if the
+game ended now, by the variant's own final scoring), the companies, the stock
 market, and the history of everything entered in the TUI. For 18USA it also
 shows the loan pool and the interest rate. When the game is over it shows the
 final scores.

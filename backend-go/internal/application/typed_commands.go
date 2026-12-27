@@ -1,0 +1,684 @@
+// internal/application/typed_commands.go
+//
+// What a person types at the table. The strict grammar lives in the domain
+// parser and always wins: a line it understands, with names the game knows, is
+// never reinterpreted. Any other line is rewritten to the strict grammar where
+// it can mean only one thing, or refused with what is wrong and an example that
+// uses the game's own names. Nothing here changes the game.
+package application
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"18sh-backend/internal/domain/game"
+)
+
+// typedVerbs maps what people type after a name to the strict verb.
+var typedVerbs = map[string]string{
+	"buy": "buy", "buys": "buy", "b": "buy", "bought": "buy", "purchase": "buy", "purchases": "buy",
+	"sell": "sell", "sells": "sell", "s": "sell", "sold": "sell",
+	"short": "short", "shorts": "short", "shorted": "short",
+	"give": "give", "gives": "give", "gave": "give", "pay": "pay", "pays": "pay", "paid": "pay",
+	"pass": "pass", "passes": "pass", "passed": "pass",
+	"done": "done", "finished": "done", "finishes": "done", "finish": "done", "end": "done", "ends": "done",
+	"par": "par", "pars": "par", "parred": "par",
+	"float": "float", "floats": "float", "floated": "float", "f": "float",
+	"value": "value", "val": "value", "v": "value", "price": "value",
+	"cash": "cash", "c": "cash", "income": "income", "i": "income",
+	"revenue": "revenue", "rev": "revenue", "runs": "revenue", "run": "revenue", "earns": "revenue",
+	"withhold": "withhold", "withholds": "withhold", "withheld": "withhold", "keeps": "withhold", "retains": "withhold",
+	"dividends": "dividends", "dividend": "dividends", "div": "dividends", "d": "dividends",
+	"halfdividends": "halfdividends", "halfdividend": "halfdividends", "half": "halfdividends",
+	"take": "take", "takes": "take", "loan": "loan", "loans": "loan", "ln": "loan",
+	"repay": "repay", "repays": "repay", "rep": "repay", "interest": "interest", "int": "interest",
+	"issue": "issue", "issues": "issue", "redeem": "redeem", "redeems": "redeem",
+	"split": "split", "splits": "split", "convert": "convert", "converts": "convert",
+	"transfer": "transfer", "transfers": "transfer",
+	"liquidate": "liquidate", "liquidates": "liquidate", "liq": "liquidate",
+	"acquire": "acquire", "acq": "acquire", "acquires": "acquires", "merge": "merges", "merges": "merges",
+	"close": "close", "closes": "close", "tokens": "tokens", "hudson": "hudson",
+	"refinance": "refinance", "refinances": "refinance", "trainless": "trainless",
+	"etoken": "etoken", "rescue": "rescue", "red": "red", "unred": "unred", "bankrupt": "bankrupt",
+}
+
+// fillerWords carry no meaning between the parts of a trade.
+var fillerWords = map[string]bool{
+	"a": true, "an": true, "the": true, "of": true, "in": true, "share": true, "shares": true, "stock": true,
+	"cert": true, "certs": true, "certificate": true, "certificates": true, "private": true, "each": true, "apiece": true,
+}
+
+// roundWords maps the ways to name a round to its short form.
+var roundWords = map[string]string{
+	"sr": "SR", "stock": "SR", "or": "OR", "operating": "OR", "operation": "OR",
+	"ma": "MA", "m&a": "MA", "merger": "MA", "mergers": "MA",
+}
+
+// revenueWords maps the ways to say what happens to revenue to the decision.
+var revenueWords = map[string]string{
+	"keep": "keep", "keeps": "keep", "kept": "keep", "k": "keep", "withhold": "keep", "withholds": "keep", "withheld": "keep",
+	"retain": "keep", "retains": "keep", "retained": "keep",
+	"dividend": "dividend", "dividends": "dividend", "div": "dividend", "d": "dividend", "pay": "dividend", "pays": "dividend",
+	"paid": "dividend", "payout": "dividend", "full": "dividend", "distribute": "dividend",
+	"half": "half", "halfdividend": "half", "halfdividends": "half", "halfdiv": "half", "halfpay": "half",
+}
+
+var (
+	typedAmount    = regexp.MustCompile(`^(@?)([+-]?)(?:\$|£|¥|L\.)?([+-]?)(\d{1,3}(?:,\d{3})+|\d+)$`)
+	gluedCount     = regexp.MustCompile(`(?i)^(buys?|sells?|b|s)(\d+)$`)
+	timesCount     = regexp.MustCompile(`(?i)^(?:(\d+)x|x(\d+))$`)
+	signedCashOnly = regexp.MustCompile(`^[+-]\d+$`)
+)
+
+// Parse reads one typed line. It returns the command, or a refusal that
+// explains the line, or neither when the line looks like no command at all.
+func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	strict := gs.parseWords(words)
+	if gs.twoMeanings(words) == "" && gs.understood(strict) {
+		return strict, nil
+	}
+	refused := func(why string) (*game.Command, *game.Result) {
+		res := game.NewResult(false, why, false)
+		gs.useCurrency(res)
+		return nil, res
+	}
+
+	words = gs.tidy(words)
+	if why := gs.twoMeanings(words); why != "" {
+		return refused(why)
+	}
+	if cmd := gs.parseWords(words); gs.understood(cmd) {
+		return cmd, nil
+	}
+	rewritten, why := gs.interpret(words)
+	if why != "" {
+		return refused(why)
+	}
+	if rewritten != nil {
+		if cmd := gs.parseWords(rewritten); cmd != nil && cmd.Type != game.CmdInvalid {
+			return cmd, nil
+		}
+		words = rewritten
+	}
+	if strict == nil || strict.Type == game.CmdInvalid {
+		if why := gs.explain(words, strict); why != "" {
+			return refused(why)
+		}
+	}
+	return strict, nil
+}
+
+// parseWords runs the strict grammar. A line that starts with the exact name of
+// a player or company and a verb is about them, even when the name is also a
+// command word (a player P: `P buys 2 PRR`).
+func (gs *GameService) parseWords(words []string) *game.Command {
+	if len(words) >= 2 && typedVerbs[strings.ToLower(words[1])] != "" && gs.Knows(words[0]) {
+		return game.ParseEntityCommandParts(words)
+	}
+	return game.ParseCommandParts(words)
+}
+
+// Knows reports whether a word is the exact name of a player or company.
+func (gs *GameService) Knows(word string) bool {
+	name := strings.ToUpper(word)
+	return gs.state.Players[name] != nil || gs.state.Companies[name] != nil
+}
+
+func (gs *GameService) isPlayer(word string) bool {
+	return gs.state.Players[strings.ToUpper(word)] != nil
+}
+
+// inPlay reports whether a word names one company of the game, or the start of
+// several (the handlers then list them).
+func (gs *GameService) inPlay(word string) bool {
+	_, candidates, ok := gs.state.ResolveCompanyToken(word)
+	return ok || len(candidates) > 1
+}
+
+// printed returns the variant's own company of that name, in play or not.
+func (gs *GameService) printed(word string) string {
+	if alias, ok := gs.state.CompanyAlias(word); ok {
+		return alias
+	}
+	name, _ := game.PrintedCorporation(gs.state.GameVariant, word)
+	return name
+}
+
+func (gs *GameService) isEntity(word string) bool {
+	return gs.isPlayer(word) || gs.inPlay(word)
+}
+
+func (gs *GameService) private(word string) (found *game.PrivateCompany, candidates []string, exact bool) {
+	return game.FindPrivate(gs.privateRoster(), gs.state.GameVariant, word)
+}
+
+// understood reports whether a strictly parsed command names only players,
+// companies, privates, rounds and decisions that exist.
+func (gs *GameService) understood(cmd *game.Command) bool {
+	if cmd == nil || cmd.Type == game.CmdInvalid {
+		return false
+	}
+	str := func(key string) string { return getString(cmd.Params, key) }
+	player := func(key string) bool { return str(key) == "" || gs.isPlayer(str(key)) }
+	switch cmd.Type {
+	case game.CmdAddPlayer, game.CmdAddCompany, game.CmdBuyToken:
+		return true
+	case game.CmdRemovePlayer, game.CmdPass, game.CmdRescue:
+		return gs.isPlayer(str("name") + str("player"))
+	case game.CmdAdjustCash, game.CmdSetIncome:
+		return gs.isEntity(str("entity"))
+	case game.CmdTransferCash:
+		return gs.isEntity(str("from")) && gs.isEntity(str("to"))
+	case game.CmdBuyShares:
+		source := str("source")
+		return gs.isEntity(str("buyer")) && gs.inPlay(str("company")) && !gs.privateNotShares(str("company")) &&
+			(source == "" || source == "BANK" || source == game.PoolOwner || !gs.isPlayer(source) && gs.inPlay(source))
+	case game.CmdSellShares:
+		return gs.isEntity(str("seller")) && gs.inPlay(str("company"))
+	case game.CmdShortShares:
+		return gs.isPlayer(str("player")) && gs.inPlay(str("company"))
+	case game.CmdTransferShares:
+		return gs.isPlayer(str("from")) && gs.isPlayer(str("to")) && gs.inPlay(str("company"))
+	case game.CmdBuyPrivate:
+		return gs.understoodPrivatePurchase(cmd)
+	case game.CmdSetPar:
+		return player("president") && player("starter") && !gs.isPlayer(str("company"))
+	case game.CmdPayRevenue:
+		return gs.inPlay(str("company")) && slices.Contains([]string{"keep", "dividend", "div", "d", "half", "halfdividend", "halfdiv"}, str("decision"))
+	case game.CmdNextRound:
+		return slices.Contains([]string{"SR", "OR", "MA", "AR", "DRAFT"}, strings.ToUpper(str("round")))
+	case game.CmdMerge:
+		return gs.inPlay(str("absorbed")) && gs.inPlay(str("survivor")) && player("initiator")
+	case game.CmdRemoveCompany:
+		private, candidates, _ := gs.private(str("name"))
+		return private != nil || len(candidates) > 1 || gs.inPlay(str("name")) || gs.printed(str("name")) != ""
+	case game.CmdSetTurnOrder:
+		names, _ := cmd.Params["players"].([]string)
+		return !slices.ContainsFunc(names, func(name string) bool { return !gs.isPlayer(name) })
+	}
+	for _, key := range companyTokenParams[cmd.Type] {
+		if name := str(key); name != "" && !gs.inPlay(name) {
+			return false
+		}
+	}
+	return true
+}
+
+// privateNotShares reports whether a word that starts a company's name is the
+// exact name of a private (18USA P1 …).
+func (gs *GameService) privateNotShares(word string) bool {
+	_, _, exact := gs.private(word)
+	return exact && !gs.exactCompany(word)
+}
+
+// exactCompany reports whether a word names a company in full, apart from case
+// and punctuation.
+func (gs *GameService) exactCompany(word string) bool {
+	name, _, ok := gs.state.ResolveCompanyToken(word)
+	if alias, known := gs.state.CompanyAlias(word); ok && known && alias == name {
+		return true
+	}
+	return ok && game.SameToken(name, word)
+}
+
+// understoodPrivatePurchase checks `buy PRIVATE PLAYER PRICE` in its strict
+// forms. Those are always about a private, but a name that a company also has
+// needs a second look when the private cannot be what is meant.
+func (gs *GameService) understoodPrivatePurchase(cmd *game.Command) bool {
+	name, buyer, starter := getString(cmd.Params, "company"), getString(cmd.Params, "player"), getString(cmd.Params, "starter")
+	if starter != "" && !gs.isPlayer(starter) || buyer != "" && !gs.isEntity(buyer) {
+		return false
+	}
+	if name == "" {
+		return true
+	}
+	private, _, exact := gs.private(name)
+	switch {
+	case private == nil:
+		return false
+	case buyer != "" && !gs.isPlayer(buyer):
+		return true // companies buy privates, not shares, with this verb
+	case !exact:
+		return !gs.inPlay(name) && !gs.isPlayer(name)
+	case !gs.exactCompany(name):
+		return true
+	}
+	_, priced := cmd.Params["price"]
+	resale := priced && gs.rules().PrivatePurchase.BetweenPlayers
+	return !private.Closed && (private.Owner == "" || resale)
+}
+
+// twoMeanings refuses `ALICE buys PRR 2`: the strict grammar reads the bare
+// number as a price, the player almost certainly means two shares.
+func (gs *GameService) twoMeanings(words []string) string {
+	if len(words) != 4 || !gs.isEntity(words[0]) || !gs.inPlay(words[2]) {
+		return ""
+	}
+	verb := typedVerbs[strings.ToLower(words[1])]
+	n, err := strconv.Atoi(words[3])
+	company, _, ok := gs.state.ResolveCompanyToken(words[2])
+	if err != nil || !ok || n < 1 || verb != "sell" && (verb != "buy" || !gs.exactCompany(words[2])) {
+		return ""
+	}
+	if private, _, exact := gs.private(words[2]); verb == "buy" && exact && !private.Closed {
+		return ""
+	}
+	if n > gs.state.Companies[company].ShareSize {
+		return ""
+	}
+	who, verb := strings.ToUpper(words[0]), verb+"s"
+	return fmt.Sprintf("Is %d the number of shares or the price? Type `%s %s %d %s` for %d shares, or `%s %s 1 %s @%d` for the price",
+		n, who, verb, n, company, n, who, verb, company, n)
+}
+
+// tidy cleans amounts ($1,000), punctuation (ALICE,) and split names (B & O,
+// Delaware & Hudson) without changing what the line says.
+func (gs *GameService) tidy(words []string) []string {
+	var out []string
+	for _, word := range words {
+		if !gs.Knows(word) {
+			word = strings.TrimRight(word, ",;!")
+			if len(word) > 2 {
+				word = strings.TrimRight(word, ".")
+			}
+			if m := typedAmount.FindStringSubmatch(word); m != nil && (m[2] == "" || m[3] == "") {
+				word = m[1] + m[2] + m[3] + strings.ReplaceAll(m[4], ",", "")
+			}
+			if at := strings.Index(word, "@"); at > 0 {
+				out = append(out, word[:at])
+				word = word[at:]
+			}
+		}
+		if word != "" {
+			out = append(out, word)
+		}
+	}
+	for i := 1; i+1 < len(out); i++ {
+		if out[i] == "&" {
+			out = slices.Replace(out, i-1, i+2, out[i-1]+"&"+out[i+1])
+			i--
+		}
+	}
+	for i := 0; i+1 < len(out); i++ {
+		if out[i] == "@" || (out[i] == "+" || out[i] == "-") && i > 0 && typedVerbs[strings.ToLower(out[i-1])] == "cash" {
+			out = slices.Replace(out, i, i+2, out[i]+strings.TrimPrefix(out[i+1], "@"))
+		}
+	}
+	if len(out) >= 2 {
+		if m := gluedCount.FindStringSubmatch(out[1]); m != nil && gs.isEntity(out[0]) {
+			out = slices.Replace(out, 1, 2, m[1], m[2])
+		}
+	}
+	return gs.joinPrivateNames(out)
+}
+
+// joinPrivateNames replaces a private's printed name of several words by its
+// ticker, in purchases, sales and `close`.
+func (gs *GameService) joinPrivateNames(words []string) []string {
+	start := -1
+	for i := 0; i < min(2, len(words)); i++ {
+		if verb := typedVerbs[strings.ToLower(words[i])]; verb == "buy" || verb == "sell" || verb == "close" {
+			start = i + 1
+		}
+	}
+	if start < 0 {
+		return words
+	}
+	stops := func(word string) bool {
+		lower := strings.ToLower(word)
+		return strings.HasPrefix(word, "@") || gs.isPlayer(word) || slices.Contains([]string{"from", "to", "by", "for", "at"}, lower)
+	}
+	for i := start; i < len(words); i++ {
+		if fillerWords[strings.ToLower(words[i])] {
+			continue
+		}
+		end := i
+		for end < len(words) && end < i+6 && !stops(words[end]) {
+			end++
+		}
+		for ; end >= i+2; end-- {
+			private, _, exact := gs.private(strings.Join(words[i:end], " "))
+			if private == nil || gs.numberNotName(words[i:end], exact) {
+				continue
+			}
+			name := private.Name
+			if private.ID != "" {
+				name = private.ID
+			}
+			return slices.Replace(slices.Clone(words), i, end, name)
+		}
+	}
+	return words
+}
+
+// numberNotName reports whether a run of words holds a price rather than a
+// number that belongs to the private's name: `P1 4` is P1 for 4, `Big 4` a name.
+func (gs *GameService) numberNotName(run []string, exact bool) bool {
+	rest := slices.DeleteFunc(slices.Clone(run), func(word string) bool { _, err := strconv.Atoi(word); return err == nil })
+	if len(rest) == len(run) {
+		return false
+	}
+	_, _, named := gs.private(strings.Join(rest, " "))
+	return !exact || named || len(rest) == 0
+}
+
+// interpret rewrites a line to the strict grammar, or says why it cannot.
+// Neither means that nothing better than the strict reading was found.
+func (gs *GameService) interpret(words []string) (rewritten []string, why string) {
+	if out, why := gs.interpretGameCommand(words); out != nil || why != "" {
+		return out, why
+	}
+	if len(words) < 2 {
+		return nil, ""
+	}
+	subject, rest := words[0], words[2:]
+	verb := typedVerbs[strings.ToLower(words[1])]
+	if first := typedVerbs[strings.ToLower(words[0])]; first != "" && !gs.Knows(words[0]) && (verb == "" || gs.Knows(words[1])) {
+		verb, subject, rest = first, "", words[1:]
+		switch company := gs.printed(words[1]); {
+		case verb == "buy" && !gs.isPlayer(words[1]):
+			// `buy 2 PRR ALICE`: the buyer is read from the rest.
+		case gs.isEntity(words[1]), company != "":
+			subject, rest = words[1], words[2:]
+		}
+	}
+	switch {
+	case verb == "" && len(words) == 2 && gs.isEntity(subject) && signedCashOnly.MatchString(words[1]):
+		return []string{subject, "cash", words[1]}, ""
+	case verb == "" && len(words) >= 3 && !gs.isEntity(subject) && !gs.Knows(words[1]) && slices.ContainsFunc(words[2:min(4, len(words))], func(w string) bool {
+		v := typedVerbs[strings.ToLower(w)]
+		return v == "buy" || v == "sell" || v == "pass"
+	}):
+		return nil, gs.unknownName(words[0]+" "+words[1], "")
+	case verb == "":
+		return nil, ""
+	}
+	if subject != "" && !gs.isEntity(subject) {
+		starts := verb == "par" || verb == "float"
+		if company := gs.printed(subject); company == "" && !starts {
+			return nil, gs.unknownName(subject, verb)
+		} else if !starts {
+			return nil, gs.notStarted(company)
+		}
+	}
+	switch verb {
+	case "buy", "sell", "short":
+		if at := slices.IndexFunc(rest, isTokenWord); at > 0 && len(rest) == 3 && verb == "buy" && gs.inPlay(subject) {
+			// `AFG buys RCS token 40`
+			return append([]string{subject, "buys", "token"}, slices.Delete(slices.Clone(rest), at, at+1)...), ""
+		}
+		return gs.interpretTrade(subject, verb, rest, strings.ToLower(words[1]) == "buys" || strings.ToLower(words[0]) == "buys")
+	case "give", "pay":
+		return gs.interpretGift(subject, verb, rest)
+	case "par":
+		return gs.interpretPar(subject, rest)
+	case "revenue", "withhold":
+		return gs.interpretRevenue(subject, verb, rest)
+	case "take", "loan":
+		return interpretLoan(subject, verb, rest)
+	case "merges":
+		if len(rest) == 2 && slices.Contains([]string{"into", "to", "+"}, strings.ToLower(rest[0])) {
+			return []string{"merge", subject, "+", rest[1]}, ""
+		}
+	case "acquires":
+		if len(rest) >= 2 {
+			return nil, fmt.Sprintf("The company that is bought comes first — to record that %[1]s buys %[2]s: %[2]s acquire %[1]s %[3]s",
+				strings.ToUpper(subject), strings.ToUpper(rest[0]), rest[1])
+		}
+	case "transfer":
+		if len(rest) == 3 && gs.isPlayer(rest[2]) {
+			return []string{subject, "transfer", rest[0], rest[1], "to", rest[2]}, ""
+		}
+	case "close":
+		if len(rest) == 0 && subject != "" {
+			return []string{"close", subject}, ""
+		}
+	default:
+		if subject != "" {
+			return append([]string{subject, verb}, rest...), ""
+		}
+	}
+	return nil, ""
+}
+
+// interpretGameCommand handles lines that are about the game: rounds, players,
+// the bank, passing for whoever is to move.
+func (gs *GameService) interpretGameCommand(words []string) ([]string, string) {
+	lower := make([]string, len(words))
+	for i, word := range words {
+		lower[i] = strings.ToLower(word)
+	}
+	phrase := strings.Join(lower, " ")
+	switch phrase {
+	case "end game", "end the game", "finish game", "finish the game", "game over":
+		return []string{"end_game"}, ""
+	case "close privates", "close all privates", "close the privates":
+		return []string{"closeprivates"}, ""
+	case "pass":
+		if gs.state.Round == game.RoundSR && gs.state.NextSRPlayer != "" {
+			return []string{gs.state.NextSRPlayer, "pass"}, ""
+		}
+		return nil, "Who passes? Example: " + gs.playerExample() + " pass"
+	case "done":
+		if gs.state.ActiveCompany != "" {
+			return []string{gs.state.ActiveCompany, "done"}, ""
+		}
+		return nil, "Which company is done? Example: " + gs.companyExample() + " done"
+	}
+
+	round := slices.DeleteFunc(slices.Clone(lower), func(w string) bool {
+		return slices.Contains([]string{"next", "start", "begin", "the", "a", "round"}, w)
+	})
+	about := lower[0] == "next" || lower[0] == "start" || lower[0] == "begin" || len(lower) <= 2 && lower[len(lower)-1] == "round" || len(lower) == 1
+	if about && len(round) == 1 && roundWords[round[0]] != "" {
+		return []string{"next", roundWords[round[0]]}, ""
+	}
+	if lower[0] == "next" {
+		choices := "next SR (stock round) or next OR (operating round)"
+		if gs.rules().MAEnabled {
+			choices = "next SR (stock round), next OR (operating round) or next MA (mergers and acquisitions)"
+		}
+		return nil, "Name the round that starts: " + choices
+	}
+
+	if len(words) >= 2 && slices.Contains([]string{"add", "new", "create"}, lower[0]) && lower[1] == "player" {
+		words, lower = words[1:], lower[1:]
+	}
+	switch {
+	case lower[0] == "player" && !gs.Knows(words[0]) || lower[0] == "p" && len(words) == 3 && !gs.Knows(words[0]):
+		return gs.interpretNewPlayer(words[1:])
+	case lower[0] == "remove" && len(words) == 3 && lower[1] == "player":
+		return []string{"remove", words[2]}, ""
+	case lower[0] == "remove" && len(words) == 2:
+		return nil, gs.unknownName(words[1], "remove")
+	case len(words) >= 2 && lower[0] == "bank":
+		if n := words[len(words)-1]; isNumber(n) && (len(words) == 2 || len(words) == 3 && lower[1] == "size") {
+			return []string{"banksize", n}, ""
+		}
+	case lower[0] == "merge" && !gs.Knows(words[0]) && len(words) >= 4:
+		if lower[2] == "into" || lower[2] == "to" {
+			return slices.Replace(slices.Clone(words), 2, 3, "+"), ""
+		}
+		if lower[2] == "with" || lower[2] == "and" {
+			a, b := strings.ToUpper(words[1]), strings.ToUpper(words[3])
+			return nil, fmt.Sprintf("Which company stays? `merge %[1]s + %[2]s` merges %[1]s into %[2]s, `merge %[2]s + %[1]s` merges %[2]s into %[1]s", a, b)
+		}
+	}
+	return nil, ""
+}
+
+func isTokenWord(word string) bool {
+	return strings.EqualFold(word, "token")
+}
+
+func isNumber(word string) bool {
+	_, err := strconv.Atoi(word)
+	return err == nil
+}
+
+// interpretNewPlayer reads the words after `player`, in any order.
+func (gs *GameService) interpretNewPlayer(words []string) ([]string, string) {
+	var names, amounts []string
+	for _, word := range words {
+		if isNumber(word) {
+			amounts = append(amounts, word)
+		} else if !slices.Contains([]string{"with", "cash", "has", "for"}, strings.ToLower(word)) {
+			names = append(names, word)
+		}
+	}
+	cash := gs.rules().Presets.StartingCashFor(max(len(gs.state.Players)+1, 3))
+	if len(amounts) > 0 {
+		cash, _ = strconv.Atoi(amounts[0])
+	} else if cash == 0 {
+		cash = 600
+	}
+	name := "ALICE"
+	if len(names) > 0 {
+		name = strings.ToUpper(strings.Join(names, ""))
+	}
+	example := fmt.Sprintf("player %s %d", name, cash)
+	switch {
+	case len(names) == 1 && len(amounts) == 1:
+		return []string{"player", names[0], amounts[0]}, ""
+	case len(names) > 1:
+		return nil, "Add players one at a time, each with a name of one word — example: " + example
+	case len(names) == 1 && len(amounts) == 0:
+		return nil, fmt.Sprintf("%s needs starting cash — example: %s", name, example)
+	}
+	return nil, "A new player needs a name and starting cash — example: " + example
+}
+
+// interpretPar reads `par` with the price, president and company in any order.
+func (gs *GameService) interpretPar(subject string, rest []string) ([]string, string) {
+	var numbers, others, starter []string
+	for i := 0; i < len(rest); i++ {
+		lower := strings.ToLower(rest[i])
+		switch {
+		case lower == "at" || lower == "for" || lower == "president":
+		case lower == "by" && i+1 < len(rest):
+			starter = rest[i : i+2] // the strict grammar wants this last
+			i++
+		case (lower == "bid" || lower == "size") && i+1 < len(rest):
+			others = append(others, rest[i], strings.TrimPrefix(rest[i+1], "@"))
+			i++
+		case isNumber(strings.TrimPrefix(rest[i], "@")):
+			numbers = append(numbers, strings.TrimPrefix(rest[i], "@"))
+		default:
+			others = append(others, rest[i])
+		}
+	}
+	if gs.isPlayer(subject) {
+		at := slices.IndexFunc(others, func(word string) bool { return !gs.isPlayer(word) })
+		if at != 0 {
+			return nil, "Name the company that starts — example: " + gs.usage("par", "", subject)
+		}
+		subject, others[0] = others[0], subject
+	}
+	if subject == "" && len(others) == 2 && gs.isPlayer(others[1]) && !gs.isPlayer(others[0]) {
+		subject, others = others[0], others[1:] // `par FOO 100 ALICE`, a name of the players' own
+	}
+	for _, word := range slices.Concat(others, starter) {
+		if !gs.isPlayer(word) && !slices.Contains([]string{"by", "bid", "size", "unchartered"}, strings.ToLower(word)) && !isNumber(word) {
+			return nil, gs.unknownName(word, "par")
+		}
+	}
+	if subject == "" {
+		return nil, "" // bare `par` opens the company picker
+	}
+	if len(numbers) == 0 {
+		return nil, fmt.Sprintf("%s needs a par price — example: %s", strings.ToUpper(subject), gs.usage("par", subject, ""))
+	}
+	return slices.Concat([]string{subject, "par"}, numbers, others, starter), ""
+}
+
+// interpretRevenue reads the amount and the decision in any order.
+func (gs *GameService) interpretRevenue(subject, verb string, rest []string) ([]string, string) {
+	if subject == "" {
+		return nil, "Which company ran? Example: " + gs.usage("revenue", "", "")
+	}
+	amount, decision := "", ""
+	if verb == "withhold" {
+		decision = "keep"
+	}
+	for _, word := range rest {
+		lower := strings.ToLower(word)
+		said := revenueWords[lower]
+		switch {
+		case isNumber(word) && amount == "":
+			amount = word
+		case said == "" && slices.Contains([]string{"and", "for", "of", "it", "as", "revenue", "out", "all"}, lower):
+		case said == "" && amount == "" && strings.ContainsAny(word, "0123456789"):
+			return nil, fmt.Sprintf("%q is not a whole number — example: %s", word, gs.usage("revenue", subject, ""))
+		case said == "":
+			return nil, fmt.Sprintf("%q is not a decision — use keep, dividend or half, for example: %s", word, gs.usage("revenue", subject, ""))
+		case decision == "" || said == "half" && decision == "dividend":
+			decision = said
+		case said != decision && !(decision == "half" && said == "dividend"):
+			return nil, fmt.Sprintf("%s can keep the revenue, pay it or pay half, not both — example: %s", strings.ToUpper(subject), gs.usage("revenue", subject, ""))
+		}
+	}
+	if amount == "" || decision == "" {
+		return nil, fmt.Sprintf("%s needs an amount and a decision (keep, dividend or half) — example: %s", strings.ToUpper(subject), gs.usage("revenue", subject, ""))
+	}
+	return []string{subject, "revenue", amount, decision}, ""
+}
+
+// interpretGift reads `ALICE gives BOB 50` and `ALICE pays 50 BOB`.
+func (gs *GameService) interpretGift(subject, verb string, rest []string) ([]string, string) {
+	if subject == "" {
+		return nil, "Who pays? Example: " + gs.usage("give", "", "")
+	}
+	amount, to := "", ""
+	for _, word := range rest {
+		switch {
+		case isNumber(word) && amount == "":
+			amount = word
+		case strings.EqualFold(word, "to") && to == "":
+		case to == "":
+			to = word
+		default:
+			return nil, fmt.Sprintf("%q is not recognised here — example: %s", word, gs.usage("give", subject, ""))
+		}
+	}
+	switch {
+	case to != "" && !gs.isEntity(to):
+		if verb == "pay" && revenueWords[strings.ToLower(to)] == "dividend" && amount != "" && !gs.isPlayer(subject) {
+			return []string{subject, "revenue", amount, "dividend"}, ""
+		}
+		return nil, gs.unknownName(to, "give")
+	case amount != "" && to != "":
+		return []string{subject, "give", amount, "to", to}, ""
+	case verb == "pay" && amount != "" && !gs.isPlayer(subject):
+		company := strings.ToUpper(subject)
+		return nil, fmt.Sprintf("Pays whom? For a dividend: %s revenue %s dividend — to one player or company: %s give %s to %s",
+			company, amount, company, amount, gs.playerExample())
+	}
+	return nil, fmt.Sprintf("%s needs an amount and who gets it — example: %s", strings.ToUpper(subject), gs.usage("give", subject, ""))
+}
+
+func interpretLoan(subject, verb string, rest []string) ([]string, string) {
+	count, loans := "", verb == "loan"
+	for _, word := range rest {
+		switch lower := strings.ToLower(word); {
+		case isNumber(word) && count == "":
+			count = word
+		case lower == "loan" || lower == "loans" || lower == "bond" || lower == "bonds":
+			loans = true
+		case lower == "a" || lower == "one":
+			count = "1"
+		default:
+			return nil, ""
+		}
+	}
+	if subject == "" || !loans || count == "" {
+		return nil, ""
+	}
+	return []string{subject, "loan", count}, ""
+}

@@ -1,11 +1,6 @@
 // internal/domain/game/private_company.go
 package game
 
-import (
-	"sort"
-	"strings"
-)
-
 // PrivateCompany represents a private company owned by a player or (in
 // imported saves) by a corporation. The roster lives in State.Privates; it is
 // materialised on the first manual `buy` and persists with the save.
@@ -29,65 +24,6 @@ type PrivateCompany struct {
 	// revenue off the owner's Income. Legacy saves kept closed privates
 	// without this flag; payIncome still subtracts them when it is false.
 	IncomeRemoved bool `json:"incomeRemoved,omitempty"`
-}
-
-// ResolvePrivateToken maps a typed private token to its roster entry. Exact
-// name/ID matches win, then punctuation-insensitive exact and unique-prefix
-// matches (so "BO" finds the 1830 B&O private and "MH" finds M&H).
-func (s *State) ResolvePrivateToken(token string) (*PrivateCompany, []string, bool) {
-	raw := strings.ToUpper(strings.TrimSpace(token))
-	if raw == "" {
-		return nil, nil, false
-	}
-	if p := s.GetPrivate(raw); p != nil {
-		return p, nil, true
-	}
-	needle := normalizeCompanyToken(raw)
-	if needle == "" {
-		return nil, nil, false
-	}
-	seen := make(map[*PrivateCompany]bool)
-	var exact, prefix []*PrivateCompany
-	for _, private := range s.Privates {
-		if seen[private] {
-			continue
-		}
-		seen[private] = true
-		matchedExact, matchedPrefix := false, false
-		for _, candidate := range []string{private.Name, private.ID} {
-			if candidate == "" {
-				continue
-			}
-			normalized := normalizeCompanyToken(candidate)
-			if normalized == needle {
-				matchedExact = true
-			} else if strings.HasPrefix(normalized, needle) {
-				matchedPrefix = true
-			}
-		}
-		if matchedExact {
-			exact = append(exact, private)
-		} else if matchedPrefix {
-			prefix = append(prefix, private)
-		}
-	}
-	matches := exact
-	if len(matches) == 0 {
-		matches = prefix
-	}
-	switch len(matches) {
-	case 0:
-		return nil, nil, false
-	case 1:
-		return matches[0], nil, true
-	default:
-		names := make([]string, len(matches))
-		for i, p := range matches {
-			names[i] = p.Name
-		}
-		sort.Strings(names)
-		return nil, names, false
-	}
 }
 
 // legacyAuctionState is the retired pre-manual-buy save layout. Old saves

@@ -67,7 +67,8 @@ Commands are parsed in `backend-go/internal/domain/game/parser.go`:
 
 ### Adding New Commands
 1. Add `CmdNewCommand` constant in `commands.go`
-2. Add parsing logic in `parser.go` `ParseCommandParts()`
+2. Add parsing logic in `parser.go` `ParseCommandParts()`; loose spellings that
+   mean the same (`ALICE buy 2 PRR`) belong in `internal/application/typed_commands.go`
 3. Add handler in `game_service.go` `executeCommand()` switch
 4. Add test in `internal/application/` (co-located, `package application_test`)
 
