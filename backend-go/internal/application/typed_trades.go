@@ -583,6 +583,20 @@ func (gs *GameService) companyExample() string {
 	return "PRR"
 }
 
+// companyBuyer reports whether who names a company rather than a player.
+func (gs *GameService) companyBuyer(who string) bool {
+	if who == "" || gs.isPlayer(who) {
+		return false
+	}
+	return gs.inPlay(who) || gs.printed(who) != ""
+}
+
+// companiesCannotBuyShares reports whether companies are barred from buying
+// shares in this variant (1830, 1889, 1849, 1860 and 1862).
+func (gs *GameService) companiesCannotBuyShares() bool {
+	return gs.rules().Market.PlayersOnlyTrade || gs.rules().LastCertificate || gs.rules().Chartered.Enabled
+}
+
 // tradeExample shows a correct trade, of the typed company or private if it
 // exists.
 func (gs *GameService) tradeExample(who, verb, target string) string {
@@ -594,6 +608,14 @@ func (gs *GameService) tradeExample(who, verb, target string) string {
 			if private.Owner == "" && !private.Closed {
 				return fmt.Sprintf("%s buy %s%s %d", gs.traderExample(who), gs.privateKeyword(private), private.Name, private.FaceValue)
 			}
+		}
+	}
+	if verb == "buy" && gs.companyBuyer(who) && gs.companiesCannotBuyShares() {
+		if gs.is1860() {
+			return fmt.Sprintf("%s buys a %s", strings.ToUpper(who), gs.state.NextNewTrain1860().Name)
+		}
+		if player := gs.playerExample(); player != "" {
+			return gs.shareExample(player, verb, target)
 		}
 	}
 	return gs.shareExample(who, verb, target)

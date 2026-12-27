@@ -300,6 +300,24 @@ func Test1860OperatingTurn(t *testing.T) {
 	g.cash("BOB", 4836)
 }
 
+// An extra next OR beyond the phase's set warns, naming the set size, instead
+// of passing as if the table had planned it.
+func Test1860ExtraOperatingRoundWarns(t *testing.T) {
+	g := openCN(t)
+	res := g.try("next OR") // phase 2 has one operating round per set
+	text := strings.Join(res.Effects, " | ")
+	if !strings.Contains(text, "the set has 1 operating rounds") {
+		t.Errorf("an extra OR should warn of the set size: %q", text)
+	}
+	if strings.Contains(text, "2 of 2") {
+		t.Errorf("an extra OR must not look planned: %q", text)
+	}
+	res = g.try("next OR")
+	if !res.Success {
+		t.Fatalf("an extra OR is accepted: %s", res.Message)
+	}
+}
+
 func Test1860DividendMoves(t *testing.T) {
 	for _, tc := range []struct {
 		command string
@@ -406,6 +424,36 @@ func (g *island) layerTwo() {
 		"FYN cash +9000", "IWNJ cash +9000")
 }
 
+// Buying Trains: "Excess trains must be returned to the bank at the start of
+// the owning company's next operating turn." A company finishes its turn with
+// the excess and returns one when its next turn starts.
+func Test1860ExcessTrainsWaitForTheNextTurn(t *testing.T) {
+	g := rich(t, "anyorder")
+	g.do("IOW train 2+1", "IOW train 2+1", "IOW train 2+1", "IOW train 2+1")
+	g.do("next SR", "FYN par 82 CAROL", "CAROL buys 1 FYN", "CAROL buys 1 FYN", "CAROL buys 1 FYN",
+		"next OR", "FYN cash +9000")
+	g.do("FYN train 2+1")
+	g.do("C&N train 3+2", "C&N train 3+2", "C&N train 3+2")
+	equal1860(t, "phase", g.st().Phase, "3")
+	g.trains("C&N", "3+2", "3+2", "3+2")
+	g.do("FYN train 3+2")
+	g.do("next SR", "next OR")
+	g.do("C&N revenue 100 dividend")
+	g.do("C&N train 4+2") // phase 4: limit 3, the 2+1 trains rust
+	equal1860(t, "phase", g.st().Phase, "4")
+	g.trains("C&N", "3+2", "3+2", "3+2", "4+2")
+	g.no("C&N discard 3+2", "next operating turn")
+	g.do("C&N done")
+	g.trains("C&N", "3+2", "3+2", "3+2", "4+2")
+	g.no("C&N discard 3+2", "finished")
+	equal1860(t, "no train returned yet", len(g.st().BankTrains), 0)
+	g.do("next OR")
+	g.no("C&N revenue 100 keep", "returns 1 first")
+	g.do("C&N discard 3+2")
+	g.trains("C&N", "3+2", "3+2", "4+2")
+	equal1860(t, "the returned train is in the bank", g.st().BankTrains, []string{"3+2"})
+}
+
 // Every phase: rust, the train limit, returned trains, Fishbourne, the
 // certificate limit and the Southern Railway.
 func Test1860AllPhases(t *testing.T) {
@@ -432,8 +480,8 @@ func Test1860AllPhases(t *testing.T) {
 	g.trains("C&N", "6+3")
 	g.trains("IOW")
 	g.trains("FYN", "4+2", "4+2")
-	g.no("IWNJ done", "has 3 trains, the limit is 2")
-	g.do("next OR") // FYN and IWNJ ran nothing; nobody typed done
+	g.do("IWNJ done") // it keeps the excess until the start of its next turn
+	g.do("next OR")   // FYN ran nothing and did not type done
 	g.no("IWNJ revenue 100 keep", "returns 1 first")
 	g.no("IWNJ discard 6+3", "no train 6+3")
 	g.do("IWNJ discard 4+2")
@@ -607,6 +655,24 @@ func Test1860BankruptInOperatingRound(t *testing.T) {
 	// "treat the company as though it has already operated": a sale moves it.
 	g.do("BOB sells 1 C&N")
 	g.price("C&N", 36)
+}
+
+// Bankrupt Companies: "the closest player to the current position of the
+// priority deal, counting clockwise, and starting from the player holding it."
+// The card moves at the end of each stock round.
+func Test1860BankruptInOperatingRoundCountsFromCurrentDeal(t *testing.T) {
+	g := auctioned(t, "3000")
+	g.do("ALICE buys 1 C&N", "ALICE buys 1 C&N", "ALICE buys 1 C&N", "BOB buys 1 C&N", "next OR", "next SR")
+	equal1860(t, "Carol starts SR 2", g.st().NextSRPlayer, "CAROL")
+	equal1860(t, "Carol holds the card in SR 2", g.st().DealCard, "CAROL")
+	g.do("CAROL buys 1 IOW from IPO", "ALICE pass", "BOB pass", "CAROL sells 1 IOW",
+		"ALICE pass", "BOB pass", "CAROL pass", "next OR",
+		"C&N value 14", "C&N revenue 0 keep")
+	equal1860(t, "status", g.st().Companies["C&N"].Status, game.CompanyStatusBankrupt)
+	equal1860(t, "Alice's shares", g.st().GetSharesHeld("ALICE", "C&N")+g.st().GetSharesHeld("ALICE", "IOW"), 0)
+	equal1860(t, "Carol's shares", g.st().GetSharesHeld("CAROL", "C&N")+g.st().GetSharesHeld("CAROL", "IOW"), 0)
+	equal1860(t, "the card is left of Carol", g.st().DealCard, "ALICE")
+	equal1860(t, "priority deal", g.st().PriorityDeal, "ALICE")
 }
 
 // Bankruptcy in a stock round ends it: a new one starts at once.

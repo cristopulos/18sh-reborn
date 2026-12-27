@@ -48,6 +48,9 @@ type Board struct {
 	TracksClosed bool `json:"tracksClosed,omitempty"`
 	// Leases holds the train an insolvent 1860 company leases.
 	Leases map[string]string `json:"leases,omitempty"`
+	// Floated lists the companies that have floated, so a change in that set
+	// reaches the page and its route search runs again.
+	Floated []string `json:"floated,omitempty"`
 }
 
 // New returns an empty board.
@@ -79,6 +82,16 @@ func (b *Board) fill() {
 	if b.Turns == nil {
 		b.Turns = []Turn{}
 	}
+}
+
+// SyncFloated copies the floated companies the route search reads. It reports
+// whether anything changed.
+func (b *Board) SyncFloated(floated []string) bool {
+	if slices.Equal(b.Floated, floated) {
+		return false
+	}
+	b.Floated = floated
+	return true
 }
 
 // For returns the map of a variant, or nil when it has none.

@@ -112,6 +112,30 @@ func TestVariantWithoutMap(t *testing.T) {
 	}
 }
 
+// A company that floats or goes bankrupt changes the route search: the map
+// must report a change so an open Best-routes panel asks again.
+func TestSyncBoardFollowsFloatedCompanies(t *testing.T) {
+	def := board.For("1860")
+	state := game.NewState("g", "1860")
+	cn := entity.NewCompany("C&N", 0, 10)
+	state.Companies["C&N"] = cn
+	b := board.New()
+	if syncBoard(def, b, state) {
+		t.Fatal("a board with the same floated set must not change")
+	}
+	cn.Floated = true
+	if !syncBoard(def, b, state) || !slices.Equal(b.Floated, []string{"C&N"}) {
+		t.Fatalf("floating a company must change the map: %v", b.Floated)
+	}
+	if syncBoard(def, b, state) {
+		t.Fatal("the second sync with the same set must not change")
+	}
+	cn.Floated = false // bankrupt
+	if !syncBoard(def, b, state) || len(b.Floated) != 0 {
+		t.Fatalf("a bankruptcy must change the map: %v", b.Floated)
+	}
+}
+
 func TestRoutesAreSentToThePageThatAsked(t *testing.T) {
 	hub, dial := startHub(t)
 	state := game.NewState("g", "1889 Shikkoku")

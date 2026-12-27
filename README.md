@@ -657,7 +657,7 @@ from the second edition and from 18xx.games, are in
 | `CO revenue N keep\|dividend [subsidy N]` | Revenue without the halts; `subsidy` is £10 for each halt | `C&N revenue 120 dividend subsidy 10` |
 | `CO train TYPE` | Buy a train from the bank | `C&N train 2+1` |
 | `CO train TYPE PRICE from CO` | Buy a train from another company | `IOW train 3+2 200 from FYN` |
-| `CO discard TYPE` | Return a train over the limit at the start of the turn | `C&N discard 4+2` |
+| `CO discard TYPE` | Return an excess train at the start of the company's next operating turn; a company may finish its turn over the limit | `C&N discard 4+2` |
 | `CO done [noroute]` | End the turn. A company without a train is insolvent, unless it has no route | `FYN done` |
 | `CO cash -N` | Pay for a base (£40, later £100) or terrain (£60) | `C&N cash -60` |
 

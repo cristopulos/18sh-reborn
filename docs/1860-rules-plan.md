@@ -106,7 +106,7 @@ Fishbourne is for sale from the first 6+3 and closes the others (A).
 | Trains last in the turn; from the bank in order | Buying Trains | C `C&N train 2+1` |
 | From another company for a multiple of 10; not its only train if the buyer has one | same | C `C&N train 3+2 250 from IOW` |
 | Phases, rust, train limit | Phases | A |
-| Trains over the limit go back at the start of the owner's next turn and are sold at face value | Buying Trains | C `C&N discard 2+1`; the turn waits for it |
+| A company may finish its turn over the limit; excess trains go back to the bank at the start of that company's next operating turn and are sold at face value | Buying Trains | C `C&N discard 2+1` at the start of that next turn |
 
 | Train | No | Price | Phase | ORs | Limit | Rusts | |
 |---|---|---|---|---|---|---|---|

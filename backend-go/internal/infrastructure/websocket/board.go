@@ -37,7 +37,21 @@ func syncBoard(def *board.Def, b *board.Board, state *game.State) bool {
 	}
 	turns := state.Round == game.RoundOR && b.SyncTurns(state.RoundNumber, state.ORNumber, queue)
 	moved := b.SyncTakeovers(def, takeovers(state))
-	return b.SyncHomes(homes(def, state)) || moved || turns || table
+	floated := b.SyncFloated(floatedCompanies(state))
+	return b.SyncHomes(homes(def, state)) || moved || turns || table || floated
+}
+
+// floatedCompanies is the set of companies whose route search may change: the
+// ones that have floated.
+func floatedCompanies(state *game.State) []string {
+	names := make([]string, 0, len(state.Companies))
+	for name, comp := range state.Companies {
+		if comp.Floated {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // syncTable copies the trains, leases and stage of an 1860 game to its map.

@@ -113,6 +113,23 @@ func TestTyped1860OperatingRound(t *testing.T) {
 	refuses(t, svc, "C&N leases a train", "C&N revenue 80 keep") // a 2+1: 40 + 2 x 20
 }
 
+// 1860 has no half dividend, so the typed help must not offer one; an 1860
+// company's buy example names a train instead of a share.
+func TestTyped1860Help(t *testing.T) {
+	svc := typed1860(t)
+	for _, line := range []string{"C&N revenue 120", "C&N revenue 120 somewhat"} {
+		if _, refusal := svc.Parse(line); refusal == nil || !strings.Contains(refusal.Message, "keep or dividend") || strings.Contains(refusal.Message, "half") {
+			t.Errorf("%q: got %v, want keep or dividend without half", line, refusal)
+		}
+	}
+	if _, refusal := svc.Parse("C&N buys a 2"); refusal == nil || !strings.Contains(refusal.Message, "Example: C&N buys a 2+1") {
+		t.Errorf("a company buy example should name a train: %v", refusal)
+	}
+	if _, refusal := svc.Parse("ALICE buys a 2"); refusal == nil || !strings.Contains(refusal.Message, "Example: ALICE buys 1 ") {
+		t.Errorf("a player buy example should still name a share: %v", refusal)
+	}
+}
+
 // The words of 1860 mean nothing in the other games.
 func TestTyped1860WordsElsewhere(t *testing.T) {
 	svc := game1830(t)

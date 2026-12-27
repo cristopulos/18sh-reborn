@@ -37,7 +37,7 @@ func (gs *GameService) operating1860(params map[string]interface{}) (*entity.Com
 	return comp, ""
 }
 
-// overTrainLimit1860 is how many trains a company has to return now.
+// overTrainLimit1860 is how many trains a company has above the limit.
 func (gs *GameService) overTrainLimit1860(comp *entity.Company) int {
 	limit := gs.state.TrainLimit1860()
 	if limit == 0 {
@@ -46,8 +46,18 @@ func (gs *GameService) overTrainLimit1860(comp *entity.Company) int {
 	return max(0, len(comp.Trains)-limit)
 }
 
+// mustReturn1860 is how many trains a company has to return now: at the start
+// of its operating turn, before it runs or finishes. A company that has
+// already acted this turn keeps its excess trains until its next turn.
+func (gs *GameService) mustReturn1860(comp *entity.Company) int {
+	if gs.state.SaleBundles[revenueDecisionKey(comp.Name)] == gs.setToken() {
+		return 0
+	}
+	return gs.overTrainLimit1860(comp)
+}
+
 func (gs *GameService) excessProblem1860(comp *entity.Company) string {
-	excess := gs.overTrainLimit1860(comp)
+	excess := gs.mustReturn1860(comp)
 	if excess == 0 {
 		return ""
 	}
@@ -373,6 +383,8 @@ func (gs *GameService) discardTrain1860(params map[string]interface{}) *game.Res
 		return no1860("%s has no train %s", comp.Name, getString(params, "train"))
 	case gs.overTrainLimit1860(comp) == 0:
 		return no1860("%s is not over the train limit, and the bank buys no trains", comp.Name)
+	case gs.mustReturn1860(comp) == 0:
+		return no1860("%s keeps its excess trains until the start of its next operating turn", comp.Name)
 	}
 	gs.state.RemoveTrain1860(comp.Name, train.Name)
 	gs.state.BankTrains = append(gs.state.BankTrains, train.Name)
@@ -461,6 +473,7 @@ func (gs *GameService) nextRound1860(params map[string]interface{}) *game.Result
 		}
 	} else {
 		gs.settlePriorityDeal()
+		s.DealCard = s.PriorityDeal
 	}
 	effects = append(effects, gs.nationalise1860()...)
 	if s.Nationalised {
@@ -472,6 +485,10 @@ func (gs *GameService) nextRound1860(params map[string]interface{}) *game.Result
 	}
 	if leavingOR {
 		s.ORNumber++
+		if s.ORsInSet > 0 && s.ORNumber > s.ORsInSet {
+			effects = append(effects, fmt.Sprintf("the set has %d operating rounds, %d played — this OR is beyond the set",
+				s.ORsInSet, s.ORNumber-1))
+		}
 	} else {
 		s.ORNumber = 1
 		s.ORsInSet = s.Phase1860().ORs
@@ -488,7 +505,11 @@ func (gs *GameService) nextRound1860(params map[string]interface{}) *game.Result
 	}
 	s.SetupOperatingRound()
 	if !s.Nationalised {
-		effects = append(effects, fmt.Sprintf("operating round %d of %d", s.ORNumber, max(s.ORsInSet, s.ORNumber)))
+		if s.ORsInSet > 0 && s.ORNumber > s.ORsInSet {
+			effects = append(effects, fmt.Sprintf("operating round %d (beyond the set of %d)", s.ORNumber, s.ORsInSet))
+		} else {
+			effects = append(effects, fmt.Sprintf("operating round %d of %d", s.ORNumber, max(s.ORsInSet, s.ORNumber)))
+		}
 	}
 	return done1860("", effects, "Next OR %d.%d", s.RoundNumber, s.ORNumber)
 }

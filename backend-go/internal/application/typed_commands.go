@@ -751,10 +751,20 @@ func (gs *GameService) interpretPar(subject string, rest []string) ([]string, st
 	return slices.Concat([]string{subject, "par"}, numbers, others, starter), ""
 }
 
+// noHalfDividend reports whether the variant has no half-dividend decision
+// (1849, 1860 and 1862).
+func (gs *GameService) noHalfDividend() bool {
+	return gs.rules().Market.NoHalfDividend || gs.rules().Chartered.Enabled
+}
+
 // interpretRevenue reads the amount and the decision in any order.
 func (gs *GameService) interpretRevenue(subject, verb string, rest []string) ([]string, string) {
 	if subject == "" {
 		return nil, "Which company ran? Example: " + gs.usage("revenue", "", "")
+	}
+	choices, either, decisionHelp := "keep, dividend or half", "keep the revenue, pay it or pay half", "(keep, dividend or half)"
+	if gs.noHalfDividend() {
+		choices, either, decisionHelp = "keep or dividend", "keep the revenue or pay it", "(keep or dividend)"
 	}
 	amount, decision := "", ""
 	if verb == "withhold" {
@@ -770,15 +780,15 @@ func (gs *GameService) interpretRevenue(subject, verb string, rest []string) ([]
 		case said == "" && amount == "" && strings.ContainsAny(word, "0123456789"):
 			return nil, fmt.Sprintf("%q is not a whole number — example: %s", word, gs.usage("revenue", subject, ""))
 		case said == "":
-			return nil, fmt.Sprintf("%q is not a decision — use keep, dividend or half, for example: %s", word, gs.usage("revenue", subject, ""))
+			return nil, fmt.Sprintf("%q is not a decision — use %s, for example: %s", word, choices, gs.usage("revenue", subject, ""))
 		case decision == "" || said == "half" && decision == "dividend":
 			decision = said
 		case said != decision && !(decision == "half" && said == "dividend"):
-			return nil, fmt.Sprintf("%s can keep the revenue, pay it or pay half, not both — example: %s", strings.ToUpper(subject), gs.usage("revenue", subject, ""))
+			return nil, fmt.Sprintf("%s can %s, not both — example: %s", strings.ToUpper(subject), either, gs.usage("revenue", subject, ""))
 		}
 	}
 	if amount == "" || decision == "" {
-		return nil, fmt.Sprintf("%s needs an amount and a decision (keep, dividend or half) — example: %s", strings.ToUpper(subject), gs.usage("revenue", subject, ""))
+		return nil, fmt.Sprintf("%s needs an amount and a decision %s — example: %s", strings.ToUpper(subject), decisionHelp, gs.usage("revenue", subject, ""))
 	}
 	return []string{subject, "revenue", amount, decision}, ""
 }

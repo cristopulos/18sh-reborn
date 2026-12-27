@@ -351,6 +351,9 @@ func slips1860(st *game.State, words []string, cmd *game.Command) []string {
 		return []string{fmt.Sprintf("%s returns the %s to the bank", who, params.str("train"))}
 	case game.CmdExchange:
 		private := st.GetPrivate(params.str("private"))
+		if private == nil {
+			return nil
+		}
 		return []string{
 			fmt.Sprintf("%s exchanges %s for 1 %s share", who, private.FullName, private.ExchangeFor),
 			"exchange " + private.Name,
