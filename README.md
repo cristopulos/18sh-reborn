@@ -439,7 +439,9 @@ Only players, corporations and the bank hold shares.
   undoable): `bonds` (from 8H), `tokens` (from 6H), `electric` (needs `bonds`
   and `tokens`; from 12H), `fivecorps` (4 players use five companies and a
   certificate limit of 9), `lateift` (a random order never puts IFT among the
-  first three).
+  first three). With 3 players, or 4 with `fivecorps`, the company order keeps
+  five companies, whichever of the order, the option and the players comes
+  first.
 
 | Command | What it does | Example |
 |---------|--------------|---------|
@@ -447,23 +449,25 @@ Only players, corporations and the bank hold shares.
 | `corporder CO ...` / `corporder random` | Set or draw the company starting order before the first par | `corporder random` |
 | `CO par PRICE PRES` | Start a company at L.68 or L.100 (L.144 from 6H, L.216 from 10H) | `AFG par 100 Alice` |
 | `PLAYER buys [n] CO [@price] [from CO\|POOL]` | Buy shares (players only) from the company treasury or the pool | `Bob buys 2 AFG from AFG` |
-| `PLAYER sells n CO [@price]` | Sell shares after the company has operated | `Alice sells 2 AFG` |
+| `PLAYER sells n CO [@price]` | Sell shares after the company has finished its first operating turn (`done`, or the round has ended). In an operating round a sale may not change the president of the company that is operating | `Alice sells 2 AFG` |
 | `CO revenue AMT keep\|dividend` / `CO dividends AMT` | Withhold or pay dividends; no half dividend | `ATA revenue 100 dividend` |
 | `PLAYER buy PRIVATE [PRICE]` / `buy PRIVATE [PLAYER]` | Record a player's private purchase; a price records the auction result | `ALICE buy SCE 25` |
 | `CO buy PRIVATE PRICE` | Company buys a player's private for 1 to 2× its value (6H–12H; not RSA) | `ATA buy SCE 30` |
 | `CO buys token CO PRICE` | Record a station-token payment (tokens option, from 6H, once per turn) | `ATA buys token SFA 100` |
 | `CO issue n` / `CO redeem n` | From the second operating turn, once per turn: sell treasury shares to the pool or redeem one certificate | `ATA issue 2` |
-| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H); not both per turn; L.50 interest is due each turn before the bond, so repaying needs L.550 and `done` then charges the L.50 interest; closing a bonded company repays it from the treasury then the president's cash | `ATA loan 1` |
+| `CO loan 1` / `CO repay 1` | Issue or repay the L.500 bond (bonds option, from 8H), only in the company's own operating turn; not both per turn; L.50 interest is due each turn before the bond, so repaying needs L.550 and `done` then charges the L.50 interest; closing a bonded company repays it from the treasury then the president's cash | `ATA loan 1` |
 | `CO etoken` | Buy an E-token (electric, bonds and tokens options, from 12H): L.1100/L.800 first, L.800/L.550 later; six in all, and closing the owner does not reset the first price | `ATA etoken` |
 | `lastcert CO HOLDER` | Move the last certificate to a player, POOL or the company | `lastcert ATA ALICE` |
 | `bankrupt CO` / `PLAYER rescue` | Transfer the president's cash and close the company; a shareless president may rescue | `bankrupt ATA` |
-| `close NAME` | Close the RSA private or a company (void certificates, move the company to the end of the start order) | `close RSA` |
+| `close NAME` | Close the RSA private or a company (void certificates, its privates leave the game, the company moves to the end of the start order) | `close RSA` |
 
 **Automatic:** `par` checks the cash (2 × par), certificate limit and starting
 order, buys the 20% president certificate, floats the company at 20% and
-deducts its token fee. With the open RSA and no company started, only the RSA
-owner may start the first company and the bank pays 2 × par. Buying enforces
-the 60% holding limit, the last-certificate purchase rules and the no-rebuy
+deducts its token fee. With the open RSA and no company ever started, only the
+RSA owner may start the first company and the bank pays 2 × par; if that
+company closes, the RSA does not pay for another one. Buying enforces the
+certificate limit (a player at the limit may not buy, and the last certificate
+counts as one), the 60% holding limit, the last-certificate purchase rules and the no-rebuy
 rule (a player who sold a company may not buy it until the next stock round);
 selling enforces
 the 50% pool limit, the operated rule and the 20% certificate rules; a
@@ -486,7 +490,11 @@ when it next finishes operating (manual `value` sets or clears this: correcting
 a mistyped 377 down does not doom the game; closing and restarting clears it),
 a closed company can start again from the next stock round (whether it closed
 in a stock round or an operating round), phase 12H closes all privates, and an
-empty bank ends the game on the next `next SR`.
+empty bank ends the game on the next `next SR`. If a typed `cash` amount emptied
+the bank, a `cash` correction in the same round takes that back, and so does a
+larger `banksize`; a bank emptied by payments stays broken. The game also ends
+on the next `next OR` or `next SR` when bankruptcies leave only one player (type
+`rescue` before that).
 
 **Entered by hand:** the phase (`phase 6H` etc.; the tracker does not track
 trains or enforce the operating rounds in a set), the company order if wanted,
@@ -525,7 +533,7 @@ and `end_game` are typed as the table plays.
 | `CO hudson REVENUE` | G Hudson manoeuvre: the treasury adds the delta to the dividend | `ESR hudson 40` |
 | `CO trainless` | Toggle half-price shares for sale proceeds, scores, bankruptcy, merger price and obligation hints | `WNR trainless` |
 | `CO refinance [sell HOLDER...] [redeem HOLDER...]` | Half-return exchange; the bank pays 10 × original par. Optional `sell`/`redeem` lists name option holders (each keyword takes one or more holders; a redeem must be affordable from player cash or the company treasury) | `ESR refinance redeem ALICE` |
-| `merge NON + SURV [norun] [by PLAYER] [sell HOLDER...] [redeem HOLDER...]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it; `sell`/`redeem` lists choose option outcomes in any position after the companies (each keyword takes one or more holders; name the surviving company for its own option). A named holder with no option or an unaffordable redeem is refused before anything changes. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. When the active company merges into a survivor that has not operated, the survivor continues the turn; a merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge WSTI + NE sell LINDA redeem RICHARD EMMA NE` |
+| `merge NON + SURV [norun] [by PLAYER] [sell HOLDER...] [redeem HOLDER...]` | Merge at the start of the survivor's OR turn (`norun` records an acquisition at the end); `by PLAYER` names the director who initiated it; `sell`/`redeem` lists choose option outcomes in any position after the companies (each keyword takes one or more holders; name the surviving company for its own option, as `NE` or `N&E`). A named holder with no option or an unaffordable redeem is refused before anything changes. Without `by`, the active OR company's director, the companies' one common director, or the current stock-round/Parliament player when that player directs one of them is used; otherwise the command is refused with the syntax hint. When the active company merges into a survivor that has not operated, the survivor continues the turn; a merger in which either company already operated this OR, and every acquisition, ends the survivor's turn without a withhold price move | `merge WSTI + NE sell LINDA redeem RICHARD EMMA NE` |
 | `lner` | Record LNER formation at the end of the OR set where the first H train is bought; entered during an OR set, the next SR and a full three-OR set follow | `lner` |
 | `CO bankrupt` / `close CO` | Pay holders and restart the company, or delete it for a fresh par | `WNR bankrupt` |
 
@@ -537,7 +545,8 @@ bought from the IPO or company (shares now in the pool count): a chartered
 company receives 10 × par and pays £180 for three station tokens; an
 unchartered company then expects `tokens n`. A chartered company's market
 marker is placed when it floats (not at par). Buying enforces the certificate
-limit, 100% ownership, no re-buy of a company sold this stock round, the 100%
+limit (a player at the limit may not buy, even if the director exchange would
+lower the number), 100% ownership, no re-buy of a company sold this stock round, the 100%
 pool cap and the rule against buying the director certificate from the pool;
 the presidency goes to the largest holder of at least 30% (ties closest to the
 previous director's left), a sale that leaves another player strictly larger
@@ -560,7 +569,8 @@ Paying moves the price 1–4 steps right by total against price, withholding one
 step left; a receivership company must withhold. `hudson` pays the treasury
 delta, pays holders revenue + delta and moves the price on that total.
 `refinance` and `merge` perform the exchange, price, par, presidency and asset
-moves; shareholders are listed in sorted order; the director who initiated a
+moves; a merged company has the trains of both, so it is trainless only when
+both were; shareholders are listed in sorted order; the director who initiated a
 merger starts the option order and wins
 director ties ahead of the clockwise seats (5.2.4/5.2.5). Option choices in the
 command resolve holders in seat order before the state changes; unnamed holders
@@ -572,7 +582,7 @@ runs as shown.
 Redeemed or merged company treasury shares count as the company's own stock in
 share walks, mergers/refinancing, LNER and closing, never as a player.
 The 0c cell bankrupts a company automatically, `1000e` ends the game on the next
-`next` command, and three ORs after `lner` end the game on the next transition
+`next` command (unless `value` corrects a mistyped price first), and three ORs after `lner` end the game on the next transition
 (the OR set in which `lner` is entered never counts as final: a stock round and
 a full three-OR set follow; entered after `next SR`, that set ends the game
 after OR 2.3). A bank below £0 before the LNER is only hinted.
@@ -586,7 +596,10 @@ itself (record only the winning `par ... bid`); obligation fines (the hint on
 LNER trigger (`lner`); `bankrupt` for non-0c bankruptcies; and `end_game` for a
 bank-broken ending. Merger eligibility (both floated, neither in receivership,
 before the LNER, connected on the map), refinance timing, map placement, the
-London link, permits and rust timing are judged at the table.
+London link, permits and rust timing are judged at the table. `merge` is also
+accepted in a stock round, although 5.1 allows mergers only in the company's
+operating turn. A new company starts as not trainless: type `CO trainless` if
+its shares are sold before it has a train.
 
 ## Web dashboard
 

@@ -453,7 +453,7 @@ func (gs *GameService) buyShares1862(params map[string]interface{}) *game.Result
 		return game.NewResult(false, fmt.Sprintf("Only %d %s %s in the %s", available, company, plural(available, "share", "shares"), where), false)
 	}
 
-	if msg := gs.checkPurchaseLimits(buyer, company, count); msg != "" {
+	if msg := gs.checkPurchaseLimits(buyer, company, count, false); msg != "" {
 		return game.NewResult(false, msg, false)
 	}
 	player := gs.state.Players[buyer]
@@ -681,6 +681,11 @@ func (gs *GameService) updatePresidency1862(comp *entity.Company, buyer string) 
 
 func (gs *GameService) sellShares1862(params map[string]interface{}) *game.Result {
 	seller := strings.ToUpper(strings.TrimSpace(getString(params, "seller")))
+	if gs.state.Players[seller] == nil {
+		if name, ok := gs.resolveCompany1862(seller); ok {
+			seller = name
+		}
+	}
 	rawCompany := getString(params, "company")
 	count := getInt(params, "count")
 	price := getInt(params, "price")
@@ -1461,6 +1466,29 @@ func getOptionChoices(params map[string]interface{}) map[string]string {
 	return choices
 }
 
+// optionChoices1862 reads the option choices with company names resolved the
+// way they are everywhere else (`N&E`, `NE`). Players go first.
+func (gs *GameService) optionChoices1862(params map[string]interface{}) (map[string]string, string) {
+	typed := getOptionChoices(params)
+	if typed == nil {
+		return nil, ""
+	}
+	choices := make(map[string]string, len(typed))
+	for typedName, choice := range typed {
+		holder := typedName
+		if gs.state.Players[holder] == nil {
+			if name, ok := gs.resolveCompany1862(holder); ok {
+				holder = name
+			}
+		}
+		if _, twice := choices[holder]; twice {
+			return nil, fmt.Sprintf("%s is named twice in the option choices", holder)
+		}
+		choices[holder] = choice
+	}
+	return choices, ""
+}
+
 // optionHolderError1862 rejects an option choice naming something that is not
 // a player or corporation in the game, or a known entity that takes no part in
 // this exchange. The exchange itself rejects holders that have no option.
@@ -1585,7 +1613,10 @@ func (gs *GameService) refinance1862(params map[string]interface{}) *game.Result
 
 	party := gs.party1862(comp)
 	holders := gs.mergeHolders1862(comp.President, company, company)
-	choices := getOptionChoices(params)
+	choices, choiceErr := gs.optionChoices1862(params)
+	if choiceErr != "" {
+		return game.NewResult(false, choiceErr, false)
+	}
 	if msg := gs.optionHolderError1862(choices, holders); msg != "" {
 		return game.NewResult(false, msg, false)
 	}
@@ -1797,7 +1828,10 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 	// The combined company holder is the resulting (surviving) corporation,
 	// which is also the name used for its option choice.
 	holders := gs.mergeHolders1862(initiator, surv, surv, non)
-	choices := getOptionChoices(params)
+	choices, choiceErr := gs.optionChoices1862(params)
+	if choiceErr != "" {
+		return game.NewResult(false, choiceErr, false)
+	}
 	if msg := gs.optionHolderError1862(choices, holders); msg != "" {
 		return game.NewResult(false, msg, false)
 	}
@@ -1875,7 +1909,12 @@ func (gs *GameService) merge1862(params map[string]interface{}) *game.Result {
 		effects = append(effects, fmt.Sprintf("%s +$%d from the exchange", owner, cash))
 	}
 
-	// Assets: the nonsurvivor's cash and tokens move to the survivor.
+	// Assets: the nonsurvivor's cash, tokens and trains move to the survivor
+	// (7.5.6, 7.14), so it is trainless only when neither brought a train.
+	if trainless := sc.Trainless && nc.Trainless; trainless != sc.Trainless {
+		sc.Trainless = trainless
+		effects = append(effects, fmt.Sprintf("%s takes over the trains of %s and is no longer trainless", surv, non))
+	}
 	if nc.Cash > 0 {
 		sc.AdjustCash(nc.Cash)
 		effects = append(effects, fmt.Sprintf("%s moves $%d to %s", non, nc.Cash, surv))

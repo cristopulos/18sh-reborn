@@ -430,6 +430,7 @@ func (r *randomRun) step(text string) []problem {
 	})
 	found = append(found, checkMoney(cmd, before, r.view)...)
 	found = append(found, checkClosures(cmd, before, r.view)...)
+	found = append(found, checkTurns(cmd, before, r.view)...)
 	found = append(found, checkRough(cmd, before, r.view)...)
 	found = append(found, checkSharesMoved(cmd, before, r.view)...)
 	found = append(found, checkLimits(cmd, before, r.view)...)

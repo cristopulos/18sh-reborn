@@ -58,11 +58,15 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 		pendingRoster = true
 	}
 
+	// 1849: a private that left the game with its company (11) has no owner
+	// but cannot be bought again.
+	gone := func(c *game.PrivateCompany) bool { return c.Closed && gs.is1849() }
+
 	companyName := strings.ToUpper(getString(params, "company"))
 	var company *game.PrivateCompany
 	if companyName == "" {
 		for _, c := range privates {
-			if c.Owner != "" {
+			if c.Owner != "" || gone(c) {
 				continue
 			}
 			if company == nil || c.FaceValue < company.FaceValue {
@@ -81,6 +85,9 @@ func (gs *GameService) buyPrivateDirect(params map[string]interface{}) *game.Res
 		}
 		if company == nil {
 			return game.NewResult(false, fmt.Sprintf("Private company %s not found", companyName), false)
+		}
+		if gone(company) {
+			return game.NewResult(false, fmt.Sprintf("%s is closed", company.Name), false)
 		}
 		if company.Owner != "" {
 			return game.NewResult(false, fmt.Sprintf("%s is already owned by %s", company.Name, company.Owner), false)

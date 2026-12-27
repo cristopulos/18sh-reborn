@@ -53,6 +53,7 @@ func Test1849Rule142BondRepayPaidAfterInterest(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA loan 1") // treasury 670, price 100 -> 90
 		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA cash -170") // treasury 500
@@ -79,6 +80,7 @@ func Test1849Rule142BondRepayPaidAfterInterest(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA loan 1")
 		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA cash -120") // treasury 550
@@ -117,6 +119,7 @@ func Test1849Rule142BondRepayUndoAndSaveLoad(t *testing.T) {
 	mustSucceed(t, tc, "option bonds on")
 	mustSucceed(t, tc, "phase 8H")
 	mustSucceed(t, tc, "ATA par 100 Alice")
+	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "ATA loan 1")
 	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "ATA cash -120") // treasury 550
@@ -147,6 +150,7 @@ func Test1849Rule142BondRepayUndoAndSaveLoad(t *testing.T) {
 	execute("option bonds on")
 	execute("phase 8H")
 	execute("ATA par 100 Alice")
+	execute("next OR")
 	execute("ATA loan 1")
 	execute("next OR")
 	execute("ATA cash -120") // treasury 550
@@ -182,7 +186,8 @@ func Test1849Rule13BondShareFloorAndPrivates(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 68 Alice") // cash 1000 - 136 = 864
-		mustSucceed(t, tc, "ATA loan 1")       // price 68 -> 59
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ATA loan 1") // price 68 -> 59
 		state := tc.State()
 		if state.Players["ALICE"].Cash != 864 || state.Companies["ATA"].Value != 59 {
 			t.Fatalf("setup: Alice %d, ATA %d", state.Players["ALICE"].Cash, state.Companies["ATA"].Value)
@@ -198,6 +203,7 @@ func Test1849Rule13BondShareFloorAndPrivates(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 144 Alice") // cash 712
+		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA loan 1")
 		mustSucceed(t, tc, "ATA value 144") // keep the bond and price at 144
 		state := tc.State()
@@ -260,8 +266,9 @@ func Test1849Rule142BondRepaidOnClose(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice") // Alice 800, treasury 170
-		mustSucceed(t, tc, "ATA loan 1")        // treasury 670, bond 500
-		mustSucceed(t, tc, "ATA cash -600")     // treasury 70
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ATA loan 1")    // treasury 670, bond 500
+		mustSucceed(t, tc, "ATA cash -600") // treasury 70
 		state := tc.State()
 		if state.Companies["ATA"].Cash != 70 || state.Players["ALICE"].Cash != 800 {
 			t.Fatalf("setup: ATA %d Alice %d", state.Companies["ATA"].Cash, state.Players["ALICE"].Cash)
@@ -285,6 +292,7 @@ func Test1849Rule142BondRepaidOnClose(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA loan 1")
 		mustSucceed(t, tc, "ATA cash -600")   // treasury 70
 		mustSucceed(t, tc, "Alice cash -700") // Alice 100
@@ -308,6 +316,7 @@ func Test1849Rule142BondRepaidOnClose(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA loan 1")
 		mustSucceed(t, tc, "ATA cash -600") // treasury 70
 		state := tc.State()
@@ -329,6 +338,7 @@ func Test1849Rule142BondRepaidOnClose(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice")
+		mustSucceed(t, tc, "next OR")
 		mustSucceed(t, tc, "ATA loan 1")
 		mustSucceed(t, tc, "ATA cash -600")               // treasury 70
 		mustSucceed(t, tc, "ATA value 24")                // close column
@@ -364,8 +374,9 @@ func Test1849Rule142BondRepaidOnClose(t *testing.T) {
 		mustSucceed(t, tc, "option bonds on")
 		mustSucceed(t, tc, "phase 8H")
 		mustSucceed(t, tc, "ATA par 100 Alice") // Alice 800, treasury 170
-		mustSucceed(t, tc, "ATA loan 1")        // treasury 670
-		mustSucceed(t, tc, "ATA cash -600")     // treasury 70
+		mustSucceed(t, tc, "next OR")
+		mustSucceed(t, tc, "ATA loan 1")    // treasury 670
+		mustSucceed(t, tc, "ATA cash -600") // treasury 70
 		res := mustSucceed(t, tc, "bankrupt ATA")
 		state := tc.State()
 		if got := state.Players["ALICE"].Cash; got != 0 {
@@ -402,6 +413,7 @@ func Test1849Rule142BondCloseUndoAndSaveLoad(t *testing.T) {
 	mustSucceed(t, tc, "option bonds on")
 	mustSucceed(t, tc, "phase 8H")
 	mustSucceed(t, tc, "ATA par 100 Alice")
+	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "ATA loan 1")
 	mustSucceed(t, tc, "ATA cash -600") // treasury 70
 	mustSucceed(t, tc, "close ATA")
@@ -432,6 +444,7 @@ func Test1849Rule142BondCloseUndoAndSaveLoad(t *testing.T) {
 	execute("option bonds on")
 	execute("phase 8H")
 	execute("ATA par 100 Alice")
+	execute("next OR")
 	execute("ATA loan 1")
 	execute("ATA cash -600")
 	execute("close ATA")

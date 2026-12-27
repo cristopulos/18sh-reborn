@@ -1363,6 +1363,7 @@ func Test1849Bond(t *testing.T) {
 	ata := state.Companies["ATA"]
 	alice := state.Players["ALICE"]
 
+	mustSucceed(t, tc, "next OR")
 	res := mustSucceed(t, tc, "ATA loan 1")
 	if ata.Cash != 170+500 || ata.Loans != 1 {
 		t.Fatalf("bond issue: cash %d loans %d", ata.Cash, ata.Loans)
@@ -1411,6 +1412,7 @@ func Test1849Bond(t *testing.T) {
 	mustSucceed(t, tcPres, "option bonds on")
 	mustSucceed(t, tcPres, "phase 8H")
 	mustSucceed(t, tcPres, "ATA par 100 Alice")
+	mustSucceed(t, tcPres, "next OR")
 	mustSucceed(t, tcPres, "ATA loan 1")
 	mustSucceed(t, tcPres, "ATA cash -650") // company cash 20
 	sp := tcPres.State()
@@ -1431,6 +1433,7 @@ func Test1849Bond(t *testing.T) {
 	mustSucceed(t, tcRef, "option bonds on")
 	mustSucceed(t, tcRef, "phase 8H")
 	mustSucceed(t, tcRef, "ATA par 100 Alice")
+	mustSucceed(t, tcRef, "next OR")
 	mustSucceed(t, tcRef, "ATA loan 1")
 	mustSucceed(t, tcRef, "ATA cash -650")
 	mustSucceed(t, tcRef, "Alice cash -800")
@@ -1449,6 +1452,7 @@ func Test1849Bond(t *testing.T) {
 	mustSucceed(t, tcUndo, "option bonds on")
 	mustSucceed(t, tcUndo, "phase 8H")
 	mustSucceed(t, tcUndo, "ATA par 100 Alice")
+	mustSucceed(t, tcUndo, "next OR")
 	mustSucceed(t, tcUndo, "ATA loan 1")
 	tcUndo.Execute("undo")
 	if su := tcUndo.State().Companies["ATA"]; su.Loans != 0 || su.Cash != 170 || su.Value != 100 || su.MarketPos != pos1849(3, 5) {
@@ -1460,6 +1464,7 @@ func Test1849Bond(t *testing.T) {
 	mustSucceed(t, tcRepay, "option bonds on")
 	mustSucceed(t, tcRepay, "phase 8H")
 	mustSucceed(t, tcRepay, "ATA par 100 Alice")
+	mustSucceed(t, tcRepay, "next OR")
 	mustSucceed(t, tcRepay, "ATA loan 1")
 	mustSucceed(t, tcRepay, "next OR")
 	mustSucceed(t, tcRepay, "ATA repay 1")
@@ -1479,6 +1484,7 @@ func Test1849Bond(t *testing.T) {
 	mustSucceed(t, tcScore, "option bonds on")
 	mustSucceed(t, tcScore, "phase 8H")
 	mustSucceed(t, tcScore, "ATA par 100 Alice")
+	mustSucceed(t, tcScore, "next OR")
 	mustSucceed(t, tcScore, "ATA loan 1") // price 90
 	mustSucceed(t, tcScore, "end_game")
 	// Alice: 800 cash + 2 × max(0, 90 − 100) = 800 (rules v6 14.2: each share
@@ -2309,6 +2315,7 @@ func Test1849BondRepaidStillOwesInterest(t *testing.T) {
 	mustSucceed(t, tc, "option bonds on")
 	mustSucceed(t, tc, "phase 8H")
 	mustSucceed(t, tc, "ATA par 100 Alice")
+	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "ATA loan 1") // cash 670
 	mustSucceed(t, tc, "next OR")
 	mustSucceed(t, tc, "ATA repay 1") // cash 170, loans 0

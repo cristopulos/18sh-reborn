@@ -530,7 +530,7 @@ func (t *tableReader) choices() []choice {
 			if !early && t.r.Intn(4) > 0 {
 				return ""
 			}
-			return "option " + t.pick([]string{"bonds", "tokens", "electric"}) + " " + t.pick([]string{"on", "off"})
+			return "option " + t.pick([]string{"bonds", "tokens", "electric", "fivecorps"}) + " " + t.pick([]string{"on", "off"})
 		})
 		add(1, func() string {
 			c := t.pick(t.companies(func(c *entity.Company) bool { return c.Par != 0 }))

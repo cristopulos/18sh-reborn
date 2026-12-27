@@ -130,6 +130,9 @@ func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 		// `e` cell: the price has entered the endgame zone. The profile's
 		// EndgameTiming decides when play actually stops.
 		gs.state.EndgameTriggered = true
+		if gs.is1862() {
+			gs.state.SaleBundles[topReachedKey(comp.Name)] = "1"
+		}
 		if gs.is1849() {
 			// 1849 13: reaching L.377 at any time ends the game when this
 			// corporation next finishes operating, even if the price falls back.
@@ -252,9 +255,58 @@ func (gs *GameService) ownershipCap(company string) int {
 	return capShares
 }
 
+// certByCertProblem checks the certificate limit for a purchase in 1849 (9.1)
+// and 1862 (6.5.2) one certificate at a time: a player at the limit may not
+// buy, even when the exchange for the president's certificate would lower the
+// number again.
+func (gs *GameService) certByCertProblem(buyer, company string, count, limit int, lastCert bool) string {
+	comp := gs.state.Companies[company]
+	if comp == nil {
+		return ""
+	}
+	current := gs.state.GetCertCount(buyer)
+	refusal := func(after int) string {
+		return fmt.Sprintf("%s would hold %d certificates (currently %d, limit %d)", buyer, after, current, limit)
+	}
+	if lastCert {
+		if current >= limit {
+			return refusal(current + 1)
+		}
+		return ""
+	}
+	cover := game.PresidentCertShares(comp.ShareSize)
+	if gs.rules().Chartered.Enabled {
+		cover = gs.presidencyShares1862(comp)
+	}
+	rival := 0
+	if comp.President != "" {
+		rival = gs.state.GetSharesHeld(comp.President, company)
+	}
+	president := comp.President == buyer
+	certs, held := current, gs.state.GetSharesHeld(buyer, company)
+	for i := 0; i < count; i++ {
+		if certs >= limit {
+			return refusal(certs + 1)
+		}
+		certs++
+		held++
+		if !president && held >= cover && held > rival {
+			president = true
+			// The last certificate is given away instead of two single ones.
+			if comp.LastCert != buyer {
+				certs -= cover - 1
+			}
+		}
+	}
+	return ""
+}
+
 // checkPurchaseLimits validates certificate, ownership and no-rebuy
 // (1830/1889) rules before a buy mutates state.
-func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) string {
+//
+// lastCert marks the purchase of an 1849 last certificate: two shares on one
+// certificate.
+func (gs *GameService) checkPurchaseLimits(buyer, company string, count int, lastCert bool) string {
 	rules := gs.rules()
 	if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
 		return ""
@@ -280,7 +332,11 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int) str
 	exempt := gs.buyExemptFromLimits(company)
 
 	// Certificate limit.
-	if limit := gs.effectiveCertLimit(); limit > 0 && !exempt {
+	if limit := gs.effectiveCertLimit(); limit > 0 && !exempt && (rules.LastCertificate || rules.Chartered.Enabled) {
+		if msg := gs.certByCertProblem(buyer, company, count, limit, lastCert); msg != "" {
+			return msg
+		}
+	} else if limit > 0 && !exempt {
 		current := gs.state.GetCertCount(buyer)
 		after := gs.state.CertCountAfter(buyer, company, count)
 		if after > limit {
@@ -422,6 +478,25 @@ func (gs *GameService) usaPurchaseRestriction(buyer string, comp *entity.Company
 		return fmt.Sprintf("%s is a 2-share corporation — both shares are sold together as the president's certificate", comp.Name)
 	}
 	return ""
+}
+
+// topReachedKey marks an 1862 company that reached the top of the market.
+func topReachedKey(company string) string { return "top|" + company }
+
+// correctTopReached1862 runs when `value` puts a company below the top of the
+// market: the game goes on unless another company reached the top.
+func (gs *GameService) correctTopReached1862(company string) {
+	key := topReachedKey(company)
+	if gs.state.SaleBundles[key] == "" {
+		return
+	}
+	delete(gs.state.SaleBundles, key)
+	gs.state.EndgameTriggered = false
+	for name := range gs.state.Companies {
+		if gs.state.SaleBundles[topReachedKey(name)] != "" {
+			gs.state.EndgameTriggered = true
+		}
+	}
 }
 
 func formedKey(company string) string { return "formed|" + company }
