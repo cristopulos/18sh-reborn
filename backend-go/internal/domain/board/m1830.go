@@ -138,7 +138,7 @@ var m1830 = &Def{
 		{Coord: "I15", Name: "Baltimore", Tile: Tile{Color: "yellow", Kind: "city", Revenue: "30", Slots: 1, Edges: []int{0, 4}, Label: "B"}},
 		{Coord: "I17", Cost: 80, Tile: Tile{Color: "white"}},
 		{Coord: "I19", Name: "Atlantic City", Tile: Tile{Color: "gray", Kind: "town", Revenue: "10", Edges: []int{1, 2}}},
-		{Coord: "J2", Name: "Gulf", Tile: Tile{Color: "red", Kind: "offboard", Revenue: "30/60", Edges: []int{3, 4}}},
+		{Coord: "J2", Name: "Gulf", Group: "Gulf", Tile: Tile{Color: "red", Kind: "offboard", Revenue: "30/60", Group: "Gulf", Edges: []int{3, 4}}},
 		{Coord: "J4", Tile: Tile{Color: "white"}},
 		{Coord: "J6", Tile: Tile{Color: "white"}},
 		{Coord: "J8", Tile: Tile{Color: "white"}},

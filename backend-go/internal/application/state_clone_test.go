@@ -47,6 +47,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.ClosedCorps = 2
 	s.RemovedCorps = []string{"B&O"}
 	s.CertCounts = map[string]int{"ALICE": 6, "BOB": 5}
+	s.OverHolding = map[string][]string{"ALICE": {"PRR"}}
 	s.LoansTaken = 4
 	s.InterestRate = 15
 	// The OR-start frozen rate is a separate field: 10 here so a dropped Clone
@@ -222,6 +223,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 	clone.Options["bonds"] = false
 	clone.StartOrder[0] = "mutated"
 	clone.CertCounts["ALICE"] = -1
+	clone.OverHolding["ALICE"][0] = "ZZZ"
 	clone.Shorts[0].Count = -1
 	clone.FinalScores["ALICE"] = -1
 	clone.ORQueue[0] = "mutated"
@@ -254,6 +256,7 @@ func TestStateCloneIsFaithful(t *testing.T) {
 		original.ETokenSold != 2 ||
 		original.LNERFinalRound != 5 ||
 		original.CertCounts["ALICE"] != 6 ||
+		original.OverHolding["ALICE"][0] != "PRR" ||
 		original.Shorts[0].Count != 2 ||
 		original.FinalScores["ALICE"] != 8123 ||
 		original.ORQueue[0] != "PRR" ||

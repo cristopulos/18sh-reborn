@@ -80,6 +80,8 @@ type Result struct {
 	StateChanged bool
 	Effects      []string // Optional per-command effect lines for the event log
 	Actor        string   // Optional acting player/company override for the event log
+	// PrivateResale marks a private sold between players: it takes no turn.
+	PrivateResale bool
 }
 
 func NewResult(success bool, message string, changed bool) *Result {

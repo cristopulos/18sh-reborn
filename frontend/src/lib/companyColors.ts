@@ -135,10 +135,10 @@ const colors1830: Record<string, CompanyColorEntry> = {
   'B&O': { background: '#4A6FA5', text: '#FFFFFF' },
   BO: { background: '#4A6FA5', text: '#FFFFFF' },
   B_O: { background: '#4A6FA5', text: '#FFFFFF' },
-  IC: { background: '#4A5A5A', text: '#FFFFFF' },
   CPR: { background: '#A05060', text: '#E6D96B' },
   NYNH: { background: '#8A4A4A', text: '#FFFFFF' },
-  LV: { background: '#D98A4A', text: '#3D3D3D' },
+  NNH: { background: '#8A4A4A', text: '#FFFFFF' },
+  'B&M': { background: '#9AB85A', text: '#3D3D3D' },
   ERIE: { background: '#E6D96B', text: '#3D3D3D' },
 };
 

@@ -538,6 +538,84 @@ func checkLimits(cmd *game.Command, before, after *tableView) []problem {
 	return out
 }
 
+// checkTrades checks who may sell what to whom, what a corrected price does and
+// when a presidency is out of reach for everybody else.
+func checkTrades(cmd *game.Command, before, after *tableView) []problem {
+	var out []problem
+	bad := func(key, format string, a ...any) {
+		out = append(out, problem{key: key, text: fmt.Sprintf(format, a...)})
+	}
+	a, company := args(cmd.Params), args(cmd.Params).str("company")
+	fullCapital := before.variant == "1830" || before.variant == "1889 Shikkoku"
+	switch cmd.Type {
+	case game.CmdBuyShares, game.CmdSellShares:
+		// 1830 and 1889 let only players buy and sell shares.
+		who := a.str("buyer") + a.str("seller")
+		if _, ok := before.players[who]; !ok && fullCapital {
+			bad("trade: company", "%s traded %s shares", who, company)
+		}
+		// 1830 6.6.3: the railroad without a train keeps its president; 1889
+		// 8.7.6: every company does.
+		if cmd.Type == game.CmdSellShares && before.round == game.RoundOR &&
+			(before.variant == "1889 Shikkoku" || before.variant == "1830" && company == before.active) {
+			if was, now := before.companies[company].President, after.companies[company].President; was != now {
+				bad("trade: president sold in an operating round", "%s went from %s to %s", company, was, now)
+			}
+		}
+	case game.CmdBuyPrivate:
+		for _, now := range after.privates {
+			was := before.private(now.Name)
+			if was == nil || was.Owner == "" || was.Owner == now.Owner {
+				continue
+			}
+			if _, player := before.players[now.Owner]; !player {
+				continue // `CO buy PRIVATE PRICE`: a company buys it
+			}
+			// 1830 3.1: not in the first stock round; 6.6.3: to pay for a train
+			// of the operating railroad.
+			allowed := before.round == game.RoundSR && before.roundNumber > 1 ||
+				before.round == game.RoundOR && before.companies[before.active].President == was.Owner
+			if before.variant != "1830" || !allowed || was.Closed {
+				bad("trade: private between players", "%s went from %s to %s in %s", now.Name, was.Owner, now.Owner, before.now())
+			}
+			if before.nextInTurn != after.nextInTurn || before.priority != after.priority {
+				bad("trade: private took a turn", "%s: the turn went from %s to %s", now.Name, before.nextInTurn, after.nextInTurn)
+			}
+		}
+	case game.CmdSetValue:
+		if !fullCapital && before.variant != "1849" {
+			break // a single row
+		}
+		if was, now := before.companies[company], after.companies[company]; was.Value == now.Value && was.MarketPos != now.MarketPos {
+			bad("value: token moved", "%s stays at %d and moved from %d to %d", company, was.Value, was.MarketPos, now.MarketPos)
+		}
+	}
+
+	if after.variant == "1862" { // the flag is not used
+		return out
+	}
+	for _, name := range sortedKeys(after.companies) {
+		c, held := after.companies[name], after.held[name]
+		if c.President == "" {
+			continue
+		}
+		reach := 0
+		for player := range after.players {
+			if player != c.President {
+				reach = max(reach, held[player])
+			}
+		}
+		reach += held[game.PoolOwner] + held[name]
+		// In 18USA short sales put more shares up for sale, so there the flag
+		// may be off even now, but nobody holds more than 60%.
+		out60 := after.variant == "18USA" && held[c.President]*100 >= 60*c.ShareSize
+		if want := held[c.President] >= reach; c.Secure && !want && !out60 || !c.Secure && want && after.variant != "18USA" {
+			bad("president: secure", "%s: secure is %v; %s holds %d and somebody else can reach %d", name, c.Secure, c.President, held[c.President], reach)
+		}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------------------
 // Money and shares moved by one command
 // ---------------------------------------------------------------------------

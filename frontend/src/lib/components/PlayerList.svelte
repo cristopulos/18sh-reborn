@@ -86,7 +86,10 @@
           <td class="col-name player-name" style="color: {textColor};"><span class="player-dot" style="background-color: {textColor};"></span><span class="player-name-text">{summary.name}</span>{#if showCerts}<span
                 class="cert-badge {summary.overCertLimit ? 'is-over' : ''}"
                 title="{certTitle} — {summary.certCount} of {summary.certLimit}"
-              >{summary.certCount}/{summary.certLimit}</span>{/if}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}{#if isNext}<span class="next-badge">
+              >{summary.certCount}/{summary.certLimit}</span>{/if}{#each summary.overHolding as company}<span
+                class="cert-badge is-over"
+                title="Holds more than 60% of {company}: must sell first"
+              >{company} &gt; 60%</span>{/each}{#if isBankrupt}<span class="bankrupt-tag">out</span>{/if}{#if isNext}<span class="next-badge">
               <span class="next-arrow" aria-hidden="true">▶</span>Next
             </span>{/if}</td>
           <td class="col-money cash-value">{formatMoney(currency, summary.cash)}</td>

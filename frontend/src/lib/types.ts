@@ -243,6 +243,8 @@ export interface GameState {
   certLimit?: number;
   /** Certificates held per player name. Optional — old payloads omit it. */
   certCounts?: Record<string, number>;
+  /** Per player the companies held above the 60% limit (1830, 1889). */
+  overHolding?: Record<string, string[]>;
   /** Total loans taken across all companies. Optional — old payloads omit it. */
   loansTaken?: number;
   /** Current interest rate per loan, in currency units. Optional. */

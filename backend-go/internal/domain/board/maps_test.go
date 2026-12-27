@@ -40,6 +40,27 @@ func total(t *testing.T, b *Board, def *Def, company string, floated map[string]
 func Test1830Routes(t *testing.T) {
 	def := For("1830")
 
+	// 6.4: the same red area cannot be both the beginning and end of a route.
+	// I1 and J2 are both the Gulf.
+	t.Run("the Gulf is one red area", func(t *testing.T) {
+		b := New()
+		mustApply(t, b, def,
+			lay("I3", "8", 1),
+			lay("H4", "15", 5),
+			lay("I5", "8", 0),
+			lay("J4", "8", 1),
+			token("H4", "PRR", 0),
+			train("PRR", "3"),
+		)
+		if got := total(t, b, def, "PRR", nil); got != 60 {
+			t.Errorf("before the first 5-train: got %d, want 60", got)
+		}
+		b.Newest = "5"
+		if got := total(t, b, def, "PRR", nil); got != 90 {
+			t.Errorf("after the first 5-train: got %d, want 90", got)
+		}
+	})
+
 	t.Run("New York has two cities", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,

@@ -118,7 +118,11 @@ func TestRemovedPlayerReleasesPrivates(t *testing.T) {
 
 func TestClosedCompanyReleasesHoldings(t *testing.T) {
 	svc, _ := playList(t, "1830", "player AMY 1600", "player BOB 1600", "NYC par 82 AMY", "PRR par 67 BOB",
-		"AMY buys 4 NYC from NYC", "NYC buys 2 PRR from PRR", "close NYC")
+		"AMY buys 4 NYC from NYC")
+	// Saves from before companies were refused as buyers can hold this.
+	svc.GetState().AddShares("PRR", "PRR", -2)
+	svc.GetState().AddShares("NYC", "PRR", 2)
+	mustPlay(t, svc, "close NYC")
 	for _, s := range svc.GetState().Shares {
 		if s.Owner == "NYC" && s.Count > 0 {
 			t.Errorf("NYC has left the game and holds %d %s", s.Count, s.Company)
@@ -250,8 +254,8 @@ func TestTransferRequiresSuccessorWithTwoShares(t *testing.T) {
 }
 
 func TestTotalRefusedOutside1862(t *testing.T) {
-	svc, res := playList(t, "1830", "player AMY 1200", "player BOB 1200", "next SR", "IC par 100 BOB",
-		"AMY buys 2 IC from IC", "AMY sells 2 IC @190 total")
+	svc, res := playList(t, "1830", "player AMY 1200", "player BOB 1200", "next SR", "B&M par 100 BOB",
+		"AMY buys 2 B&M from B&M", "AMY sells 2 B&M @190 total")
 	// 1200 - 2 x 100 = 1000. Either 190 is paid or the command is refused.
 	if got := svc.GetState().Players["AMY"].Cash; res.Success && got != 1190 {
 		t.Errorf("AMY has %d, want 1190", got)

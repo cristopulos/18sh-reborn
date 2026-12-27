@@ -1,7 +1,12 @@
 // internal/domain/game/certs.go
 package game
 
-import "18sh-backend/internal/domain/entity"
+import (
+	"fmt"
+	"sort"
+
+	"18sh-backend/internal/domain/entity"
+)
 
 // 18USA certificate limits (Phase E1).
 //
@@ -196,8 +201,93 @@ func (s *State) CertLimitNow() int {
 	}
 }
 
-// RefreshCertCounts recomputes the broadcast cert-count map.
+// ExemptFromLimits reports whether the company's market cell lifts the
+// certificate and ownership limits (1830 orange and brown areas).
+func (s *State) ExemptFromLimits(company string) bool {
+	ops := s.Rules().Ops()
+	comp := s.Companies[company]
+	if !ops.Valid() || comp == nil {
+		return false
+	}
+	zones := ops.Zones(comp.MarketPos)
+	return zones.UnlimitedHold || zones.MultipleBuy
+}
+
+// OwnershipPercent returns the maximum ownership percentage for a corporation
+// (0 = uncapped). Engine g_1817#size_corporation: 2-share corporations keep
+// max_ownership_percent 100; growing to 5/10 shares drops it to the profile's
+// 60 (the engine sets 60 for every non-2-share size).
+func (s *State) OwnershipPercent(company string) int {
+	rules := s.Rules()
+	percent := rules.Presidency.MaxOwnershipPercent
+	if percent <= 0 {
+		return 0
+	}
+	comp := s.Companies[company]
+	if comp == nil || s.ExemptFromLimits(company) {
+		return 0
+	}
+	if comp.ShareSize <= 2 {
+		return 100
+	}
+	if s.PlayerCountForLimit() == 2 && rules.Presidency.MaxOwnershipTwoPlayerPercent > 0 {
+		percent = rules.Presidency.MaxOwnershipTwoPlayerPercent
+	}
+	return percent
+}
+
+// HoldingLimit returns the maximum shares a player may hold (0 = uncapped).
+func (s *State) HoldingLimit(company string) int {
+	percent := s.OwnershipPercent(company)
+	if percent <= 0 {
+		return 0
+	}
+	return max(1, (s.Companies[company].ShareSize*percent+99)/100)
+}
+
+// overHolding lists the companies of which the player holds more than allowed.
+func (s *State) overHolding(player string) []string {
+	var over []string
+	for name := range s.Companies {
+		if limit := s.HoldingLimit(name); limit > 0 && s.GetSharesHeld(player, name) > limit {
+			over = append(over, name)
+		}
+	}
+	sort.Strings(over)
+	return over
+}
+
+// MustSellFirst names the limits the player is over at the start of a
+// stock-round turn (1830 4.3, 1889 7.3). Empty when within the limits or when
+// the variant has no such rule.
+func (s *State) MustSellFirst(player string, certLimit int) []string {
+	if !s.Rules().Certs.SellOverLimitFirst {
+		return nil
+	}
+	var reasons []string
+	if count := s.GetCertCount(player); certLimit > 0 && count > certLimit {
+		reasons = append(reasons, fmt.Sprintf("%d certificates, the limit is %d", count, certLimit))
+	}
+	for _, company := range s.overHolding(player) {
+		reasons = append(reasons, fmt.Sprintf("%d of %d %s is over the %d%% limit",
+			s.GetSharesHeld(player, company), s.Companies[company].ShareSize, company, s.OwnershipPercent(company)))
+	}
+	return reasons
+}
+
+// RefreshCertCounts recomputes the broadcast cert-count and holding-limit maps.
 func (s *State) RefreshCertCounts() {
+	s.OverHolding = nil
+	if s.Rules().Certs.SellOverLimitFirst {
+		for name := range s.Players {
+			if over := s.overHolding(name); len(over) > 0 {
+				if s.OverHolding == nil {
+					s.OverHolding = map[string][]string{}
+				}
+				s.OverHolding[name] = over
+			}
+		}
+	}
 	counts := make(map[string]int, len(s.Players))
 	for name := range s.Players {
 		counts[name] = s.GetCertCount(name)

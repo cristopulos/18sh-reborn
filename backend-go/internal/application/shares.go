@@ -37,6 +37,12 @@ func (gs *GameService) buyShares(params map[string]interface{}) *game.Result {
 		}
 	}
 
+	if rules.Market.PlayersOnlyTrade {
+		if _, isPlayer := gs.state.Players[buyer]; !isPlayer {
+			return game.NewResult(false, fmt.Sprintf("Only players may buy shares in %s", rules.Variant), false)
+		}
+	}
+
 	if count <= 0 {
 		return game.NewResult(false, "Invalid buy count", false)
 	}
@@ -436,6 +442,11 @@ func (gs *GameService) sellShares(params map[string]interface{}) *game.Result {
 	}
 	if seller == game.PoolOwner {
 		return game.NewResult(false, "The bank pool cannot sell shares", false)
+	}
+	if gs.rules().Market.PlayersOnlyTrade {
+		if _, isPlayer := gs.state.Players[seller]; !isPlayer {
+			return game.NewResult(false, fmt.Sprintf("Only players may sell shares in %s", gs.rules().Variant), false)
+		}
 	}
 	if getBool(params, "total") {
 		return game.NewResult(false, "total is only available in 1862", false)

@@ -162,7 +162,11 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	if gs.rules().LastCertificate && cmd.Type != game.CmdUndo {
 		before1849 = gs.state.Clone()
 	}
+	mustSell := gs.sellFirstReminder(cmd)
 	result := gs.executeCommand(cmd)
+	if mustSell != "" && result.Success && result.StateChanged {
+		result.Effects = append(result.Effects, mustSell)
+	}
 	if before1849 != nil && result.Success && result.StateChanged {
 		if problem := gs.state.LastCertProblem(); problem != "" {
 			gs.state = before1849
@@ -336,6 +340,9 @@ func (gs *GameService) resolveCompanyParams(cmd *game.Command) *game.Result {
 		if len(candidates) > 1 {
 			return game.NewResult(false, fmt.Sprintf("%s is ambiguous — matches: %s (use a longer prefix)",
 				strings.ToUpper(raw), strings.Join(candidates, ", ")), false)
+		}
+		if alias, ok := gs.state.CompanyAlias(raw); ok {
+			cmd.Params[key] = alias // a new company starts under this name
 		}
 	}
 
@@ -852,8 +859,13 @@ func (gs *GameService) setValue(params map[string]interface{}) *game.Result {
 			return game.NewResult(true, fmt.Sprintf("%s value set to $%d", company, value), true)
 		}
 		pos, snapped := ops.SnapDown(value)
+		if ops.SnapDownFrom != nil {
+			pos, snapped = ops.SnapDownFrom(value, comp.MarketPos)
+		}
 		old := comp.Value
-		gs.setMarketPos(comp, pos)
+		if pos != comp.MarketPos {
+			gs.setMarketPos(comp, pos) // a token that stays keeps its place in the order
+		}
 		comp.SetValue(snapped)
 		if gs.is1849() {
 			// Manual `value` is a correction: it sets the reached flag to
@@ -1917,9 +1929,11 @@ func (gs *GameService) splitShares(params map[string]interface{}) *game.Result {
 	// New shares go to the company treasury or to the bank pool per setting.
 	if !gs.state.SharesToBank {
 		gs.state.AddShares(company, company, newShares)
+		gs.state.UpdateSecurity(company)
 		return game.NewResult(true, fmt.Sprintf("%s increases from %d to %d shares (%d to treasury)", company, oldSize, newSize, newShares), true)
 	}
 	gs.state.AddShares(game.PoolOwner, company, newShares)
+	gs.state.UpdateSecurity(company)
 	return game.NewResult(true, fmt.Sprintf("%s increases from %d to %d shares (%d to bank)", company, oldSize, newSize, newShares), true)
 }
 

@@ -68,6 +68,15 @@ const (
 	SaleModePerShareDown SaleMode = "per-share-down"
 )
 
+// ORSaleRule names the companies whose presidency may not change through a
+// player's sale in an operating round. Empty means no such rule.
+type ORSaleRule string
+
+const (
+	ORSaleOperating ORSaleRule = "operating"
+	ORSaleAll       ORSaleRule = "all"
+)
+
 // IPOSourceKind identifies where a newly par'd corporation's unissued shares
 // live, which also decides how an IPO purchase capitalizes the company.
 type IPOSourceKind string
@@ -157,6 +166,13 @@ type MarketRules struct {
 	// president's certificate unless another solvent player holds the
 	// certificate and can take over (1830, 1889).
 	PresidentSaleNeedsSuccessor bool `json:"presidentSaleNeedsSuccessor,omitempty"`
+
+	// PlayersOnlyTrade forbids companies to buy or sell shares (1830, 1889).
+	PlayersOnlyTrade bool `json:"playersOnlyTrade,omitempty"`
+	// ORSaleKeepsPresident refuses a president's sale in an operating round
+	// that would hand the presidency over: of the operating company only
+	// (1830 6.6.3) or of any company (1889 8.7.6).
+	ORSaleKeepsPresident ORSaleRule `json:"orSaleKeepsPresident,omitempty"`
 
 	// Par constraints. MinPar/MaxPar bound a continuous par range; ParPrices
 	// lists the discrete par values of a variant that only allows a menu.
@@ -267,6 +283,9 @@ type CertRules struct {
 	ByCorps map[int]map[int]int `json:"byCorps,omitempty"`
 	// PrivatesCount reports whether player-owned privates count as certs.
 	PrivatesCount bool `json:"privatesCount"`
+	// SellOverLimitFirst: a player over the certificate or ownership limit
+	// must sell at the start of their stock-round turn (1830 4.3, 1889 7.3).
+	SellOverLimitFirst bool `json:"sellOverLimitFirst,omitempty"`
 	// PresidentCertShares is the number of shares covered by a president
 	// certificate in a 10-share corporation (0 = no president-cert cover).
 	PresidentCertShares int `json:"presidentCertShares,omitempty"`
@@ -679,6 +698,10 @@ type PrivatePurchaseRules struct {
 	ListPriceMax bool `json:"listPriceMax,omitempty"`
 	// NotSellable lists privates a corporation may never buy (1830 B&O).
 	NotSellable []string `json:"notSellable,omitempty"`
+	// BetweenPlayers lets a player buy another player's private at any price
+	// (1830 3.1, 6.6.3). The other rulebooks let only corporations buy from
+	// players.
+	BetweenPlayers bool `json:"betweenPlayers,omitempty"`
 }
 
 // PrivateNotSellable reports whether the named private may not be sold to a
@@ -904,10 +927,10 @@ var variantPalettes = map[string]map[string]CompanyColor{
 		"B&O":  {"#4A6FA5", "#FFFFFF"},
 		"BO":   {"#4A6FA5", "#FFFFFF"},
 		"B_O":  {"#4A6FA5", "#FFFFFF"},
-		"IC":   {"#4A5A5A", "#FFFFFF"},
 		"CPR":  {"#A05060", "#E6D96B"},
 		"NYNH": {"#8A4A4A", "#FFFFFF"},
-		"LV":   {"#D98A4A", "#3D3D3D"},
+		"NNH":  {"#8A4A4A", "#FFFFFF"},
+		"B&M":  {"#9AB85A", "#3D3D3D"},
 		"ERIE": {"#E6D96B", "#3D3D3D"},
 	},
 	"1889 Shikkoku": {
@@ -1064,6 +1087,8 @@ func Profile1830() RulesProfile {
 			PresidentSaleNeedsSuccessor: true,
 			DoneWithholds:               true, // 4.5: no payout moves the price left
 			LiveOperatingOrder:          true, // 6.0
+			PlayersOnlyTrade:            true,
+			ORSaleKeepsPresident:        ORSaleOperating,
 		},
 		Float: FloatRules{
 			Mode:           FloatFull,
@@ -1074,6 +1099,7 @@ func Profile1830() RulesProfile {
 			Rule:                CertRuleTable,
 			Table:               map[int]int{2: 28, 3: 20, 4: 16, 5: 13, 6: 11},
 			PrivatesCount:       true,
+			SellOverLimitFirst:  true,
 			PresidentCertShares: 2,
 		},
 		Presidency: PresidencyRules{
@@ -1088,10 +1114,11 @@ func Profile1830() RulesProfile {
 		LiquidationEnabled: false,
 		ShortsEnabled:      false,
 		PrivatePurchase: PrivatePurchaseRules{
-			Enabled:     true,
-			MinPercent:  50,
-			MaxPercent:  200,
-			NotSellable: []string{"B&O"}, // the BO private may not be sold to a corporation
+			Enabled:        true,
+			MinPercent:     50,
+			MaxPercent:     200,
+			NotSellable:    []string{"B&O"}, // the BO private may not be sold to a corporation
+			BetweenPlayers: true,
 		},
 		Presets: Presets{
 			Bank:             12000,
@@ -1215,6 +1242,8 @@ func Profile1889() RulesProfile {
 			NoRebuySameSR:               true,
 			PoolShareLimitPercent:       50,
 			PresidentSaleNeedsSuccessor: true,
+			PlayersOnlyTrade:            true,
+			ORSaleKeepsPresident:        ORSaleAll,
 			PresidentCertParMultiplier:  2,
 			DoneWithholds:               true, // 8.6.2: no payout moves the price left
 			LiveOperatingOrder:          true,
@@ -1228,6 +1257,7 @@ func Profile1889() RulesProfile {
 			Rule:                CertRuleTable,
 			Table:               map[int]int{2: 25, 3: 19, 4: 14, 5: 12, 6: 11},
 			PrivatesCount:       true,
+			SellOverLimitFirst:  true,
 			PresidentCertShares: 2,
 		},
 		Presidency: PresidencyRules{

@@ -10,6 +10,7 @@ package application
 
 import (
 	"fmt"
+	"strings"
 
 	"18sh-backend/internal/domain/entity"
 	"18sh-backend/internal/domain/game"
@@ -203,58 +204,6 @@ func (gs *GameService) effectiveCertLimit() int {
 	return gs.state.CertLimitNow()
 }
 
-// buyExemptFromLimits reports whether the company's market cell exempts the
-// buyer from certificate/ownership limits (1830 o/b zones).
-func (gs *GameService) buyExemptFromLimits(company string) bool {
-	ops := gs.rules().Ops()
-	comp := gs.state.Companies[company]
-	if !ops.Valid() || comp == nil {
-		return false
-	}
-	zones := ops.Zones(comp.MarketPos)
-	return zones.UnlimitedHold || zones.MultipleBuy
-}
-
-// ownershipPercent returns the maximum ownership percentage for a corporation
-// (0 = uncapped). Engine g_1817#size_corporation: 2-share corporations keep
-// max_ownership_percent 100; growing to 5/10 shares drops it to the profile's
-// 60 (the engine sets 60 for every non-2-share size).
-func (gs *GameService) ownershipPercent(company string) int {
-	rules := gs.rules()
-	percent := rules.Presidency.MaxOwnershipPercent
-	if percent <= 0 {
-		return 0
-	}
-	comp := gs.state.Companies[company]
-	if comp == nil || gs.buyExemptFromLimits(company) {
-		return 0
-	}
-	if comp.ShareSize <= 2 {
-		return 100
-	}
-	if gs.state.PlayerCountForLimit() == 2 && rules.Presidency.MaxOwnershipTwoPlayerPercent > 0 {
-		percent = rules.Presidency.MaxOwnershipTwoPlayerPercent
-	}
-	return percent
-}
-
-// ownershipCap returns the maximum shares a player may hold (0 = uncapped).
-func (gs *GameService) ownershipCap(company string) int {
-	percent := gs.ownershipPercent(company)
-	if percent <= 0 {
-		return 0
-	}
-	comp := gs.state.Companies[company]
-	if comp == nil {
-		return 0
-	}
-	capShares := (comp.ShareSize*percent + 99) / 100
-	if capShares < 1 {
-		capShares = 1
-	}
-	return capShares
-}
-
 // certByCertProblem checks the certificate limit for a purchase in 1849 (9.1)
 // and 1862 (6.5.2) one certificate at a time: a player at the limit may not
 // buy, even when the exchange for the president's certificate would lower the
@@ -329,7 +278,7 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int, las
 		}
 	}
 
-	exempt := gs.buyExemptFromLimits(company)
+	exempt := gs.state.ExemptFromLimits(company)
 
 	// Certificate limit.
 	if limit := gs.effectiveCertLimit(); limit > 0 && !exempt && (rules.LastCertificate || rules.Chartered.Enabled) {
@@ -346,11 +295,11 @@ func (gs *GameService) checkPurchaseLimits(buyer, company string, count int, las
 	}
 
 	// Ownership cap (1830/1846/18USA).
-	if capShares := gs.ownershipCap(company); capShares > 0 {
+	if capShares := gs.state.HoldingLimit(company); capShares > 0 {
 		after := gs.state.GetSharesHeld(buyer, company) + count
 		if after > capShares {
 			return fmt.Sprintf("%s cannot hold more than %d %s %s (max ownership %d%%, would hold %d)",
-				buyer, capShares, company, plural(capShares, "share", "shares"), gs.ownershipPercent(company), after)
+				buyer, capShares, company, plural(capShares, "share", "shares"), gs.state.OwnershipPercent(company), after)
 		}
 	}
 
@@ -392,6 +341,19 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 	if rules.Market.PresidentSaleNeedsSuccessor {
 		if msg := gs.presidentCertSaleBan(seller, comp, count, true); msg != "" {
 			return msg
+		}
+	}
+
+	// 1830 6.6.3, 1889 8.7.6: a sale for train money may not hand over the
+	// presidency.
+	if rule := rules.Market.ORSaleKeepsPresident; rule != "" && gs.state.Round == game.RoundOR && comp.President == seller &&
+		(rule == game.ORSaleAll || strings.EqualFold(gs.state.ActiveCompany, company)) {
+		left := gs.state.GetSharesHeld(seller, company) - count
+		for _, name := range gs.state.ClockwiseFrom(seller) {
+			held := gs.state.GetSharesHeld(name, company)
+			if name != seller && held > left && held >= game.PresidentCertShares(comp.ShareSize) {
+				return fmt.Sprintf("%s would become president of %s — a sale in an operating round may not change that presidency", name, company)
+			}
 		}
 	}
 

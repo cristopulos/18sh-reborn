@@ -461,7 +461,8 @@ func TestFullGame1830CertificateZones(t *testing.T) {
 	g.buyIPO("KURT", "PRR", 3, 67)
 	g.play(
 		step{"KURT buys 1 PRR from PRR", 67 - 670, "60%: floats"},
-		step{"PRR value 48", 0, "R3c1, yellow"},
+		step{"PRR value 39", 0, "R3c0, the only $39"},
+		step{"PRR value 48", 0, "R3c1, the nearest $48, yellow"},
 	)
 	g.buyIPO("PETE", "PRR", 4, 67) // 4 certificates in yellow
 
@@ -712,10 +713,10 @@ func TestFullGame1830MarketEdges(t *testing.T) {
 	g.buyIPO("ANN", "NYC", 3, 100)
 	g.play(step{"ANN buys 1 NYC from NYC", 100 - 1000, "60%: floats"})
 	g.buyIPO("BEN", "NYC", 4, 100)
-	g.play(step{"IC par 67 10 BEN", 134, ""})
-	g.buyIPO("BEN", "IC", 3, 67)
+	g.play(step{"B&M par 67 10 BEN", 134, ""})
+	g.buyIPO("BEN", "B&M", 3, 67)
 	g.play(
-		step{"BEN buys 1 IC from IC", 67 - 670, "60%: floats"},
+		step{"BEN buys 1 B&M from B&M", 67 - 670, "60%: floats"},
 		step{"next OR", 0, "the NYC is sold out, but $100 is the top of its column"},
 	)
 	price := func(company string, want int) {
@@ -728,34 +729,34 @@ func TestFullGame1830MarketEdges(t *testing.T) {
 
 	g.play(
 		step{"NYC value 280", 0, "R1c17, the only $280"},
-		step{"IC value 53", 0, "R1c0, the only $53"},
+		step{"B&M value 53", 0, "R1c0, the only $53"},
 		// $20 a share each time: Ann 120, Ben 80.
 		step{"NYC revenue 200 dividend", -200, "R1c17 280 -> R1c18 300, the right end"},
-		step{"IC revenue 0 keep", 0, "left end: R1c0 53 -> R2c0 46"},
+		step{"B&M revenue 0 keep", 0, "left end: R1c0 53 -> R2c0 46"},
 	)
 	price("NYC", 300)
-	price("IC", 46)
+	price("B&M", 46)
 	g.play(
 		step{"next OR", 0, ""},
 		step{"NYC revenue 200 dividend", -200, "right end: up to R0c18 350"},
-		step{"IC revenue 0 keep", 0, "R2c0 46 -> R3c0 39"},
+		step{"B&M revenue 0 keep", 0, "R2c0 46 -> R3c0 39"},
 	)
 	price("NYC", 350)
-	price("IC", 39)
+	price("B&M", 39)
 	g.saveAndLoad()
 	g.play(
 		step{"next OR", 0, ""},
 		step{"NYC revenue 200 dividend", -200, "a token at $350 does not move"},
-		step{"IC value 10", 0, "R7c0, the bottom of the first column"},
-		step{"IC revenue 0 keep", 0, "left end and bottom: does not move"},
+		step{"B&M value 10", 0, "R7c0, the bottom of the first column"},
+		step{"B&M revenue 0 keep", 0, "left end and bottom: does not move"},
 	)
 	price("NYC", 350)
-	price("IC", 10)
+	price("B&M", 10)
 	g.play(
 		step{"next SR", 0, ""},
-		step{"BEN sells 1 IC", -10, "4.5 already at the bottom of the column"},
+		step{"BEN sells 1 B&M", -10, "4.5 already at the bottom of the column"},
 	)
-	price("IC", 10)
+	price("B&M", 10)
 	g.play(step{"next OR", 0, "the NYC is sold out at $350: does not move"})
 	g.check(table{
 		round: "OR 2.1", bank: 8722, // 12000 - 1608 - 1670
@@ -765,10 +766,10 @@ func TestFullGame1830MarketEdges(t *testing.T) {
 		},
 		corps: map[string]corp{
 			"NYC": {cash: 1000, price: 350, pres: "ANN", shares: "ANN 6, BEN 4"},
-			"IC":  {cash: 670, price: 10, pres: "BEN", shares: "BEN 5, POOL 1, IC 4"},
+			"B&M": {cash: 670, price: 10, pres: "BEN", shares: "BEN 5, POOL 1, B&M 4"},
 		},
-		certs: map[string]int{"ANN": 5, "BEN": 4}, limit: 28, // the IC is in brown
-		order: "NYC IC", priority: "ANN",
+		certs: map[string]int{"ANN": 5, "BEN": 4}, limit: 28, // the B&M is in brown
+		order: "NYC B&M", priority: "ANN",
 	})
 	g.finish()
 }

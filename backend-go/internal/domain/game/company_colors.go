@@ -77,7 +77,7 @@ var variantCompanyOrder = map[string][]string{
 	"18Mex":         {"NRM", "CPR", "PR", "MCR", "MR", "SPRM", "TMR", "URY", "IR", "SB", "SER"},
 	"1849":          {"AFG", "ATA", "CTL", "IFT", "RCS", "SFA"},
 	"1862":          {"LH", "NB", "WVR", "YN", "LE", "ESR", "LD", "ECR", "EUR", "ENR", "FDR", "NGC", "EH", "WSTI", "NS", "IB", "NE", "WF", "WNR", "SVR"},
-	"1830":          {"PRR", "NYC", "C&O", "B&O", "IC", "CPR", "NYNH", "LV", "ERIE"},
+	"1830":          {"PRR", "NYC", "CPR", "B&O", "C&O", "ERIE", "NYNH", "B&M"},
 	"1889 Shikkoku": {"AR", "IR", "SR", "KO", "TR", "KU", "UR"},
 }
 
@@ -99,6 +99,7 @@ var variantColorAliases = map[string]map[string]string{
 	"1830": {
 		"CO": "C&O", "C_O": "C&O",
 		"BO": "B&O", "B_O": "B&O",
+		"NNH": "NYNH", // the ticker in the rulebook
 	},
 	"1889 Shikkoku": {
 		"SAN": "SR", "IYO": "IR", "TAKA": "KO", "TER": "TR", "TKR": "KU",
@@ -109,6 +110,18 @@ var variantColorAliases = map[string]map[string]string{
 		"N&B": "NB", "N&E": "NE", "N&S": "NS", "Y&N": "YN", "W&F": "WF",
 		"WSTI": "WSTI",
 	},
+}
+
+// typedCompanyAliases are the tickers a player may type for a company that this
+// tracker names differently. They never replace a company of that very name.
+var typedCompanyAliases = map[string]map[string]string{
+	"1830": {"NNH": "NYNH"},
+}
+
+// CompanyAlias returns the tracker's ticker for another printed one.
+func (s *State) CompanyAlias(token string) (string, bool) {
+	name, ok := typedCompanyAliases[s.GameVariant][strings.ToUpper(strings.TrimSpace(token))]
+	return name, ok
 }
 
 // UnfloatedColoredCompanies returns the variant's official colored

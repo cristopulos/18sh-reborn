@@ -119,6 +119,15 @@
           </dd>
         </div>
       {/if}
+      {#if me.overHolding.length > 0}
+        <div class="is-over">
+          <dt>Shares</dt>
+          <dd>
+            {me.overHolding.join(', ')}
+            <span class="over">Over 60%</span>
+          </dd>
+        </div>
+      {/if}
     </dl>
 
     {#if mapHref}
