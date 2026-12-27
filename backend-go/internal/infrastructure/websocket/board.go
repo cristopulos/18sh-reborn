@@ -30,7 +30,38 @@ func encode(kind string, payload any) []byte {
 // game. It reports whether anything changed.
 func syncBoard(def *board.Def, b *board.Board, state *game.State) bool {
 	turns := state.Round == game.RoundOR && b.SyncTurns(state.RoundNumber, state.ORNumber, state.ORQueue)
-	return b.SyncTakeovers(def, takeovers(state)) || turns
+	moved := b.SyncTakeovers(def, takeovers(state))
+	return b.SyncHomes(homes(def, state)) || moved || turns
+}
+
+// homes says what the 1846 home cities hold where that does not follow from
+// the company's float: the stations of the two Independent Railroads until they
+// are bought or close, the blocked homes of corporations removed at setup, and
+// the open homes of closed ones.
+func homes(def *board.Def, state *game.State) map[string]string {
+	if state.GameVariant != "1846" {
+		return nil
+	}
+	held := map[string]string{"MS": board.HomeStation, "BIG4": board.HomeStation}
+	for name := range held {
+		private := state.GetPrivate(name)
+		if private == nil {
+			if len(state.Privates) > 0 { // it left with the corporation that owned it
+				held[name] = board.HomeFree
+			}
+		} else if private.Closed || state.Companies[private.Owner] != nil {
+			held[name] = board.HomeFree
+		}
+	}
+	for _, name := range state.RemovedCorps {
+		held[name] = board.HomeRemoved
+	}
+	for _, gone := range state.Takeovers {
+		if def.Homes[gone.Company] != "" {
+			held[gone.Company] = board.HomeFree
+		}
+	}
+	return held
 }
 
 func takeovers(state *game.State) []board.Takeover {

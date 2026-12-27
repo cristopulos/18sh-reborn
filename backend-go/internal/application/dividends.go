@@ -54,10 +54,8 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 
 	if isHalf {
 		gs.markRevenueDecision(company)
-		if gs.rules().LastCertificate {
-			comp.Operated = true
-			comp.LastRevenue = totalAmount
-		}
+		comp.Operated = true
+		comp.LastRevenue = totalAmount
 		half := gs.distributeHalfDividends(company, shareAmount, true)
 		// Treasury-funded dividend: the company pays the distributed part.
 		// Non-separate profiles debit every share that was paid, including
@@ -95,12 +93,9 @@ func (gs *GameService) payDividends(params map[string]interface{}) *game.Result 
 	details = full.details
 	res := game.NewResult(true, fmt.Sprintf("%s pays full dividends ($%d @ $%d/share)", company, totalAmount, perShare), true)
 	res.Effects = details
-	if gs.rules().LastCertificate {
-		// 1849: paying dividends is the company's revenue decision — it has
-		// operated this turn (no zero-revenue withhold on `done`).
-		comp.Operated = true
-		comp.LastRevenue = totalAmount
-	}
+	// Paying dividends is the company's revenue decision, as in `revenue`.
+	comp.Operated = true
+	comp.LastRevenue = totalAmount
 	gs.markRevenueDecision(company)
 	// Every dividend decision moves the price (same as `revenue … dividend`).
 	gs.applyDividendMovement(comp, totalAmount, res)

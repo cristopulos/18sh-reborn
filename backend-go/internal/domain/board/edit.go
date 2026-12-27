@@ -39,6 +39,9 @@ type Board struct {
 	// HomeStops records the city a home station is on, when it is not the one
 	// that follows from the printed hex: chosen by hand, or moved by an upgrade.
 	HomeStops map[string]int `json:"homeStops,omitempty"`
+	// Homes holds the 1846 home cities that do not follow their company's
+	// float: HomeStation, HomeRemoved or HomeFree. It is worked out from the game.
+	Homes map[string]string `json:"homes,omitempty"`
 }
 
 // New returns an empty board.
@@ -432,7 +435,7 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, 
 		}
 		used := len(b.stationsOn(coord, tile, stop))
 		for name, h := range def.Homes {
-			if h == coord && name != company && b.homeStop(def, name) == stop && homeReserved(def, fl, name) {
+			if h == coord && name != company && b.homeStop(def, name) == stop && b.homeReserved(def, fl, name) {
 				used++ // floated home stations occupy a slot
 			}
 		}
@@ -462,7 +465,7 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, 
 	}
 	used := len(b.stationsOn(coord, tile, stop))
 	for name, h := range def.Homes {
-		if h == coord && b.homeStop(def, name) == stop && homeReserved(def, fl, name) {
+		if h == coord && b.homeStop(def, name) == stop && b.homeReserved(def, fl, name) {
 			used++ // floated home stations occupy a slot
 		}
 	}
@@ -477,7 +480,10 @@ func (b *Board) setToken(def *Def, hex *Hex, company string, on bool, stop int, 
 // homeReserved reports whether a company's home station counts against its hex.
 // In 1862 a home station appears only once its company has floated; other maps
 // keep their homes reserved from the start.
-func homeReserved(def *Def, floated map[string]bool, company string) bool {
+func (b *Board) homeReserved(def *Def, floated map[string]bool, company string) bool {
+	if b.Homes[company] == HomeFree {
+		return false
+	}
 	if !def.JointRoutes {
 		return true
 	}

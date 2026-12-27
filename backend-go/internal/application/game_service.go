@@ -175,6 +175,9 @@ func (gs *GameService) Execute(cmd *game.Command) *game.Result {
 	if result.Success && result.StateChanged && gs.rules().Chartered.Enabled && cmd.Type != game.CmdUndo {
 		gs.afterCommand1862(result)
 	}
+	if result.Success && result.StateChanged && cmd.Type != game.CmdUndo {
+		gs.state.ResortOperatingQueue()
+	}
 	gs.useCurrency(result)
 	if result.Success && result.StateChanged {
 		result.Effects = append(result.Effects, gs.collectStationTokens()...)
@@ -557,7 +560,22 @@ func (gs *GameService) addPlayer(params map[string]interface{}) *game.Result {
 		gs.state.PriorityDeal = name
 	}
 
-	return game.NewResult(true, fmt.Sprintf("Player %s created with $%d", name, cash), true)
+	res := game.NewResult(true, fmt.Sprintf("Player %s created with $%d", name, cash), true)
+	res.Effects = gs.followRosterBank()
+	return res
+}
+
+// followRosterBank keeps a preset bank that depends on the player count (1846)
+// in step with a roster that still changes before play.
+func (gs *GameService) followRosterBank() []string {
+	if gs.state.PlayerCount > 0 || gs.state.BankSize == 0 || len(gs.rules().Presets.BankByPlayers) == 0 {
+		return nil
+	}
+	bank := gs.applyBankPreset(len(gs.state.Players))
+	if bank == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("Bank $%d for %d players", bank, len(gs.state.Players))}
 }
 
 func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result {
@@ -567,6 +585,7 @@ func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result 
 		return game.NewResult(false, fmt.Sprintf("Player %s not found", name), false)
 	}
 
+	seats := gs.state.TurnOrder
 	gs.state.RemovePlayer(name)
 
 	// 1862: the 30% presidency threshold replaces the generic holder refresh.
@@ -577,10 +596,18 @@ func (gs *GameService) removePlayer(params map[string]interface{}) *game.Result 
 	}
 
 	// POOL move: shares leaving a player can change presidencies.
+	// 1846 5.24: a tie goes clockwise from the leaving president, so their seat
+	// still counts while the presidencies move.
+	remaining := gs.state.TurnOrder
+	if gs.is1846() {
+		gs.state.TurnOrder = seats
+	}
 	var effects []string
 	for companyName := range gs.state.Companies {
 		effects = append(effects, gs.refreshCompanyHoldings(companyName)...)
 	}
+	gs.state.TurnOrder = remaining
+	effects = append(effects, gs.followRosterBank()...)
 	if gs.rules().LastCertificate {
 		// 1849: a removed last-certificate holder hands the designation on.
 		gs.state.RepairLastCert()
@@ -907,6 +934,12 @@ func (gs *GameService) setPar(params map[string]interface{}) *game.Result {
 	if starter := strings.ToUpper(getString(params, "starter")); starter != "" {
 		if _, ok := gs.state.Players[starter]; !ok {
 			return game.NewResult(false, fmt.Sprintf("Player %s not found", starter), false)
+		}
+	}
+
+	if _, started := gs.state.Companies[company]; !started {
+		if why := gs.state.OutOfPlay(company); why != "" {
+			return game.NewResult(false, why, false)
 		}
 	}
 
@@ -1838,6 +1871,7 @@ func (gs *GameService) setBankSize(params map[string]interface{}) *game.Result {
 	}
 
 	gs.state.BankSize = size
+	gs.state.BankSetBy = bankByHand
 	gs.state.Currency = currency
 	return game.NewResult(true, fmt.Sprintf("Bank size set to %s%d", currency, size), true)
 }
@@ -1920,6 +1954,12 @@ func (gs *GameService) removeCompany(params map[string]interface{}) *game.Result
 	// An exact corporation name wins (1830 `close B&O` closes the railroad);
 	// otherwise a private token closes that private (`close BO`, `close MH`).
 	comp, companyExists := gs.state.Companies[name]
+	if !companyExists && gs.is1846() {
+		// A printed corporation that never started was taken out at setup.
+		if printed, ok := game.PrintedCorporation(gs.state.GameVariant, name); ok && !gs.launched1846(printed) {
+			return gs.removeAtSetup(printed)
+		}
+	}
 	if !companyExists {
 		if private, candidates, ok := gs.state.ResolvePrivateToken(name); ok {
 			return gs.closePrivateResult(name, private)
@@ -2036,6 +2076,9 @@ func (gs *GameService) setVariant(params map[string]interface{}) *game.Result {
 	}
 	variant = canonical
 
+	if variant != gs.state.GameVariant {
+		gs.state.RemovedCorps = nil
+	}
 	gs.state.GameVariant = variant
 	gs.state.RefreshRulesProfile()
 	if currency := gs.rules().Currency; currency != "" {

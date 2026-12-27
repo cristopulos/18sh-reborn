@@ -223,6 +223,8 @@ export interface GameState {
   companies: Record<string, Company>;
   shares: Share[];
   bankSize: number;
+  /** 'hand' once the table chose the bank size itself. */
+  bankSetBy?: string;
   currency: Currency;
   round: RoundType;
   roundNumber: number;
@@ -270,9 +272,9 @@ export interface GameState {
   priorityDeal: string;
   /** Private-company roster and ownership (manual `buy <private>`). Optional — absent without privates. */
   privates?: PrivateCompany[];
-  /** Auto-derived corporation operating now: first undone entry of the queue frozen at `next OR`; advanced only by `<CO> done` (""/absent = none). */
+  /** Auto-derived corporation operating now: first undone entry of `orQueue`; advanced only by `<CO> done` (""/absent = none). */
   activeCompany?: string;
-  /** Operating order frozen at `next OR` (price desc → market position desc → name); not re-sorted mid-round. Optional — may still carry the previous OR's queue during a stock round. */
+  /** Operating order from `next OR` (price desc → market position desc → name); in 1830, 1846, 1849 and 1889 a price change re-sorts the companies still to go. Optional — may still carry the previous OR's queue during a stock round. */
   orQueue?: string[];
   /** Monotonic counter of market-position occupations; pairs with Company.marketSince for seniority. Optional. */
   marketClock?: number;
@@ -280,8 +282,10 @@ export interface GameState {
   nextSRPlayer?: string;
   /** Consecutive stock-round passes. Optional — absent when zero. */
   srPasses?: number;
-  /** 18USA companies that merged, were sold or were liquidated. */
+  /** Companies that left play: merged, sold, liquidated or closed. */
   takeovers?: { company: string; by?: string }[];
+  /** 1846 corporations taken out of the game at setup. */
+  removedCorps?: string[];
   /** 1849: current phase, '4H' to '16H'. */
   phase?: string;
   /** 1849: optional rules, false when off. */
@@ -466,6 +470,8 @@ export interface Board {
   powers: Record<string, string[]>;
   /** Company → home station city moved by hand, when not on its printed city. */
   homeStops?: Record<string, number>;
+  /** 1846 home cities that do not follow the company's float; 'removed' is a face-down token. */
+  homes?: Record<string, 'station' | 'removed' | 'free'>;
 }
 
 /** A token that adds to every train through its hex, or only to one company's. */

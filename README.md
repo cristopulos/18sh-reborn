@@ -115,8 +115,8 @@ anything a player or a company does; the rest are global commands.
 | `NAME float CASH [SIZE]` (`f`) | Create an 18Mex tracker company; in 1830, 1846, 1889 and 18USA only `float 0 [SIZE]`, before any share is sold | `PRR float 500` |
 | `NAME value PRICE` (`val`, `v`) | Set or correct the share price; on a market variant it snaps down to a printed cell and the token moves | `PRR value 90` |
 | `NAME split NEWSIZE` | Raise the share size (not in 18USA) | `PRR split 20` |
-| `NAME done` (`end`) | Finish the company's actions in this operating round | `PRR done` |
-| `close NAME` | Close a company (1846: returns its treasury to the bank and removes its privates), or a private by its token (`close BO` is the private, `close B&O` the railroad) | `close B&O` |
+| `NAME done` (`end`) | Finish the company's actions in this operating round. In 1830, 1846, 1849, 1862 and 1889 a company that recorded no revenue this turn withholds $0, and its price moves left | `PRR done` |
+| `close NAME` | Close a company (1846: returns its treasury to the bank and removes its privates), or a private by its token (`close BO` is the private, `close B&O` the railroad). Before a 1846 game it also records a corporation that takes no part, see [1846 rules](#1846-rules) | `close B&O` |
 | `NAME cash ±AMOUNT` (`c`) | Adjust a player's or company's cash | `Alice cash +100` |
 | `FROM give AMOUNT to TO` | Move cash between players and companies | `PRR give 100 to Alice` |
 
@@ -195,7 +195,8 @@ start with `par` at 10 shares.
   variant (18Mex) has no market and never moves. 1849 and 1862 have no half
   dividend.
 - `dividends` and `halfdividends` pay out of the company's treasury, so TOTAL
-  cannot be more than the company's cash.
+  cannot be more than the company's cash. Like `revenue`, they count as the
+  company's revenue decision for this turn.
 - `rounding` (see Settings) decides who gets the odd dollar of a half dividend
   in 1830, 1889 and 18Mex. 1846 and 18USA use their own half-dividend rules.
   In 18USA a 2-share company's half dividend pays the president the exact
@@ -222,7 +223,9 @@ $0 in 1830, 1846, 1889 and 18USA, where 1846 also lowers prices); without a
 price the printed face value is taken from the buyer. The private's revenue is
 added to the buyer's income, paid at the start of each operating round. With
 `by STARTER` the turn and the priority deal pass to the left of the player who
-started the auction; without it the buyer counts as the starter.
+started the auction; without it the buyer counts as the starter. In 1846 the
+draft leaves the turn and the priority deal with the first player whatever you
+type, so name the player in every `buy`.
 
 - `CO buy PRIVATE PRICE` transfers a player's private to a floated company with
   enough cash: the price moves to the seller, the private's revenue moves from
@@ -325,7 +328,10 @@ Acquisitions and liquidations are recorded directly with `acquire`,
 | `end_game` (`endgame`) | Finish the game and show the scores | `end_game` |
 
 - `next` accepts only `SR`, `OR` and `MA`; `next MA` is 18USA only. `next OR`
-  pays income, re-freezes the operating order and (18USA) charges loan interest.
+  pays income, sets the operating order and (18USA) charges loan interest.
+  When a price changes during an operating round, 1830, 1846, 1849 and 1889
+  put the companies still to go in the new price order; 18USA and 1862 keep the
+  order the round started with.
   In 1862 `next OR` leaving a stock round prints obligation hints; in 1849 an
   empty bank ends the game on the next `next SR`.
 - The status bar shows the round as `SR2` or `OR2.1`: stock round 2, operating
@@ -350,7 +356,7 @@ Acquisitions and liquidations are recorded directly with `acquire`,
 
 | Command | What it does | Example |
 |---------|--------------|---------|
-| `banksize AMOUNT` | Set the bank size (0 = unlimited) | `banksize 12000` |
+| `banksize AMOUNT` | Set the bank size (0 = unlimited). In 1846 the bank otherwise follows the number of players until play starts | `banksize 12000` |
 | `rounding METHOD` | Half-dividend rounding: `default`, `up` or `1837` (1830, 1889 and 18Mex) | `rounding 1837` |
 | `companycredits` | Toggle whether company cash counts against the bank | `companycredits` |
 | `sharestobank on\|off` | Where new stock goes: the bank pool or the company treasury | `sharestobank off` |
@@ -381,7 +387,7 @@ companies named in the palette get their official colour.
 | Variant | Rules support | Sample companies |
 |---------|---------------|------------------|
 | **1830** | Market grid. Par $67–$100 from printed values. Shares issued to the company and released at 60%. Certificate limits. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Privates count toward the certificate limit; companies buy players' privates for half to twice face (the BO private is not sellable). | PRR, NYC, C&O, B&O, IC, CPR, NYNH, LV, ERIE |
-| **1846** | Single-row market. Par $40–$150. Incremental capitalization; the two-share president certificate launches a company, and IC also gets its par price from the bank. 1846 dividend tiers and price movement. Only the president may sell before a company has operated; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. A company closes at $0. The first operating round runs in reverse price order. Certificate limits by the number of companies still in the game, launched or not. Open privates count toward the limit; companies buy players' privates for $1 to the list price (MS 60, Big 4 40; phases I–II by the table), and a corporate-owned Mail Contract stays open when privates close. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
+| **1846** | Single-row market. Par $40–$150. Incremental capitalization; the two-share president certificate launches a company, and IC also gets its par price from the bank. 1846 dividend tiers and price movement. Only the president may sell before a company has operated; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. A company closes at $0. The first operating round runs in reverse price order. Corporations not in this game are recorded at setup. Certificate limits by the number of companies still in the game, launched or not. Open privates count toward the limit; companies buy players' privates for $1 to the list price (MS 60, Big 4 40; phases I–II by the table), and a corporate-owned Mail Contract stays open when privates close. | GT, PRR, B&O, ERIE, IC, C&O, NYC |
 | **1889 Shikkoku** | Market grid, prices in ¥. Par $65–$100; the president must hold 2 × par in cash. Shares issued to the company and released at 50%. No share sales in the first stock round; no rebuy of a company sold in the same stock round; the bank pool holds at most 50% of a company. Certificate limits. The private roster shrinks with fewer players; companies buy players' privates for half to twice face (phases 3–4 by the table). A player-owned UTF stays open at ¥50 after privates close and cannot then be sold. | AR, IR, SR, KO, TR, KU, UR |
 | **18USA** | Single-row market. 2-, 5- and 10-share companies. Par $50–$200, snapped down to the market. Incremental capitalization: floats at 20%, or once the president holds both shares of the president certificate. Loans and interest, shorts, M&A round, liquidations and acquisitions, station tokens. Privates P1–P30 do not count toward the certificate limit. Unlimited bank. | ATSF, B&O, C&O, DRG, GN, IC, KCS, MILW, MKT, MP, NYC, N&W, NP, PRR, SP, SR, SLSF, TP, UP, WP |
 | **18Mex** | The only tracker: palette, players, companies, cash, shares and prices entered by hand. No market, float rules or certificate limits; no privates. | NRM, CPR, PR, MCR, MR, SPRM, TMR, URY, IR, SB, SER |
@@ -426,6 +432,37 @@ Only players, corporations and the bank hold shares.
   do not count toward the limit.
 - Old 1889 company tickers (SAN, IYO, TAKA, TER, TKR, AWA, UWA) still map to
   the right colours, so older saves keep theirs.
+
+### 1846 rules
+
+- **Setup**: add the players, then type `close NAME` for each corporation the
+  rules remove (two with three players, one with four). It cannot be started,
+  its home city is blocked on the map, and the dashboard lists it under Rules.
+  The certificate limit already assumes it is gone and stays the same. `undo`
+  puts it back.
+- Record the private draft with `buy NAME PLAYER PRICE`. The first player still
+  starts the stock round.
+- `close NAME` for a corporation that has a par closes it for good: the
+  certificate limit falls and it cannot start again. Closing a company that is
+  not one of the seven leaves the limit alone.
+- **Independent Railroads**: the money of Michigan Southern ($60) and Big 4 ($40)
+  is not part of the bank figure on the dashboard. When a corporation buys one,
+  add what is left with `CO cash +AMOUNT`.
+- **Forced share issue** (6.86, to buy a train the corporation must have): move
+  the price one column left for each share with `CO value PRICE`, then type
+  `CO sells N CO`. All shares are paid at one column below the new price. The
+  tracker does not check that the price stays at $20 or more.
+- **Bankruptcy** (7.11), once the player has sold all they may:
+  1. `PLAYER give CASH to CO` with all their cash.
+  2. Add up their remaining shares at the current prices.
+  3. `remove PLAYER`. The shares go to the bank pool with no price change, even
+     beyond 50%, and presidencies pass on. The certificate limit stays the same.
+     The player no longer appears in the final scores.
+  4. `CO cash +TOTAL` with the sum from step 2.
+- After a bankruptcy a corporation may have no president. The next player to
+  reach two shares by buying takes it over. Until then nobody may sell its
+  shares, it keeps its revenue, and with no train its price moves two columns
+  left: the table applies these rules (`done` moves one, `value` the other).
 
 ### 1849 rules
 
@@ -680,6 +717,16 @@ the TUI's `undo`.
   which have two port symbols), and +20 at H12. These bonuses stop counting
   once a 6 or 7/8 is newest.
 - Red borders are closed and river or mountain borders show their cost.
+- **Michigan Southern and Big 4** have a station in Detroit and Indianapolis.
+  It blocks other companies' trains, and both railroads are listed in **Best
+  routes** for their own run: add their 2-train there. When a corporation buys one,
+  its station and train go to the buyer (in the round of the purchase the rules
+  do not let the buyer run that train). Unbought ones leave the map on
+  `closeprivates`.
+- The home city of a corporation removed at setup stays blocked. The home city
+  of a closed corporation is open to every company.
+- Undoing a purchase or a closure also takes back later station, train and
+  bonus changes on the map.
 
 ### 1849
 

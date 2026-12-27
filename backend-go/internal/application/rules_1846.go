@@ -13,6 +13,8 @@ import (
 	"18sh-backend/internal/domain/game"
 )
 
+func (gs *GameService) is1846() bool { return gs.state.GameVariant == "1846" }
+
 // issueShares1846 is the 1846 issue step (6.31): the corporation sells its own
 // shares into the pool at one column left of its price (explicit @price
 // honoured), capped by player-held shares minus shares already in the pool.
@@ -95,7 +97,8 @@ func (gs *GameService) redeemShares1846(comp *entity.Company, count, price int) 
 // closeCorporation removes a corporation from the game (5.26/8): its treasury
 // goes to the bank, its shares disappear, its private companies are removed,
 // the closed count rises (lowering the certificate limit) and any operating
-// queue reference is repaired.
+// queue reference is repaired. A company of the table's own never lowers the
+// limit, which counts printed corporations.
 func (gs *GameService) closeCorporation(comp *entity.Company) []string {
 	if comp == nil {
 		return nil
@@ -126,12 +129,47 @@ func (gs *GameService) closeCorporation(comp *entity.Company) []string {
 		gs.state.Privates = kept
 	}
 	gs.state.RemoveCompany(name)
-	gs.state.ClosedCorps++
+	if _, printed := game.PrintedCorporation(gs.state.GameVariant, name); printed {
+		gs.state.ClosedCorps++
+	}
 	gs.state.Takeovers = append(gs.state.Takeovers, game.Takeover{Company: name})
 	gs.state.RemoveFromOperatingQueue(name)
 	gs.state.RefreshCertLimit()
 	effects = append(effects, fmt.Sprintf("%s closes", name))
 	return effects
+}
+
+// launched1846 reports whether a printed corporation has a company record,
+// whichever way its name was typed (B&O, BO).
+func (gs *GameService) launched1846(printed string) bool {
+	for name := range gs.state.Companies {
+		if known, ok := game.PrintedCorporation(gs.state.GameVariant, name); ok && known == printed {
+			return true
+		}
+	}
+	return false
+}
+
+// removeAtSetup records a corporation that takes no part in this game (2.3).
+// The certificate limit already assumes it is gone.
+func (gs *GameService) removeAtSetup(name string) *game.Result {
+	if why := gs.state.OutOfPlay(name); why != "" {
+		res := game.NewResult(true, why, false)
+		res.Actor = name
+		return res
+	}
+	gs.state.RemovedCorps = append(gs.state.RemovedCorps, name)
+	res := game.NewResult(true, fmt.Sprintf("%s is not in this game — its home city is blocked", name), true)
+	res.Actor = name
+	return res
+}
+
+// movesOnMap tells the map that an Independent Railroad left play: its station
+// and train go to the corporation that bought it (6.92), or disappear (8).
+func (gs *GameService) movesOnMap(private *game.PrivateCompany, by string) {
+	if gs.is1846() && private.Treasury > 0 {
+		gs.state.Takeovers = append(gs.state.Takeovers, game.Takeover{Company: private.Name, By: by})
+	}
 }
 
 // closeIfZero closes a corporation whose price has just reached $0 on a

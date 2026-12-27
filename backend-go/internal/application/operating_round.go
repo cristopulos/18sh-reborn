@@ -14,7 +14,7 @@ import (
 
 // markCompanyDone records that a corporation finished its actions for the
 // current operating round and advances the spotlight to the next operable
-// entry in the frozen operating queue. It is idempotent and purely
+// entry in the operating queue. It is idempotent and purely
 // bookkeeping: the same message comes back without a state change the second
 // time.
 func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Result {
@@ -84,17 +84,16 @@ func (gs *GameService) markCompanyDone(params map[string]interface{}) *game.Resu
 			effects = append(effects, fmt.Sprintf("%s pays $%d bond interest", company, total))
 		}
 	}
-	// Profiles whose engine skips the dividend step with a zero withhold (1849,
-	// 1862): finishing the turn without a revenue decision counts as operated
-	// and moves the price exactly like a withheld zero (1849: 1 left; 1862:
-	// left 1 = -2 cells). A revenue/dividend command already took the
+	// Variants with DoneWithholds: finishing the turn without a revenue
+	// decision counts as operated and moves the price exactly like a withheld
+	// zero (one left; 1862: -2 cells). A revenue/dividend command already took the
 	// decision this turn and must not be moved twice.
 	effects = append(effects, gs.applyDoneWithhold(company, comp)...)
 	if gs.is1862() && gs.state.Round == game.RoundOR {
 		gs.stampOperated1862(comp)
 	}
 	// Any done event re-evaluates the candidate: the spotlight walks forward
-	// through the frozen queue, skipping RED/liquidated corporations.
+	// through the queue, skipping RED/liquidated corporations.
 	gs.state.AdvanceActiveCompany()
 	// 1849 13: a company that reached 377 at any time ends the game when it
 	// finishes operating, even if its price has fallen back since.
@@ -127,6 +126,9 @@ func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) [
 	if comp == nil || !gs.rules().Market.DoneWithholds || comp.Par <= 0 || !comp.Floated {
 		return nil
 	}
+	if !gs.is1849() && !gs.is1862() && gs.state.Round != game.RoundOR {
+		return nil // `done` outside an operating round ends no turn
+	}
 	if gs.state.SaleBundles[revenueDecisionKey(company)] == gs.setToken() {
 		return nil
 	}
@@ -141,7 +143,8 @@ func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) [
 		if newPos != comp.MarketPos {
 			gs.setMarketPos(comp, newPos)
 			comp.Value = ops.Price(newPos)
-			return []string{fmt.Sprintf("%s does not run — withholds $0, price $%d → $%d", company, oldValue, comp.Value)}
+			line := fmt.Sprintf("%s does not run — withholds $0, price $%d → $%d", company, oldValue, comp.Value)
+			return append([]string{line}, gs.closeIfZero(comp)...)
 		}
 	}
 	return []string{fmt.Sprintf("%s does not run — withholds $0", company)}
@@ -203,6 +206,9 @@ func (gs *GameService) srTurnTaker(cmd *game.Command, result *game.Result) strin
 		}
 		return starter
 	case game.CmdBuyPrivate:
+		if gs.rules().PrivateDraft {
+			return "" // drafted before play: the first seat still starts
+		}
 		if starter := strings.ToUpper(getString(cmd.Params, "starter")); starter != "" {
 			return starter
 		}
@@ -241,6 +247,9 @@ func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *ga
 		}
 	}
 	next := gs.state.SeatAfter(gs.srTurnTaker(cmd, result))
+	if cmd.Type == game.CmdBuyPrivate && gs.rules().PrivateDraft && gs.state.NextSRPlayer == "" {
+		gs.state.NextSRPlayer = gs.state.PriorityDeal
+	}
 	if next == "" {
 		return
 	}

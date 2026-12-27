@@ -168,6 +168,9 @@ func (gs *GameService) closePrivate(private *game.PrivateCompany) bool {
 		return false
 	}
 	private.Closed = true
+	if _, bought := gs.state.Companies[private.Owner]; !bought {
+		gs.movesOnMap(private, "")
+	}
 	if !private.IncomeRemoved {
 		private.IncomeRemoved = true
 		gs.removePrivateIncome(private)
@@ -291,6 +294,7 @@ func (gs *GameService) buyPrivateCompanyForRule(params map[string]interface{}) *
 	owner.AdjustCash(price)
 	private.Owner = buyer
 	private.SoldFor = price
+	gs.movesOnMap(private, buyer)
 	if private.Revenue > 0 {
 		owner.Income -= private.Revenue
 		if owner.Income < 0 {
@@ -305,7 +309,8 @@ func (gs *GameService) buyPrivateCompanyForRule(params map[string]interface{}) *
 	}
 	if private.Treasury > 0 {
 		// 1846 6.92: an Independent Railroad brings its treasury and train.
-		res.Effects = append(res.Effects, fmt.Sprintf("%s's treasury goes to %s: record it with `%s cash +<amount>`", private.Name, buyer, buyer))
+		res.Effects = append(res.Effects, fmt.Sprintf("%s's treasury goes to %s: record it with `%s cash +<amount>`", private.Name, buyer, buyer),
+			fmt.Sprintf("%s's station and train on the map go to %s", private.Name, buyer))
 	}
 	return res
 }

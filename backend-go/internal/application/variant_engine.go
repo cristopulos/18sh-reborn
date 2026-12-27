@@ -795,17 +795,25 @@ func attachSREnd(res *game.Result, effects []string) *game.Result {
 // Presets
 // ---------------------------------------------------------------------------
 
+// bankByHand marks a bank size the table chose with `banksize`.
+const bankByHand = "hand"
+
 // applyBankPreset sets the bank from the profile when the game has not chosen
 // one yet. Returns the applied amount (0 = nothing applied).
 func (gs *GameService) applyBankPreset(playerCount int) int {
-	rules := gs.rules()
-	if gs.state.BankSize != 0 {
+	presets := gs.rules().Presets
+	// A player-count bank (1846) needs the roster and follows it until play
+	// starts; a fixed bank (1830) does not.
+	bank := presets.Bank
+	if len(presets.BankByPlayers) > 0 && playerCount >= 2 {
+		if gs.state.BankSetBy == bankByHand {
+			return 0
+		}
+		if bank = presets.BankFor(playerCount); bank == gs.state.BankSize {
+			return 0
+		}
+	} else if gs.state.BankSize != 0 {
 		return 0
-	}
-	// A player-count bank (1846) needs the roster; a fixed bank (1830) does not.
-	bank := rules.Presets.Bank
-	if playerCount >= 2 && len(rules.Presets.BankByPlayers) > 0 {
-		bank = rules.Presets.BankFor(playerCount)
 	}
 	if bank <= 0 {
 		return 0

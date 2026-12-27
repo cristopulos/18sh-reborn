@@ -705,13 +705,15 @@ func (a *App) createHelpModal() tview.Primitive {
 		"       add [aqua]by[-] [yellow]PLAYER[-] when somebody else started the auction\n" +
 		"  [yellow]NAME[-] [aqua]value[-] [yellow]PRICE[-]          Set price ([aqua]val[-], [aqua]v[-]; on the market snaps to a cell)\n" +
 		"  [yellow]NAME[-] [aqua]split[-] [yellow]NEWSIZE[-]         Raise share size (not 18USA; market: [aqua]float 0 SIZE[-])\n" +
-		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions (idempotent; [aqua]end[-])\n" +
+		"  [yellow]NAME[-] [aqua]done[-]                After its OR actions; no revenue recorded = withhold $0, price left ([aqua]end[-])\n" +
 		"  [aqua]close[-] [yellow]NAME[-]                  Close company; a private token closes that private (close BO vs close B&O)\n" +
+		"       1846 setup: also records a corporation that is not in this game\n" +
 		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Pending liquidation: red moves token to 0l (price $0); unred clears a stray mark\n\n" +
 		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
 		"  [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]     Buy a private at face value (cheapest if omitted)\n" +
 		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PRICE[-]]  Same, naming the buyer and optional price first\n" +
 		"       buyer omitted = the player whose turn it is; add [aqua]by[-] [yellow]STARTER[-] for the auction starter\n" +
+		"       1846 draft: name the player; the turn does not move\n" +
 		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]    Company buys a player's private (1830/1889: half–2× face; 1846: $1–list; 1849: 1–2×)\n" +
 		"       phases not tracked (1846 I–II, 1830 and 1889 3–4); buyer must be floated with cash\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates; income leaves the owner once ([aqua]closeprivs[-])\n\n" +

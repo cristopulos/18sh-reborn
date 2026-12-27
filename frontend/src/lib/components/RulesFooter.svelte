@@ -7,7 +7,7 @@
   // Absent profile (tracker-mode / old payloads) renders nothing at all.
   let rulesProfile = $derived($gameState?.rulesProfile ?? null);
 
-  // 1849 options sit with the other optional rules; 1849 and 1862 have no others.
+  // 1849 options and removed 1846 corporations sit with the optional rules.
   let options = $derived(buildOptionBadges($gameState));
   let rulesFeatures = $derived([...options, ...buildFeatureBadges(rulesProfile?.features)]);
   let ruleFacts = $derived(buildRuleFacts(rulesProfile));

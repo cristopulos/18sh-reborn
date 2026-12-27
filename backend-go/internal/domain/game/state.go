@@ -30,10 +30,13 @@ type State struct {
 	Shares      []*entity.Share            `json:"shares"`
 	Shorts      []entity.Share             `json:"shorts,omitempty"` // Open short positions (owner/company, positive count)
 	BankSize    int                        `json:"bankSize"`
-	Currency    Currency                   `json:"currency"`
-	Round       RoundType                  `json:"round"`
-	RoundNumber int                        `json:"roundNumber"`
-	ORNumber    int                        `json:"orNumber"` // Operating round number within the current stock round
+	// BankSetBy is "hand" once the table chose the bank size itself; a size
+	// that depends on the player count (1846) then stays as it is.
+	BankSetBy   string    `json:"bankSetBy,omitempty"`
+	Currency    Currency  `json:"currency"`
+	Round       RoundType `json:"round"`
+	RoundNumber int       `json:"roundNumber"`
+	ORNumber    int       `json:"orNumber"` // Operating round number within the current stock round
 	// MAAfterOR marks an M&A round that follows an operating round, so the next
 	// OR advances ORNumber (OR 1.1 → MA → OR 1.2).
 	MAAfterOR      bool           `json:"maAfterOr,omitempty"`
@@ -55,6 +58,9 @@ type State struct {
 	// ClosedCorps counts corporations removed from the game (1846: the
 	// certificate limit is starting corporations minus closed ones).
 	ClosedCorps int `json:"closedCorps,omitempty"`
+	// RemovedCorps lists the 1846 corporations taken out of the game at setup.
+	// They do not lower the certificate limit; their home cities are blocked.
+	RemovedCorps []string `json:"removedCorps,omitempty"`
 	// Shared loan pool (18USA): total loans taken and the current $5-step rate.
 	// LoanState is the derived broadcast block; InterestRate is kept in sync
 	// with LoanState.Rate for older consumers.
@@ -90,8 +96,9 @@ type State struct {
 	// operating order). ORQueue is the operating order frozen at `next OR`
 	// (highest price first, engine sort_order_key order). ActiveCompany is the
 	// queue entry currently being operated; it only moves forward through the
-	// stored queue when a corporation finishes its turn (`<CO> done`) — price
-	// moves never re-sort it. "" means no corporation is left. NextSRPlayer is
+	// stored queue when a corporation finishes its turn (`<CO> done`). Price
+	// moves re-sort the corporations still to go only in variants with
+	// Market.LiveOperatingOrder. "" means no corporation is left. NextSRPlayer is
 	// the player the frontend should highlight next during the stock round.
 	ORQueue       []string `json:"orQueue,omitempty"`
 	ActiveCompany string   `json:"activeCompany,omitempty"`
@@ -106,7 +113,8 @@ type State struct {
 	SRPasses int `json:"srPasses,omitempty"`
 	// Takeovers lists the companies that left play (18USA mergers, sales and
 	// liquidations; 1849 closures, bankruptcies and 0-price closures; 1862
-	// mergers, bankruptcies and closures), oldest first. The map moves or
+	// mergers, bankruptcies and closures; 1846 closures and Independent
+	// Railroads bought or closed), oldest first. The map moves or
 	// removes their stations and trains.
 	Takeovers []Takeover `json:"takeovers,omitempty"`
 	// 1849 engine state: the hand-tracked phase, the per-game options, the
@@ -691,9 +699,8 @@ func (s *State) SyncCompanyStatuses() {
 // ([-price, -marketColumn, marketRow, positionWithinCell, name]) using the flat
 // MarketPos this state tracks: higher share price first; equal price → higher
 // MarketPos first (on a linear market, farther right; on a grid, farther along
-// the row-major flattening); ties still equal → name ascending. The queue is
-// never re-sorted mid-round, so dividends, loans and sales cannot steal the
-// spotlight.
+// the row-major flattening); ties still equal → name ascending. Mid-round only
+// ResortOperatingQueue changes it.
 func (s *State) SetupOperatingRound() {
 	for _, comp := range s.Companies {
 		comp.Done = false
@@ -704,6 +711,25 @@ func (s *State) SetupOperatingRound() {
 	} else {
 		s.ActiveCompany = ""
 	}
+}
+
+// ResortOperatingQueue puts the corporations still to go in the order of their
+// current prices, in variants whose rules say so (1830 6.0, 1846 6.88, 1849 10,
+// 1889). Those done and the one operating keep their places.
+func (s *State) ResortOperatingQueue() {
+	if !s.Rules().Market.LiveOperatingOrder || s.Round != RoundOR || s.ActiveCompany == "" {
+		return
+	}
+	var queue, waiting []string
+	for _, name := range s.ORQueue {
+		if name != s.ActiveCompany && s.canOperate(name) {
+			waiting = append(waiting, name)
+		} else if name != s.ActiveCompany {
+			queue = append(queue, name)
+		}
+	}
+	s.sortByOperatingOrder(waiting, s.firstOperatingRoundReverse())
+	s.ORQueue = append(append(queue, s.ActiveCompany), waiting...)
 }
 
 // StampMarketPosition records when a corporation took its current market
@@ -794,7 +820,7 @@ func (s *State) sortByOperatingOrder(queue []string, reversePrice bool) {
 // while that one is still eligible, otherwise it scans forward (wrapping once)
 // for an entry that is not done, RED or LIQUIDATED. No eligible entry → "".
 // This mirrors 18xx.games' start_operating, which skips entities that went into
-// liquidation; prices are never re-read.
+// liquidation.
 func (s *State) AdvanceActiveCompany() {
 	if len(s.ORQueue) == 0 {
 		s.ActiveCompany = ""
@@ -981,6 +1007,7 @@ func (s *State) GetBankRemaining() int {
 func (s *State) Clone() *State {
 	clone := NewState(s.GameName, s.GameVariant)
 	clone.BankSize = s.BankSize
+	clone.BankSetBy = s.BankSetBy
 	clone.Currency = s.Currency
 	clone.Round = s.Round
 	clone.RoundNumber = s.RoundNumber
@@ -993,6 +1020,7 @@ func (s *State) Clone() *State {
 	clone.PlayerCount = s.PlayerCount
 	clone.CertLimit = s.CertLimit
 	clone.ClosedCorps = s.ClosedCorps
+	clone.RemovedCorps = slices.Clone(s.RemovedCorps)
 	clone.VariantLocked = s.VariantLocked
 	clone.EndgameTriggered = s.EndgameTriggered
 	clone.LoansTaken = s.LoansTaken

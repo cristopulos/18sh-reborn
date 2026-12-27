@@ -169,7 +169,7 @@ func UnfloatedColoredCompanies(variant string, state *State) []ColoredCompany {
 		}
 		seen[ticker] = true
 		color, ok := colors[ticker]
-		if !ok || present[ticker] {
+		if !ok || present[ticker] || state != nil && state.OutOfPlay(ticker) != "" {
 			continue
 		}
 		out = append(out, ColoredCompany{Ticker: ticker, Color: color})

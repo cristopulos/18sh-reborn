@@ -181,9 +181,12 @@ type MarketRules struct {
 	NoSaleBeforeOperated bool `json:"noSaleBeforeOperated,omitempty"`
 	// DoneWithholds makes a corporation that finishes its operating turn
 	// without a revenue decision count as having operated and run the
-	// zero-revenue withhold (price movement as for a 0 payout): 1849 and 1862
-	// both skip the dividend step with a withhold action.
+	// zero-revenue withhold (price movement as for a 0 payout): 1830, 1846,
+	// 1849, 1862 and 1889.
 	DoneWithholds bool `json:"doneWithholds,omitempty"`
+	// LiveOperatingOrder re-sorts the corporations still to go in an operating
+	// round when a price changes (1830, 1846, 1849, 1889).
+	LiveOperatingOrder bool `json:"liveOperatingOrder,omitempty"`
 	// PreserveSaleOrder keeps the relative operating order of corporations
 	// moved through sales when they land on the same price cell (1849
 	// reorder_corps: moved corporations follow unmoved ones in their order
@@ -587,6 +590,9 @@ type RulesProfile struct {
 	// PrivateCloseCompanyExempt lists privates that stay open when a
 	// corporation owns them (1846 Mail Contract).
 	PrivateCloseCompanyExempt []string `json:"privateCloseCompanyExempt,omitempty"`
+	// PrivateDraft marks privates handed out in a draft before play, so buying
+	// one is no stock-round turn (1846).
+	PrivateDraft bool `json:"privateDraft,omitempty"`
 	// PrivatePurchase configures a corporation buying a player's private.
 	PrivatePurchase PrivatePurchaseRules `json:"privatePurchase,omitempty"`
 	// LoanPrivateID is the private that grants its corporate owner one extra
@@ -1056,6 +1062,8 @@ func Profile1830() RulesProfile {
 			NoRebuySameSR:               true,
 			PoolShareLimitPercent:       50,
 			PresidentSaleNeedsSuccessor: true,
+			DoneWithholds:               true, // 4.5: no payout moves the price left
+			LiveOperatingOrder:          true, // 6.0
 		},
 		Float: FloatRules{
 			Mode:           FloatFull,
@@ -1130,6 +1138,8 @@ func Profile1846() RulesProfile {
 			PresidentSellAnytime:        true, // 5.23: the president may sell before operation
 			OthersRequireOperated:       true,
 			PresidentSaleNeedsSuccessor: true, // 5.25: president certificate never enters the pool
+			DoneWithholds:               true, // 6.75: no payout moves the price one left
+			LiveOperatingOrder:          true, // 6.88
 		},
 		Float: FloatRules{
 			Mode:                     FloatIncremental,
@@ -1163,6 +1173,7 @@ func Profile1846() RulesProfile {
 		ShortsEnabled:      false,
 		// The Mail Contract stays open while a corporation owns it.
 		PrivateCloseCompanyExempt: []string{"MAIL"},
+		PrivateDraft:              true, // 4.1A: the Priority Deal stays where it is
 		PrivatePurchase: PrivatePurchaseRules{
 			Enabled:      true,
 			MinPrice:     1,
@@ -1205,6 +1216,8 @@ func Profile1889() RulesProfile {
 			PoolShareLimitPercent:       50,
 			PresidentSaleNeedsSuccessor: true,
 			PresidentCertParMultiplier:  2,
+			DoneWithholds:               true, // 8.6.2: no payout moves the price left
+			LiveOperatingOrder:          true,
 		},
 		Float: FloatRules{
 			Mode:           FloatFull,
@@ -1285,6 +1298,7 @@ func Profile1849() RulesProfile {
 			BluePhase:                  "16H",
 			DoneWithholds:              true,
 			PreserveSaleOrder:          true,
+			LiveOperatingOrder:         true, // 10
 		},
 		Float: FloatRules{
 			Mode:           FloatIncremental,

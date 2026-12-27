@@ -122,8 +122,12 @@
       ? Object.keys(def!.homes)
       : Object.keys(game?.companies ?? {}).filter((name) => game!.companies[name].status !== 'LIQUIDATED').sort()
   );
+  /** 1846 Independent Railroads run trains without ever floating. */
   let floated = $derived(
-    companies.filter((name) => game?.companies[name]?.floated).map((name) => ({ name, ...colors(name) }))
+    [
+      ...companies.filter((name) => game?.companies[name]?.floated),
+      ...companies.filter((name) => board?.homes?.[name] === 'station'),
+    ].map((name) => ({ name, ...colors(name) }))
   );
   let privates = $derived(
     Object.values(game?.privates ?? {}).filter((p) => p.owner === routing && !p.closed).map((p) => p.name)
@@ -253,11 +257,14 @@
       : [];
     const citySlots = stopsOf(tile)[slot]?.slots || 1;
     // An unfloated 1862 home does not reserve a slot, so it is only a hint while the city is empty.
-    const shown = homes.filter(
-      (name) => game?.companies[name]?.floated || !tokens.length || (!def!.jointRoutes && citySlots > tokens.length)
-    );
+    const present = (name: string) => game?.companies[name]?.floated || board!.homes?.[name] === 'station';
+    const shown = homes.filter((name) => {
+      const held = board!.homes?.[name];
+      if (held === 'free') return false;
+      return present(name) || held === 'removed' || !tokens.length || (!def!.jointRoutes && citySlots > tokens.length);
+    });
     return [
-      ...shown.map((name) => ({ name, ...colors(name), faded: !game?.companies[name]?.floated })),
+      ...shown.map((name) => ({ name, ...colors(name), faded: !present(name) })),
       ...tokens.map((name) => ({ name, ...colors(name) })),
     ];
   }

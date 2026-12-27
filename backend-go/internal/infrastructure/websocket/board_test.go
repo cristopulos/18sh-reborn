@@ -3,8 +3,10 @@ package websocket
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,5 +222,40 @@ func TestMapRefusesCompaniesNotInTheGame(t *testing.T) {
 	add("")
 	if m := readMap(t, conn); len(m.Board.Bonuses[def.Hexes[0].Coord]) != 2 {
 		t.Fatalf("a bonus for everyone must be accepted, got %+v", m.Board.Bonuses)
+	}
+}
+
+// Test1846HomesFollowTheGame: the map knows which 1846 home cities hold an
+// Independent's station, which are blocked and which are open.
+func Test1846HomesFollowTheGame(t *testing.T) {
+	hub, dial := startHub(t)
+	state := game.NewState("g", "1846")
+	gt := entity.NewCompany("GT", 0, 10)
+	gt.Floated = true
+	state.Companies["GT"] = gt
+	state.RemovedCorps = []string{"PRR"}
+	state.Takeovers = []game.Takeover{{Company: "C&O"}}
+	state.Privates = []*game.PrivateCompany{{Name: "MS", Owner: "AMY"}, {Name: "BIG4", Owner: "AMY"}}
+	if err := hub.repo.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	conn := dial("g")
+	send(t, conn, `{"type":"map_edit","payload":{"op":"train","company":"MS","train":"2","on":true}}`)
+	got := readMap(t, conn).Board
+	want := map[string]string{"MS": "station", "BIG4": "station", "PRR": "removed", "C&O": "free"}
+	if !maps.Equal(got.Homes, want) {
+		t.Errorf("homes: got %v, want %v", got.Homes, want)
+	}
+
+	// GT buys the Michigan Southern: its station and train move over.
+	state.Privates[0].Owner = "GT"
+	state.Takeovers = append(state.Takeovers, game.Takeover{Company: "MS", By: "GT"})
+	if err := hub.repo.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	hub.refreshBoard("g", state)
+	got = readMap(t, conn).Board
+	if got.Homes["MS"] != "free" || !slices.Equal(got.Tokens["C15"], []string{"GT"}) || !slices.Equal(got.Trains["GT"], []string{"2"}) {
+		t.Errorf("after the purchase: homes %v, Detroit %v, GT trains %v", got.Homes, got.Tokens["C15"], got.Trains["GT"])
 	}
 }

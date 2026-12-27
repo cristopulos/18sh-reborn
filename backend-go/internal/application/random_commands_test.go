@@ -94,6 +94,11 @@ func newGenerator(v *randomVariant, seed int64) *generator {
 		}
 		g.setup = append(g.setup, fmt.Sprintf("player %s %d", name, cash))
 	}
+	if v.name == "1846" && g.r.Intn(2) == 0 { // 2.3: corporations not in this game
+		for _, at := range g.r.Perm(len(v.corps))[:1+g.r.Intn(2)] {
+			g.setup = append(g.setup, "close "+v.corps[at])
+		}
+	}
 	if v.name == "1849" {
 		order := g.r.Perm(len(v.corps))
 		names := make([]string, len(order))

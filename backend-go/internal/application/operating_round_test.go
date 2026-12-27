@@ -232,7 +232,8 @@ func TestDoneSkipsRedAndLiquidated(t *testing.T) {
 }
 
 // TestPriceMoveDoesNotResortQueue verifies a mid-OR price move changes neither
-// the stored queue nor the spotlight.
+// the stored queue nor the spotlight in 18Mex. TestPriceMoveResortsCompaniesToGo
+// covers the games whose rules say otherwise.
 func TestPriceMoveDoesNotResortQueue(t *testing.T) {
 	tc := testutil.NewContext(t)
 	tc.Execute("player Alice 600")

@@ -31,6 +31,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s := game.NewState("clone-fixture", "1830")
 
 	s.BankSize = 12000
+	s.BankSetBy = "hand"
 	s.Currency = game.CurrencyYen
 	s.Round = game.RoundOR
 	s.RoundNumber = 4
@@ -44,6 +45,7 @@ func newCloneFixture(t *testing.T) *game.State {
 	s.PlayerCount = 3
 	s.CertLimit = 17
 	s.ClosedCorps = 2
+	s.RemovedCorps = []string{"B&O"}
 	s.CertCounts = map[string]int{"ALICE": 6, "BOB": 5}
 	s.LoansTaken = 4
 	s.InterestRate = 15

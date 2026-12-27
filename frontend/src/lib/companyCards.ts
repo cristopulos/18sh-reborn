@@ -15,12 +15,12 @@ export interface CompanyCardData {
   loanDue: number | null;
   loanDueIsNext: boolean;
   distressed: boolean;
-  /** 1-based position in the frozen operating queue; null outside it. */
+  /** 1-based position in the operating queue; null outside it. */
   queuePosition: number | null;
 }
 
 /**
- * The engine never re-sorts mid-round, but it does keep the last OR's queue
+ * The engine keeps the last OR's queue
  * in the payload through the following stock round, so the queue is only
  * real while the round is OR. Outside OR nothing is badged or re-ordered.
  */

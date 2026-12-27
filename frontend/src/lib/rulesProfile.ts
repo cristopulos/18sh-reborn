@@ -199,8 +199,12 @@ const OPTION_BADGES: Record<string, { label: string; title: string }> = {
   lateift: { label: 'IFT later', title: 'IFT is never among the first three companies to start' },
 };
 
-/** The 1849 optional rules that are on. */
+/** The 1849 optional rules that are on, or the 1846 corporations removed at setup. */
 export function buildOptionBadges(state: GameState | null | undefined): FeatureBadge[] {
+  if (state?.gameVariant === '1846' && state.removedCorps?.length) {
+    const names = state.removedCorps.join(', ');
+    return [{ key: 'removed', label: `Not in this game: ${names}`, title: 'Removed at setup; trains cannot run through their home cities' }];
+  }
   if (state?.gameVariant !== '1849') return [];
   return Object.entries(OPTION_BADGES)
     .filter(([key]) => state.options?.[key])

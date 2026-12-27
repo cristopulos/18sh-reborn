@@ -51,7 +51,8 @@ type tableView struct {
 	lner, gameOver       bool
 	certCounts           map[string]int
 	scores               map[string]int
-	takeovers            int
+	gone, removed        []string        // companies that left play; 1846: not in this game
+	decided              map[string]bool // companies that paid or kept revenue this operating round
 	eTokenSold           int
 	roundingMethod       game.RoundingMethod
 	layout               *game.MarketLayout // printed board, never changes
@@ -69,10 +70,20 @@ func viewOf(st *game.State) *tableView {
 		order: slices.Clone(st.TurnOrder), queue: slices.Clone(st.ORQueue), active: st.ActiveCompany,
 		orRate: st.ORInterestRate, rate: st.InterestRate, loansTaken: st.LoansTaken, bankSize: st.BankSize,
 		credits: st.CompanyCredits, toBank: st.SharesToBank, lner: st.LNERFormed, gameOver: st.GameOver,
-		certCounts: map[string]int{}, scores: map[string]int{}, takeovers: len(st.Takeovers),
+		certCounts: map[string]int{}, scores: map[string]int{},
+		removed: slices.Clone(st.RemovedCorps), decided: map[string]bool{},
 		eTokenSold: st.ETokenSold, roundingMethod: st.RoundingMethod, layout: st.MarketLayout,
 		seats: st.PlayerCount, certLimit: st.CertLimit,
 		priority: st.PriorityDeal, nextInTurn: st.NextSRPlayer,
+	}
+	for _, t := range st.Takeovers {
+		v.gone = append(v.gone, t.Company)
+	}
+	for _, e := range st.Log {
+		if e.Round == string(v.round) && e.RoundNumber == v.roundNumber && e.ORNumber == v.or &&
+			(e.Command == string(game.CmdPayRevenue) || e.Command == string(game.CmdPayDividends)) {
+			v.decided[e.Actor] = true
+		}
 	}
 	for name, on := range st.Options {
 		v.options[name] = on
@@ -451,7 +462,7 @@ var (
 )
 
 // certificateLimits are the tables printed in the rulebooks, by players. The
-// 1846 limit also depends on the companies left and is not repeated here.
+// 1846 limit also depends on the companies left, see checkCompanies1846.
 var certificateLimits = map[string]map[int]int{
 	"1830":          {2: 28, 3: 20, 4: 16, 5: 13, 6: 11},
 	"1849":          {3: 12, 4: 11, 5: 9},
