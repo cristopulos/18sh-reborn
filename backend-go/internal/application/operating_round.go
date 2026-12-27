@@ -150,6 +150,27 @@ func (gs *GameService) applyDoneWithhold(company string, comp *entity.Company) [
 	return []string{fmt.Sprintf("%s does not run — withholds $0", company)}
 }
 
+// notDoneLine names the corporations whose turn the table skipped: a round that
+// ends without their `done` moves no price. A corporation that took a revenue
+// decision is not named, since its price has moved.
+func (gs *GameService) notDoneLine() []string {
+	if gs.state.Round != game.RoundOR || !gs.rules().Market.DoneWithholds {
+		return nil
+	}
+	var names []string
+	for _, name := range gs.state.ORQueue {
+		comp := gs.state.Companies[name]
+		if comp != nil && !comp.Done && comp.Par > 0 && comp.Floated &&
+			gs.state.SaleBundles[revenueDecisionKey(name)] != gs.setToken() {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return []string{"Not done, price unchanged: " + strings.Join(names, ", ")}
+}
+
 func (gs *GameService) setTurnOrder(params map[string]interface{}) *game.Result {
 	raw, _ := params["players"].([]string)
 	roster := make([]string, 0, len(gs.state.Players))
@@ -262,7 +283,7 @@ func (gs *GameService) advanceSRPlayerAfterCommand(cmd *game.Command, result *ga
 }
 
 // sellFirstReminder is the line a pass or purchase gets when the player is over
-// a limit and had to sell first (1830 4.3, 1889 7.3). The table is the
+// a limit and had to sell first (CertRules.SellOverLimitFirst). The table is the
 // authority, so the command is carried out all the same.
 func (gs *GameService) sellFirstReminder(cmd *game.Command) string {
 	key := map[game.CommandType]string{game.CmdPass: "player", game.CmdBuyShares: "buyer"}[cmd.Type]

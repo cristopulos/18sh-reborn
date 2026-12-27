@@ -255,7 +255,7 @@ func TestOverCertificateLimitReminder(t *testing.T) {
 	}
 }
 
-// 1846, 1849 and 18USA keep their own wording: no reminder there.
+// The 18USA rules have no such duty: no reminder there.
 func TestNoSellFirstReminderElsewhere(t *testing.T) {
 	svc, _ := playList(t, "18USA", fourPlayers("PRR par 100 10 ALICE", "ALICE buys 6 PRR from PRR")...)
 	svc.GetState().AddShares("ALICE", "PRR", 1)

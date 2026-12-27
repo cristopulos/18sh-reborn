@@ -5,8 +5,11 @@ package application_test
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"18sh-backend/internal/domain/game"
 )
@@ -135,4 +138,72 @@ func checkCompanies1846(v *tableView) []problem {
 		}
 	}
 	return out
+}
+
+// checkAnswer checks two lines a result must carry: the reminder of a player
+// who is over the certificate limit and has to sell first (1830 4.3, 1846 5.43,
+// 1849 9.1, 1862 6.5.2, 1889 7.3), and the names of the companies whose turn
+// the table skipped.
+func checkAnswer(cmd *game.Command, res *game.Result, before, after *tableView) []problem {
+	var out []problem
+	line := func(part string) string {
+		for _, effect := range res.Effects {
+			if strings.Contains(effect, part) {
+				return effect
+			}
+		}
+		return ""
+	}
+	who := args(cmd.Params).str(map[game.CommandType]string{game.CmdPass: "player", game.CmdBuyShares: "buyer"}[cmd.Type])
+	if _, player := before.players[who]; player && before.round == game.RoundSR && before.certLimit > 0 {
+		n := countCertificates(before, who)
+		over := n > before.certLimit && before.variant != "18USA" && !before.lner
+		if got := line(" certificates, the limit is "); over != (got != "") {
+			out = append(out, problem{key: "answer: sell first", text: fmt.Sprintf("%s holds %d certificates, the limit is %d, and is told %q", who, n, before.certLimit, got)})
+		}
+	}
+	if cmd.Type == game.CmdNextRound && !after.gameOver {
+		var skipped []string
+		for _, name := range before.queue {
+			c, there := before.companies[name]
+			decided := before.decided[name]
+			if before.variant == "1849" || before.variant == "1862" { // other commands take the decision too
+				decided = before.decidedIn[name] == strings.Replace(before.now(), " ", "", 1)
+			}
+			if there && before.round == game.RoundOR && before.variant != "18USA" && !c.Done && !decided {
+				skipped = append(skipped, name)
+			}
+		}
+		want := ""
+		if len(skipped) > 0 {
+			want = "Not done, price unchanged: " + strings.Join(skipped, ", ")
+		}
+		if got := line("Not done"); got != want {
+			out = append(out, problem{key: "answer: not done", text: fmt.Sprintf("told %q, want %q", got, want)})
+		}
+	}
+	return out
+}
+
+// checkOldSave loads the game as the version before the rules review of 1830,
+// 1846 and 1889 saved it, without the marks of the revenue decisions: they are
+// found again.
+func checkOldSave(st *game.State, data []byte) []problem {
+	if st.GameVariant != "1830" && st.GameVariant != "1846" && st.GameVariant != "1889 Shikkoku" || st.Round != game.RoundOR {
+		return nil
+	}
+	old := &game.State{}
+	if err := json.Unmarshal(data, old); err != nil {
+		return []problem{{key: "old save", text: err.Error()}}
+	}
+	maps.DeleteFunc(old.SaleBundles, func(key, _ string) bool { return strings.HasPrefix(key, "revdecision|") })
+	old.Migrate()
+	now := fmt.Sprintf("%s%d.%d", st.Round, st.RoundNumber, st.ORNumber)
+	for name, c := range st.Companies {
+		key := "revdecision|" + name
+		if was, is := st.SaleBundles[key] == now, old.SaleBundles[key] == now; !c.Done && was != is {
+			return []problem{{key: "old save: revenue decision", text: fmt.Sprintf("%s: decided %v, after loading an old save %v", name, was, is)}}
+		}
+	}
+	return nil
 }

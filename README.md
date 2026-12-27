@@ -340,6 +340,8 @@ Acquisitions and liquidations are recorded directly with `acquire`,
 
 - `next` accepts only `SR`, `OR` and `MA`; `next MA` is 18USA only. `next OR`
   pays income, sets the operating order and (18USA) charges loan interest.
+  In 1830, 1846, 1849, 1862 and 1889 a round that ends before every company has
+  typed `done` changes no price for the others; the result names them.
   When a price changes during an operating round, 1830, 1846, 1849 and 1889
   put the companies still to go in the new price order; 18USA and 1862 keep the
   order the round started with.
@@ -437,8 +439,9 @@ Only players, corporations and the bank hold shares.
 - In every market variant except 1862 a player may hold at most 60% of a
   company (70% in a two-player 1846 game), except in orange and brown boxes. 1862 allows up to 100%; 18USA
   companies with 2 shares have no limit.
-- In 1830 and 1889 a player who is over the certificate limit or holds more than
-  60% of a company at the start of their stock-round turn must sell first. The
+- In 1830, 1846, 1849, 1889 and, until the LNER forms, 1862 a player who is over
+  the certificate limit at the start of their stock-round turn must sell first;
+  so must one who holds more than the ownership limit of the game. The
   tracker does not refuse a `pass` or `buys` then, but says so in the result, and
   the player list shows both cases in red.
 - A company shows "Secured" when no other player could get more shares than its
@@ -473,6 +476,8 @@ Only players, corporations and the bank hold shares.
   the price one column left for each share with `CO value PRICE`, then type
   `CO sells N CO`. All shares are paid at one column below the new price. The
   tracker does not check that the price stays at $20 or more.
+- In an operating round the president may not sell shares of the corporation that
+  is operating when that would hand its presidency over or close it (6.88).
 - **Bankruptcy** (7.11), once the player has sold all they may:
   1. `PLAYER give CASH to CO` with all their cash.
   2. Add up their remaining shares at the current prices.

@@ -554,10 +554,11 @@ func checkTrades(cmd *game.Command, before, after *tableView) []problem {
 		if _, ok := before.players[who]; !ok && fullCapital {
 			bad("trade: company", "%s traded %s shares", who, company)
 		}
-		// 1830 6.6.3: the railroad without a train keeps its president; 1889
-		// 8.7.6: every company does.
+		// 1830 6.6.3: the railroad without a train keeps its president; 1846
+		// 6.88: it does not close either; 1889 8.7.6: every company keeps its
+		// president.
 		if cmd.Type == game.CmdSellShares && before.round == game.RoundOR &&
-			(before.variant == "1889 Shikkoku" || before.variant == "1830" && company == before.active) {
+			(before.variant == "1889 Shikkoku" || (before.variant == "1830" || before.variant == "1846") && company == before.active) {
 			if was, now := before.companies[company].President, after.companies[company].President; was != now {
 				bad("trade: president sold in an operating round", "%s went from %s to %s", company, was, now)
 			}

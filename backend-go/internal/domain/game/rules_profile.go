@@ -171,7 +171,7 @@ type MarketRules struct {
 	PlayersOnlyTrade bool `json:"playersOnlyTrade,omitempty"`
 	// ORSaleKeepsPresident refuses a president's sale in an operating round
 	// that would hand the presidency over: of the operating company only
-	// (1830 6.6.3) or of any company (1889 8.7.6).
+	// (1830 6.6.3, 1846 6.88) or of any company (1889 8.7.6).
 	ORSaleKeepsPresident ORSaleRule `json:"orSaleKeepsPresident,omitempty"`
 
 	// Par constraints. MinPar/MaxPar bound a continuous par range; ParPrices
@@ -284,7 +284,8 @@ type CertRules struct {
 	// PrivatesCount reports whether player-owned privates count as certs.
 	PrivatesCount bool `json:"privatesCount"`
 	// SellOverLimitFirst: a player over the certificate or ownership limit
-	// must sell at the start of their stock-round turn (1830 4.3, 1889 7.3).
+	// must sell at the start of their stock-round turn (1830 4.3, 1846 5.43,
+	// 1849 9.1, 1862 6.5.2 until the LNER forms, 1889 7.3).
 	SellOverLimitFirst bool `json:"sellOverLimitFirst,omitempty"`
 	// PresidentCertShares is the number of shares covered by a president
 	// certificate in a 10-share corporation (0 = no president-cert cover).
@@ -1167,6 +1168,7 @@ func Profile1846() RulesProfile {
 			PresidentSaleNeedsSuccessor: true, // 5.25: president certificate never enters the pool
 			DoneWithholds:               true, // 6.75: no payout moves the price one left
 			LiveOperatingOrder:          true, // 6.88
+			ORSaleKeepsPresident:        ORSaleOperating,
 		},
 		Float: FloatRules{
 			Mode:                     FloatIncremental,
@@ -1185,6 +1187,7 @@ func Profile1846() RulesProfile {
 			},
 			StartingCorps:       map[int]int{2: 5, 3: 5, 4: 6, 5: 7},
 			PrivatesCount:       true,
+			SellOverLimitFirst:  true,
 			PresidentCertShares: 2,
 		},
 		Presidency: PresidencyRules{
@@ -1340,6 +1343,7 @@ func Profile1849() RulesProfile {
 			Table:               map[int]int{3: 12, 4: 11, 5: 9},
 			OptionTables:        map[string]map[int]int{"fivecorps": {4: 9}},
 			PrivatesCount:       true,
+			SellOverLimitFirst:  true,
 			PresidentCertShares: 2,
 		},
 		Presidency: PresidencyRules{
@@ -1428,6 +1432,7 @@ func Profile1862() RulesProfile {
 		Certs: CertRules{
 			Rule:                CertRuleTable,
 			Table:               map[int]int{2: 25, 3: 18, 4: 13, 5: 11, 6: 10, 7: 9, 8: 8},
+			SellOverLimitFirst:  true,
 			PresidentCertShares: 3,
 		},
 		Presidency: PresidencyRules{

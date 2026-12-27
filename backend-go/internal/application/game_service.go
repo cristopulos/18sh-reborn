@@ -1742,6 +1742,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 	}
 
 	leavingSR := gs.state.Round == game.RoundSR
+	notDone := gs.notDoneLine()
 
 	lockEffects := gs.lockRoster()
 	gs.settlePriorityDeal()
@@ -1782,6 +1783,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		// lockEffects on top of the discarded slice (and, once that
 		// reassignment went away, would have emitted them twice).
 		res.Effects = append(res.Effects, lockEffects...)
+		res.Effects = append(res.Effects, notDone...)
 		if incomeDetails != "" {
 			res.Effects = append(res.Effects, strings.Split(incomeDetails, ", ")...)
 		}
@@ -1810,6 +1812,7 @@ func (gs *GameService) nextRound(params map[string]interface{}) *game.Result {
 		msg := fmt.Sprintf("Next SR %d", gs.state.RoundNumber)
 		res := game.NewResult(true, msg, true)
 		res.Effects = append(res.Effects, lockEffects...)
+		res.Effects = append(res.Effects, notDone...)
 		res.Effects = append(res.Effects, shortsEffects...)
 		return res
 
@@ -1894,7 +1897,7 @@ func (gs *GameService) setBankSize(params map[string]interface{}) *game.Result {
 	}
 
 	gs.state.BankSize = size
-	gs.state.BankSetBy = bankByHand
+	gs.state.BankSetBy = game.BankByHand
 	gs.state.Currency = currency
 	return game.NewResult(true, fmt.Sprintf("Bank size set to %s%d", currency, size), true)
 }

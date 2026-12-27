@@ -56,7 +56,7 @@ type State struct {
 	CertLimit   int            `json:"certLimit"`
 	CertCounts  map[string]int `json:"certCounts,omitempty"`
 	// OverHolding lists per player the companies held above the ownership
-	// limit (1830, 1889: 60%), derived like CertCounts.
+	// limit, derived like CertCounts.
 	OverHolding map[string][]string `json:"overHolding,omitempty"`
 	// ClosedCorps counts corporations removed from the game (1846: the
 	// certificate limit is starting corporations minus closed ones).
@@ -384,7 +384,8 @@ func (s *State) Migrate() {
 
 	// E1: cert limits arrived later. A legacy save has no playerCount, which
 	// means "never locked" → unlimited certificates (CertLimit stays 0).
-	if s.PlayerCount > 0 && s.CertLimit == 0 {
+	// Once the 1862 LNER has formed, 0 is the limit it set (nobody held a share).
+	if s.PlayerCount > 0 && s.CertLimit == 0 && !s.LNERFormed {
 		s.CertLimit = s.Rules().Certs.LimitFor(s.PlayerCount)
 	}
 
@@ -426,6 +427,8 @@ func (s *State) Migrate() {
 	if len(s.Companies) > 0 || len(s.Shares) > 0 || s.PlayerCount > 0 {
 		s.VariantLocked = true
 	}
+
+	s.migrateReviewedRules()
 
 	s.RefreshRulesProfile()
 	s.RefreshCertLimit()

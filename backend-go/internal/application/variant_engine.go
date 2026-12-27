@@ -132,7 +132,7 @@ func (gs *GameService) setMarketPos(comp *entity.Company, pos int) {
 		// EndgameTiming decides when play actually stops.
 		gs.state.EndgameTriggered = true
 		if gs.is1862() {
-			gs.state.SaleBundles[topReachedKey(comp.Name)] = "1"
+			gs.state.SaleBundles[game.TopReachedKey(comp.Name)] = "1"
 		}
 		if gs.is1849() {
 			// 1849 13: reaching L.377 at any time ends the game when this
@@ -344,8 +344,8 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 		}
 	}
 
-	// 1830 6.6.3, 1889 8.7.6: a sale for train money may not hand over the
-	// presidency.
+	// 1830 6.6.3, 1846 6.88, 1889 8.7.6: a sale for train money may not hand
+	// over the presidency.
 	if rule := rules.Market.ORSaleKeepsPresident; rule != "" && gs.state.Round == game.RoundOR && comp.President == seller &&
 		(rule == game.ORSaleAll || strings.EqualFold(gs.state.ActiveCompany, company)) {
 		left := gs.state.GetSharesHeld(seller, company) - count
@@ -354,6 +354,11 @@ func (gs *GameService) checkSaleRestrictions(seller, company string, count int) 
 			if name != seller && held > left && held >= game.PresidentCertShares(comp.ShareSize) {
 				return fmt.Sprintf("%s would become president of %s — a sale in an operating round may not change that presidency", name, company)
 			}
+		}
+		// 1846 6.88: nor may it close the corporation that is operating.
+		pos, _ := rules.SalePosition(comp.MarketPos, count, comp.ShareSize, true)
+		if ops := rules.Ops(); rules.Market.CloseAtZero && ops.Valid() && ops.Price(pos) == 0 {
+			return fmt.Sprintf("the sale would close %s, which is operating", company)
 		}
 	}
 
@@ -442,20 +447,17 @@ func (gs *GameService) usaPurchaseRestriction(buyer string, comp *entity.Company
 	return ""
 }
 
-// topReachedKey marks an 1862 company that reached the top of the market.
-func topReachedKey(company string) string { return "top|" + company }
-
 // correctTopReached1862 runs when `value` puts a company below the top of the
 // market: the game goes on unless another company reached the top.
 func (gs *GameService) correctTopReached1862(company string) {
-	key := topReachedKey(company)
+	key := game.TopReachedKey(company)
 	if gs.state.SaleBundles[key] == "" {
 		return
 	}
 	delete(gs.state.SaleBundles, key)
 	gs.state.EndgameTriggered = false
 	for name := range gs.state.Companies {
-		if gs.state.SaleBundles[topReachedKey(name)] != "" {
+		if gs.state.SaleBundles[game.TopReachedKey(name)] != "" {
 			gs.state.EndgameTriggered = true
 		}
 	}
@@ -472,7 +474,7 @@ func (gs *GameService) formedThisRound(company string) bool {
 // setToken identifies the current round including its place in the OR set
 // ("OR2.1", "MA2.1").
 func (gs *GameService) setToken() string {
-	return fmt.Sprintf("%s.%d", gs.roundToken(), gs.state.ORNumber)
+	return gs.state.SetToken()
 }
 
 func loanKey(company string) string { return "loan|" + company }
@@ -832,9 +834,6 @@ func attachSREnd(res *game.Result, effects []string) *game.Result {
 // Presets
 // ---------------------------------------------------------------------------
 
-// bankByHand marks a bank size the table chose with `banksize`.
-const bankByHand = "hand"
-
 // applyBankPreset sets the bank from the profile when the game has not chosen
 // one yet. Returns the applied amount (0 = nothing applied).
 func (gs *GameService) applyBankPreset(playerCount int) int {
@@ -843,7 +842,7 @@ func (gs *GameService) applyBankPreset(playerCount int) int {
 	// starts; a fixed bank (1830) does not.
 	bank := presets.Bank
 	if len(presets.BankByPlayers) > 0 && playerCount >= 2 {
-		if gs.state.BankSetBy == bankByHand {
+		if gs.state.BankSetBy == game.BankByHand {
 			return 0
 		}
 		if bank = presets.BankFor(playerCount); bank == gs.state.BankSize {

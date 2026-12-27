@@ -438,6 +438,7 @@ func (r *randomRun) step(text string) []problem {
 	found = append(found, checkBankrupt(cmd, before, r.view)...)
 	found = append(found, checkCompanyTurns(cmd, before, r.view)...)
 	found = append(found, checkCompanies1846(r.view)...)
+	found = append(found, checkAnswer(cmd, res, before, r.view)...)
 	found = append(found, checkScores(r.view)...)
 	if len(found) == 0 {
 		found = r.undoAndRepeat(cmd, text, tableBefore, tableAfter)
@@ -519,7 +520,7 @@ func (r *randomRun) playLoaded(text string, res *game.Result) []problem {
 		return []problem{{key: "loaded game: other table " + fmt.Sprint(differingFields(string(data), string(again))), text: "the loaded game differs from the saved one: " + firstDifference(string(data), string(again)), fields: differingFields(string(data), string(again))}}
 	}
 	r.loaded, r.left = loaded, loadedTurns
-	return nil
+	return checkOldSave(st, data)
 }
 
 // differingFields names the JSON fields in which two tables differ, with "*" for

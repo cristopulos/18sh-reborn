@@ -258,10 +258,11 @@ func (s *State) overHolding(player string) []string {
 }
 
 // MustSellFirst names the limits the player is over at the start of a
-// stock-round turn (1830 4.3, 1889 7.3). Empty when within the limits or when
-// the variant has no such rule.
+// stock-round turn (1830 4.3, 1846 5.43, 1849 9.1, 1862 6.5.2, 1889 7.3). Empty
+// when within the limits or when no such rule applies, as in 1862 once the LNER
+// has formed.
 func (s *State) MustSellFirst(player string, certLimit int) []string {
-	if !s.Rules().Certs.SellOverLimitFirst {
+	if !s.Rules().Certs.SellOverLimitFirst || s.LNERFormed {
 		return nil
 	}
 	var reasons []string

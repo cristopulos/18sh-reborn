@@ -259,3 +259,29 @@ func Test1846HomesFollowTheGame(t *testing.T) {
 		t.Errorf("after the purchase: homes %v, Detroit %v, GT trains %v", got.Homes, got.Tokens["C15"], got.Trains["GT"])
 	}
 }
+
+// A game saved before the map knew about purchases: GT already owns the
+// Michigan Southern when its map is opened, so the station is GT's (6.92).
+func Test1846IndependentBoughtInOldSave(t *testing.T) {
+	hub, dial := startHub(t)
+	state := game.NewState("g", "1846")
+	gt := entity.NewCompany("GT", 0, 10)
+	gt.Floated = true
+	state.Companies["GT"] = gt
+	state.Privates = []*game.PrivateCompany{{Name: "MS", Owner: "GT", Treasury: 60}, {Name: "BIG4", Owner: "AMY", Treasury: 40}}
+	if err := hub.repo.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	// The table noted the train of the Michigan Southern on the old map.
+	old := board.New()
+	old.Trains["MS"] = []string{"2"}
+	if err := hub.repo.SaveBoard("g", old); err != nil {
+		t.Fatal(err)
+	}
+	conn := dial("g")
+	send(t, conn, `{"type":"map_open"}`)
+	got := readMap(t, conn).Board
+	if got.Homes["MS"] != "free" || got.Homes["BIG4"] != "station" || !slices.Equal(got.Tokens["C15"], []string{"GT"}) || !slices.Equal(got.Trains["GT"], []string{"2"}) {
+		t.Errorf("homes %v, Detroit %v, GT trains %v", got.Homes, got.Tokens["C15"], got.Trains["GT"])
+	}
+}

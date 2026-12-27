@@ -41,7 +41,7 @@ func closedKey(company string) string     { return "closed|" + company }
 // revenueDecisionKey marks a corporation that already took its revenue /
 // dividend decision in the current turn, so `done` knows to run the
 // zero-revenue withhold only when no decision was recorded.
-func revenueDecisionKey(company string) string { return "revdecision|" + company }
+func revenueDecisionKey(company string) string { return game.RevenueDecisionKey(company) }
 
 // markRevenueDecision records that the company took its revenue/dividend
 // decision in the current operating turn. Only profiles whose engine runs a
