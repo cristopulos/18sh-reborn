@@ -72,7 +72,7 @@
           <h4>Bank Settings</h4>
           <div class="setting-row">
             <span class="label">Bank Size:</span>
-            <span class="value">{$gameState.bankSize ? `${$gameState.currency}${$gameState.bankSize.toLocaleString()}` : 'Unlimited'}</span>
+            <span class="value">{$gameState.bankSize ? `${$gameState.currency}${$gameState.bankSize.toLocaleString()}` : $gameState.gameVariant === '18USA' ? 'Unlimited' : 'Not set'}</span>
           </div>
           <div class="setting-row">
             <span class="label">Company Credits:</span>

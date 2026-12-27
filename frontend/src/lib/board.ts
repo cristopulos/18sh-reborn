@@ -243,7 +243,10 @@ function nextColors(def: MapDef, board: Board, from: Tile): string[] {
     return next && newest.colors.includes(next) ? [next] : [];
   }
   if (!def.values) return [nextColor[from.color]];
-  const step = def.trains.find((t) => t.name === board.newest)?.step ?? 0;
+  // The map only knows the newest train on it. Phase 3 can also begin at the
+  // end of the 2nd operating round, so an unset or 2/2+ newest train (step 0)
+  // may already be in phase 3: offer green rather than none.
+  const step = Math.max(def.trains.find((t) => t.name === board.newest)?.step ?? 0, 1);
   // Green is available from phase 3, brown from phase 5 and gray from phase 7.
   const available = (color: string) =>
     color === 'yellow' ||

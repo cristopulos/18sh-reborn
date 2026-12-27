@@ -76,6 +76,46 @@ func Test1846RemovedAtSetup(t *testing.T) {
 	}
 }
 
+// Test1846CloseAtSetupOnly: removing a corporation that never started is a
+// setup step; once a corporation has parred or the first stock round is over,
+// the command is refused and changes nothing.
+func Test1846CloseAtSetupOnly(t *testing.T) {
+	// The draft belongs to setup and keeps working before any par.
+	svc, res := playList(t, "1846", append(slices.Clone(four1846), "buy BIG4 CARL", "close PRR")...)
+	if !res.Success {
+		t.Fatalf("close PRR after the draft: %s", res.Message)
+	}
+	if got := strings.Join(svc.GetState().RemovedCorps, " "); got != "PRR" {
+		t.Fatalf("removed at setup after draft: %q, want PRR", got)
+	}
+
+	// After the first par.
+	svc, _ = playList(t, "1846", append(slices.Clone(four1846), "GT par 100 10 AMY")...)
+	before := tableJSON(svc.GetState())
+	r, _ := execute(svc, "close PRR")
+	if r.Success {
+		t.Fatal("close PRR after a par was accepted")
+	}
+	if !strings.Contains(r.Message, "before play starts") {
+		t.Errorf("refusal %q should say it can only be done before play starts", r.Message)
+	}
+	if tableJSON(svc.GetState()) != before {
+		t.Error("the refused close changed the table")
+	}
+
+	// First stock round over without any par.
+	svc, _ = playList(t, "1846", append(slices.Clone(four1846), "next OR", "next SR")...)
+	before = tableJSON(svc.GetState())
+	if r, _ = execute(svc, "close PRR"); r.Success {
+		t.Fatal("close PRR after the first stock round was accepted")
+	} else if !strings.Contains(r.Message, "before play starts") {
+		t.Errorf("refusal %q should say it can only be done before play starts", r.Message)
+	}
+	if tableJSON(svc.GetState()) != before {
+		t.Error("the refused close changed the table")
+	}
+}
+
 // TestCloseStillNeedsACompanyElsewhere: only 1846 removes corporations at setup.
 func TestCloseStillNeedsACompanyElsewhere(t *testing.T) {
 	refusedUnchanged(t, "1830", "player AMY 800", "player BOB 800", "close PRR")

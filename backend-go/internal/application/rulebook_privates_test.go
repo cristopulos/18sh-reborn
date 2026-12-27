@@ -38,9 +38,9 @@ func TestRule_1830PrivatePurchase(t *testing.T) {
 	tc.Execute("banksize 12000")
 	tc.Execute("player ALICE 2000")
 	tc.Execute("player BOB 2000")
-	tc.Execute("buy D&H ALICE") // face 70, revenue 15
-	tc.Execute("buy B&O ALICE") // face 220, revenue 30
-	tc.Execute("buy SVN ALICE") // face 20, revenue 5
+	tc.Execute("buy D&H ALICE")         // face 70, revenue 15
+	tc.Execute("buy private B&O ALICE") // face 220, revenue 30
+	tc.Execute("buy SVN ALICE")         // face 20, revenue 5
 	float1830Company(t, tc, "PRR", "BOB")
 	prrBefore := tc.State().Companies["PRR"].Cash
 	aliceBefore := tc.State().Players["ALICE"].Cash
@@ -50,8 +50,8 @@ func TestRule_1830PrivatePurchase(t *testing.T) {
 	mustRefuse(t, tc, "PRR buy D&H 34", "must be $35 to $140")
 	mustRefuse(t, tc, "PRR buy D&H 141", "must be $35 to $140")
 	// The BO private may not be sold to any corporation.
-	mustRefuse(t, tc, "PRR buy B&O 440", "cannot be sold to a corporation")
-	mustRefuse(t, tc, "PRR buy BO 220", "cannot be sold to a corporation")
+	mustRefuse(t, tc, "PRR buy private B&O 440", "cannot be sold to a corporation")
+	mustRefuse(t, tc, "PRR buy private BO 220", "cannot be sold to a corporation")
 
 	mustSucceed(t, tc, "PRR buy D&H 140")
 	st := tc.State()
@@ -102,7 +102,7 @@ func TestRule_1830ClosePrivateNames(t *testing.T) {
 	tc.Execute("variant 1830")
 	tc.Execute("player ALICE 2000")
 	tc.Execute("player BOB 2000")
-	tc.Execute("buy B&O ALICE")
+	tc.Execute("buy private B&O ALICE")
 	tc.Execute("buy M&H ALICE")
 	tc.Execute("B&O par 100 10 BOB")
 
@@ -319,9 +319,9 @@ func TestRule_1889BuysPrivateNamedLikeRailroad(t *testing.T) {
 	tc.Execute("player ALICE 2000")
 	tc.Execute("player BOB 2000")
 	tc.Execute("player CAROL 2000")
-	mustSucceed(t, tc, "buy TR ALICE") // face 20, revenue 5
+	mustSucceed(t, tc, "buy private TR ALICE") // face 20, revenue 5
 	float1889Company(t, tc, "UR", "ALICE")
-	mustSucceed(t, tc, "UR buy TR 40")
+	mustSucceed(t, tc, "UR buy private TR 40")
 	if p := tc.State().GetPrivate("TR"); p.Owner != "UR" || p.SoldFor != 40 {
 		t.Errorf("TR private: owner %q sold for %d, want UR for 40", p.Owner, p.SoldFor)
 	}

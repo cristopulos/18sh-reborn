@@ -13,6 +13,14 @@ func RevenueDecisionKey(company string) string { return revenueDecisionPrefix + 
 // the market.
 func TopReachedKey(company string) string { return topReachedPrefix + company }
 
+// TopReachedValueMark is the mark of a top position that a manual `value`
+// command created itself; a later `value` may correct it. Any other mark is a
+// genuine reach that the game ends on.
+const TopReachedValueMark = "value"
+
+// TopReachedMarked reports whether any 1862 company has reached the top.
+func (s *State) TopReachedMarked() bool { return s.hasMark(topReachedPrefix) }
+
 // RevenueDecisionUnknown follows the round in the mark of a corporation in a
 // save that does not tell whether it took its revenue decision.
 const RevenueDecisionUnknown = "?"
@@ -48,6 +56,7 @@ func (s *State) migrateReviewedRules() {
 	s.migrateBankSetBy()
 	s.migrateDraftTurn()
 	s.migrateTopReached()
+	s.migrateClosedCompanyPrivates()
 	s.migrateIndependents()
 }
 
@@ -131,36 +140,98 @@ func (s *State) migrateDraftTurn() {
 	}
 }
 
-// migrateTopReached marks the 1862 companies at the top of the market, so that
-// `value` can correct a mistyped price. When the log shows another company that
-// reached the top and fell back, the end of the game stands.
+// migrateTopReached rebuilds the 1862 top-of-market marks of an old save:
+// every company standing on the top cell without a mark counts as having
+// reached it, and a genuine reach already in the log keeps its mark even if the
+// price later fell back. The log tells a manual `value` typo (correctable)
+// from a real reach; without that evidence a company on the top cell is a real
+// reach. When the save says the game ended but no company can be placed, the
+// end of the game stands.
 func (s *State) migrateTopReached() {
 	rules := s.Rules()
 	ops := rules.Ops()
-	if !rules.Chartered.Enabled || !s.EndgameTriggered || !ops.Valid() || s.hasMark(topReachedPrefix) {
+	if !rules.Chartered.Enabled || !ops.Valid() {
 		return
 	}
-	var at []string
-	top := 0
-	for name, comp := range s.Companies {
-		if comp.MarketPos != NotOnMarket && ops.Zones(comp.MarketPos).Endgame {
-			at, top = append(at, name), ops.Price(comp.MarketPos)
-		}
+	topPos, top := ops.SnapDown(1 << 30)
+	if !ops.Zones(topPos).Endgame {
+		return
 	}
 	reached := fmt.Sprintf("→ %s%d", s.Currency, top)
-	for _, entry := range s.Log {
+	genuine := map[string]bool{}
+	valueLast := map[string]bool{}
+	for _, entry := range s.playedLog() {
 		if CommandType(entry.Command) == CmdSetValue {
+			if entry.Actor != "" {
+				valueLast[entry.Actor] = true
+			}
 			continue
 		}
 		for _, line := range entry.Effects {
 			name, _, _ := strings.Cut(line, " ")
-			if comp := s.Companies[name]; strings.Contains(line, reached) && (comp == nil || !ops.Zones(comp.MarketPos).Endgame) {
-				return
+			if s.Companies[name] == nil {
+				continue
+			}
+			if strings.Contains(line, "price ") || strings.Contains(line, "→") {
+				valueLast[name] = false
+			}
+			if strings.Contains(line, reached) {
+				genuine[name] = true
 			}
 		}
 	}
-	for _, name := range at {
-		s.SaleBundles[TopReachedKey(name)] = "1"
+	anyAtTop := false
+	for name, comp := range s.Companies {
+		if comp == nil || comp.MarketPos == NotOnMarket {
+			continue
+		}
+		atTop := ops.Zones(comp.MarketPos).Endgame
+		anyAtTop = anyAtTop || atTop
+		key := TopReachedKey(name)
+		mark := s.SaleBundles[key]
+		if mark != "" {
+			// Normalise a legacy mark: the log may show it came from `value`.
+			if mark != TopReachedValueMark && !genuine[name] && valueLast[name] {
+				s.SaleBundles[key] = TopReachedValueMark
+			}
+			continue
+		}
+		switch {
+		case genuine[name]:
+			s.SaleBundles[key] = "1"
+		case atTop && valueLast[name]:
+			s.SaleBundles[key] = TopReachedValueMark
+		case atTop:
+			s.SaleBundles[key] = "1"
+		}
+	}
+	if s.EndgameTriggered && !s.TopReachedMarked() && !anyAtTop {
+		// The old save says the game ended but its history does not say
+		// which company reached the top: keep the end of the game.
+		s.SaleBundles[topReachedPrefix] = "1"
+	}
+	if s.TopReachedMarked() {
+		s.EndgameTriggered = true
+	}
+}
+
+// migrateClosedCompanyPrivates closes an 1849 private still owned by a company
+// that has left play: closing a company releases its privates (11).
+func (s *State) migrateClosedCompanyPrivates() {
+	if s.GameVariant != "1849" {
+		return
+	}
+	for _, private := range s.Privates {
+		if private == nil || private.Closed || private.Owner == "" {
+			continue
+		}
+		comp := s.Companies[private.Owner]
+		if comp == nil || comp.Status != CompanyStatusLiquidated {
+			continue
+		}
+		private.Closed = true
+		private.IncomeRemoved = true
+		private.Owner = ""
 	}
 }
 

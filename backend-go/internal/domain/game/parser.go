@@ -483,7 +483,11 @@ func (p *argParser) parse(parts []string) *Command {
 		// player, the price paid and the player who started the auction.
 		params := map[string]interface{}{}
 		rest := make([]string, 0, len(parts)-1)
-		for i := 1; i < len(parts); i++ {
+		start := 1
+		if len(parts) >= 2 && strings.EqualFold(parts[1], "private") {
+			start = 2 // the optional keyword, not a private company's name
+		}
+		for i := start; i < len(parts); i++ {
 			if strings.EqualFold(parts[i], "by") && i+1 < len(parts) {
 				params["starter"] = parts[i+1]
 				i++
@@ -546,11 +550,13 @@ func (p *argParser) parse(parts []string) *Command {
 					Params: map[string]interface{}{"error": "token purchase needs a seller and a price: <CO> buys token <CO> <price>"},
 				}
 			}
-			if cmd == "buys" {
+			privateWord := len(parts) >= 3 && strings.EqualFold(parts[2], "private")
+			if cmd == "buys" && !privateWord {
 				// Not a token purchase: the share parser handles `buys`.
 				return p.parseBuySell(parts, entity, true)
 			}
-			// <entity> buy <private> [<price>] — the dispatcher decides whether
+			// <entity> buy[s] [private] <private> [<price>] — the keyword makes
+			// `buys` mean the same as `buy` here. The dispatcher decides whether
 			// the buyer is a player (a private purchase; the trailing price is
 			// the 1849 auction result, ignored by the other variants) or a
 			// company (1849 company purchase). Keeping one shape restores the
@@ -562,8 +568,12 @@ func (p *argParser) parse(parts []string) *Command {
 					"fromEntity": true,
 				},
 			}
-			rest := make([]string, 0, len(parts)-2)
-			for i := 2; i < len(parts); i++ {
+			start := 2
+			if privateWord {
+				start = 3
+			}
+			rest := make([]string, 0, len(parts)-start)
+			for i := start; i < len(parts); i++ {
 				if strings.EqualFold(parts[i], "by") && i+1 < len(parts) {
 					c.Params["starter"] = parts[i+1]
 					i++
@@ -1124,6 +1134,11 @@ func (p *argParser) parseBuySell(parts []string, entity string, isBuy bool) *Com
 		}
 
 		if strings.HasPrefix(part, "@") {
+			if priced {
+				p.reject(part, "is not a price or source")
+				idx++
+				continue
+			}
 			price, priced = p.num(strings.TrimPrefix(part, "@")), true
 			idx++
 			continue

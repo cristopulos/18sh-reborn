@@ -48,7 +48,7 @@ var typedVerbs = map[string]string{
 // fillerWords carry no meaning between the parts of a trade.
 var fillerWords = map[string]bool{
 	"a": true, "an": true, "the": true, "of": true, "in": true, "share": true, "shares": true, "stock": true,
-	"cert": true, "certs": true, "certificate": true, "certificates": true, "private": true, "each": true, "apiece": true,
+	"cert": true, "certs": true, "certificate": true, "certificates": true, "each": true, "apiece": true,
 }
 
 // roundWords maps the ways to name a round to its short form.
@@ -80,8 +80,16 @@ func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
 	if len(words) == 0 {
 		return nil, nil
 	}
+	// `buys` is the same verb as `buy` at the start of a private purchase too.
+	if strings.EqualFold(words[0], "buys") && !gs.Knows(words[0]) {
+		words[0] = "buy"
+	}
+	words, privateWord := gs.takePrivateWord(words)
+	if len(words) == 0 {
+		return nil, nil
+	}
 	strict := gs.parseWords(words)
-	if gs.twoMeanings(words) == "" && gs.understood(strict) {
+	if gs.acceptStrict(strict, words, privateWord) {
 		return strict, nil
 	}
 	refused := func(why string) (*game.Command, *game.Result) {
@@ -91,13 +99,10 @@ func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
 	}
 
 	words = gs.tidy(words)
-	if why := gs.twoMeanings(words); why != "" {
-		return refused(why)
-	}
-	if cmd := gs.parseWords(words); gs.understood(cmd) {
+	if cmd := gs.parseWords(words); gs.acceptStrict(cmd, words, privateWord) {
 		return cmd, nil
 	}
-	rewritten, why := gs.interpret(words)
+	rewritten, why := gs.interpret(words, privateWord)
 	if why != "" {
 		return refused(why)
 	}
@@ -113,6 +118,91 @@ func (gs *GameService) Parse(line string) (*game.Command, *game.Result) {
 		}
 	}
 	return strict, nil
+}
+
+// acceptStrict reports whether a strictly parsed command can be returned as
+// it is. A shared private/railroad name typed as shares without a count before
+// it goes to interpretTrade, which refuses it and shows both lines.
+func (gs *GameService) acceptStrict(cmd *game.Command, words []string, privateWord bool) bool {
+	if !gs.understoodAs(cmd, privateWord) || (privateWord && cmd.Type != game.CmdBuyPrivate) {
+		return false
+	}
+	if !privateWord && (cmd.Type == game.CmdBuyShares || cmd.Type == game.CmdSellShares || cmd.Type == game.CmdShortShares) {
+		name := getString(cmd.Params, "company")
+		private, _, _ := gs.private(name)
+		if private != nil && gs.nameFitsRailroad(name) && !gs.countBeforeTarget(words) {
+			return false
+		}
+	}
+	if privateWord {
+		gs.canonicalPrivate(cmd)
+	}
+	return true
+}
+
+// countBeforeTarget reports whether the words after the entity verb start with
+// a share count (as in `ALICE buys 1 B&O`).
+func (gs *GameService) countBeforeTarget(words []string) bool {
+	if len(words) < 3 {
+		return false
+	}
+	verb := typedVerbs[strings.ToLower(words[1])]
+	if verb != "buy" && verb != "sell" && verb != "short" {
+		return false
+	}
+	for _, word := range words[2:] {
+		lower := strings.ToLower(word)
+		if fillerWords[lower] {
+			continue
+		}
+		if timesCount.MatchString(word) {
+			return true
+		}
+		n, err := strconv.Atoi(word)
+		return err == nil && n > 0
+	}
+	return false
+}
+
+// canonicalPrivate replaces a keyword-typed private name or alias with the
+// private's own token, so `buy private BO` and `buys private BO` agree.
+func (gs *GameService) canonicalPrivate(cmd *game.Command) {
+	if cmd == nil || cmd.Type != game.CmdBuyPrivate {
+		return
+	}
+	name := getString(cmd.Params, "company")
+	if name == "" {
+		return
+	}
+	// Only an exact name or ID is canonicalised. A loose match (the unique
+	// start of another name) must keep the typed word, so the dispatcher
+	// resolves it exactly as the same line without the keyword would.
+	private, _, exact := gs.private(name)
+	if private == nil || !exact {
+		return
+	}
+	token := private.Name
+	if private.ID != "" {
+		token = private.ID
+	}
+	cmd.Params["company"] = token
+}
+
+// takePrivateWord removes the optional word `private` right after buy, buys,
+// sell or sells (or after the global buy): `ALICE buys private B&O 220`.
+// Elsewhere it is an ordinary name, so a player or company called PRIVATE
+// keeps working.
+func (gs *GameService) takePrivateWord(words []string) ([]string, bool) {
+	if len(words) >= 2 && strings.EqualFold(words[0], "buy") && strings.EqualFold(words[1], "private") {
+		return slices.Delete(slices.Clone(words), 1, 2), true
+	}
+	if len(words) >= 3 {
+		verb := strings.ToLower(words[1])
+		if (verb == "buy" || verb == "buys" || verb == "sell" || verb == "sells") && strings.EqualFold(words[2], "private") {
+			return slices.Delete(slices.Clone(words), 2, 3), true
+		}
+	}
+	return words, false
 }
 
 // parseWords runs the strict grammar. A line that starts with the exact name of
@@ -170,6 +260,10 @@ func (gs *GameService) private(word string) (found *game.PrivateCompany, candida
 // understood reports whether a strictly parsed command names only players,
 // companies, privates, rounds and decisions that exist.
 func (gs *GameService) understood(cmd *game.Command) bool {
+	return gs.understoodAs(cmd, false)
+}
+
+func (gs *GameService) understoodAs(cmd *game.Command, privateWord bool) bool {
 	if cmd == nil || cmd.Type == game.CmdInvalid {
 		return false
 	}
@@ -200,7 +294,7 @@ func (gs *GameService) understood(cmd *game.Command) bool {
 	case game.CmdTransferShares:
 		return gs.isPlayer(str("from")) && gs.isPlayer(str("to")) && gs.inPlay(str("company"))
 	case game.CmdBuyPrivate:
-		return gs.understoodPrivatePurchase(cmd)
+		return gs.understoodPrivatePurchase(cmd, privateWord)
 	case game.CmdSetPar:
 		return player("president") && player("starter") && !gs.isPlayer(str("company"))
 	case game.CmdPayRevenue:
@@ -231,6 +325,28 @@ func (gs *GameService) privateNotShares(word string) bool {
 	return exact && !gs.exactCompany(word)
 }
 
+// nameFitsRailroad reports whether a word names a printed corporation or one in
+// play (including a railroad started under a private company's own name).
+func (gs *GameService) nameFitsRailroad(word string) bool {
+	if word == "" {
+		return false
+	}
+	if gs.printed(word) != "" {
+		return true
+	}
+	company, companies, _ := gs.state.ResolveCompanyToken(word)
+	return company != "" || len(companies) > 0
+}
+
+// privateKeyword returns "private " when the private's own name is also a
+// railroad's, so an example line must name it with the keyword.
+func (gs *GameService) privateKeyword(private *game.PrivateCompany) string {
+	if private != nil && gs.nameFitsRailroad(private.Name) {
+		return "private "
+	}
+	return ""
+}
+
 // exactCompany reports whether a word names a company in full, apart from case
 // and punctuation.
 func (gs *GameService) exactCompany(word string) bool {
@@ -242,9 +358,10 @@ func (gs *GameService) exactCompany(word string) bool {
 }
 
 // understoodPrivatePurchase checks `buy PRIVATE PLAYER PRICE` in its strict
-// forms. Those are always about a private, but a name that a company also has
-// needs a second look when the private cannot be what is meant.
-func (gs *GameService) understoodPrivatePurchase(cmd *game.Command) bool {
+// forms. Those are always about a private, but a name that a railroad also has
+// means the private only with the keyword (or a count before it, for shares);
+// without it the typed reader refuses and shows both lines.
+func (gs *GameService) understoodPrivatePurchase(cmd *game.Command, privateWord bool) bool {
 	name, buyer, starter := getString(cmd.Params, "company"), getString(cmd.Params, "player"), getString(cmd.Params, "starter")
 	if starter != "" && !gs.isPlayer(starter) || buyer != "" && !gs.isEntity(buyer) {
 		return false
@@ -253,6 +370,20 @@ func (gs *GameService) understoodPrivatePurchase(cmd *game.Command) bool {
 		return true
 	}
 	private, _, exact := gs.private(name)
+	if !exact {
+		if _, hasPrice := cmd.Params["price"]; hasPrice {
+			price := strconv.Itoa(getInt(cmd.Params, "price"))
+			if full, _, _ := gs.private(name + " " + price); full != nil && private != nil && full.Name == private.Name {
+				return false // `Big 4`: the number is part of the private's name
+			}
+		}
+	}
+	if privateWord {
+		return private != nil // the keyword always means the private
+	}
+	if private != nil && gs.nameFitsRailroad(name) {
+		return false // shared name without `private` is refused by interpretTrade
+	}
 	switch {
 	case private == nil:
 		return false
@@ -266,29 +397,6 @@ func (gs *GameService) understoodPrivatePurchase(cmd *game.Command) bool {
 	_, priced := cmd.Params["price"]
 	resale := priced && gs.rules().PrivatePurchase.BetweenPlayers
 	return !private.Closed && (private.Owner == "" || resale)
-}
-
-// twoMeanings refuses `ALICE buys PRR 2`: the strict grammar reads the bare
-// number as a price, the player almost certainly means two shares.
-func (gs *GameService) twoMeanings(words []string) string {
-	if len(words) != 4 || !gs.isEntity(words[0]) || !gs.inPlay(words[2]) {
-		return ""
-	}
-	verb := gs.typedVerb(words[1])
-	n, err := strconv.Atoi(words[3])
-	company, _, ok := gs.state.ResolveCompanyToken(words[2])
-	if err != nil || !ok || n < 1 || verb != "sell" && (verb != "buy" || !gs.exactCompany(words[2])) {
-		return ""
-	}
-	if private, _, exact := gs.private(words[2]); verb == "buy" && exact && !private.Closed {
-		return ""
-	}
-	if n > gs.state.Companies[company].ShareSize {
-		return ""
-	}
-	who, verb := strings.ToUpper(words[0]), verb+"s"
-	return fmt.Sprintf("Is %d the number of shares or the price? Type `%s %s %d %s` for %d shares, or `%s %s 1 %s @%d` for the price",
-		n, who, verb, n, company, n, who, verb, company, n)
 }
 
 // tidy cleans amounts ($1,000), punctuation (ALICE,) and split names (B & O,
@@ -380,7 +488,7 @@ func (gs *GameService) numberNotName(run []string, exact bool) bool {
 
 // interpret rewrites a line to the strict grammar, or says why it cannot.
 // Neither means that nothing better than the strict reading was found.
-func (gs *GameService) interpret(words []string) (rewritten []string, why string) {
+func (gs *GameService) interpret(words []string, privateWord bool) (rewritten []string, why string) {
 	if out, why := gs.interpretGameCommand(words); out != nil || why != "" {
 		return out, why
 	}
@@ -428,7 +536,7 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 			// `AFG buys RCS token 40`
 			return append([]string{subject, "buys", "token"}, slices.Delete(slices.Clone(rest), at, at+1)...), ""
 		}
-		return gs.interpretTrade(subject, verb, rest, strings.ToLower(words[1]) == "buys" || strings.ToLower(words[0]) == "buys")
+		return gs.interpretTrade(subject, verb, rest, strings.ToLower(words[1]) == "buys" || strings.ToLower(words[0]) == "buys", privateWord)
 	case "give", "pay":
 		return gs.interpretGift(subject, verb, rest)
 	case "par":
@@ -443,8 +551,13 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 		}
 	case "acquires":
 		if len(rest) >= 2 {
+			price := rest[1]
+			if (strings.EqualFold(price, "for") || strings.EqualFold(price, "at")) && len(rest) >= 3 {
+				price = rest[2]
+			}
+			price = strings.TrimPrefix(price, "@")
 			return nil, fmt.Sprintf("The company that is bought comes first — to record that %[1]s buys %[2]s: %[2]s acquire %[1]s %[3]s",
-				strings.ToUpper(subject), strings.ToUpper(rest[0]), rest[1])
+				strings.ToUpper(subject), strings.ToUpper(rest[0]), price)
 		}
 	case "transfer":
 		if len(rest) == 3 && gs.isPlayer(rest[2]) {
@@ -454,8 +567,19 @@ func (gs *GameService) interpret(words []string) (rewritten []string, why string
 		if len(rest) == 0 && subject != "" {
 			return []string{"close", subject}, ""
 		}
+	case "pass", "done":
+		if subject == "" {
+			return nil, ""
+		}
+		if len(rest) > 0 {
+			return nil, fmt.Sprintf("%q is extra here — example: %s %s", rest[0], strings.ToUpper(subject), verb)
+		}
+		return []string{subject, verb}, ""
 	default:
 		if subject != "" {
+			if len(rest) > 0 && (verb == "pass" || verb == "done") {
+				return nil, fmt.Sprintf("%q is extra here — example: %s %s", rest[0], strings.ToUpper(subject), verb)
+			}
 			return append([]string{subject, verb}, rest...), ""
 		}
 	}
@@ -512,8 +636,11 @@ func (gs *GameService) interpretGameCommand(words []string) ([]string, string) {
 		return []string{"remove", words[2]}, ""
 	case lower[0] == "remove" && len(words) == 2:
 		return nil, gs.unknownName(words[1], "remove")
-	case len(words) >= 2 && lower[0] == "bank":
+	case len(words) >= 2 && lower[0] == "bank" && !gs.isEntity(words[0]):
 		if n := words[len(words)-1]; isNumber(n) && (len(words) == 2 || len(words) == 3 && lower[1] == "size") {
+			if strings.HasPrefix(n, "+") || strings.HasPrefix(n, "-") {
+				return nil, fmt.Sprintf("Bank size must be an unsigned number — example: bank %s", strings.TrimLeft(n, "+-"))
+			}
 			return []string{"banksize", n}, ""
 		}
 	case lower[0] == "merge" && !gs.Knows(words[0]) && len(words) >= 4:
@@ -598,8 +725,20 @@ func (gs *GameService) interpretPar(subject string, rest []string) ([]string, st
 	if subject == "" && len(others) == 2 && gs.isPlayer(others[1]) && !gs.isPlayer(others[0]) {
 		subject, others = others[0], others[1:] // `par FOO 100 ALICE`, a name of the players' own
 	}
+	president := ""
 	for _, word := range slices.Concat(others, starter) {
-		if !gs.isPlayer(word) && !slices.Contains([]string{"by", "bid", "size", "unchartered"}, strings.ToLower(word)) && !isNumber(word) {
+		if gs.isPlayer(word) {
+			if slices.Contains(starter, word) {
+				continue
+			}
+			if president != "" {
+				return nil, fmt.Sprintf("%q is extra here — %s par takes one president and one starter after `by` — example: %s",
+					word, strings.ToUpper(subject), gs.usage("par", subject, ""))
+			}
+			president = word
+			continue
+		}
+		if !slices.Contains([]string{"by", "bid", "size", "unchartered"}, strings.ToLower(word)) && !isNumber(word) {
 			return nil, gs.unknownName(word, "par")
 		}
 	}

@@ -264,7 +264,7 @@ func (gs *GameService) setPar1862(company string, params map[string]interface{},
 			president, directorShares, directorCost))
 	}
 	res.Effects = append(res.Effects, fmt.Sprintf("%s opens at market position %d", company, pos),
-		fmt.Sprintf("%s has no train yet: its shares count at half price until you type `%s trainless`", company, company))
+		fmt.Sprintf("%s has no train yet: its shares count at half price until it earns revenue or you type `%s trainless`", company, company))
 	return res
 }
 
@@ -1036,6 +1036,7 @@ func (gs *GameService) payDividends1862(params map[string]interface{}) *game.Res
 	if comp.Cash < cost {
 		return game.NewResult(false, fmt.Sprintf("%s has $%d but dividends would cost $%d", company, comp.Cash, cost), false)
 	}
+	trainEffect := clearTrainlessForRevenue1862(comp, totalAmount)
 	comp.LastRevenue = totalAmount
 	comp.Operated = true
 	ownPayout := gs.ownShareDividend1862(comp, perShare)
@@ -1049,8 +1050,22 @@ func (gs *GameService) payDividends1862(params map[string]interface{}) *game.Res
 			res.Effects = append(res.Effects, line)
 		}
 	}
+	if trainEffect != "" {
+		res.Effects = append(res.Effects, trainEffect)
+	}
 	gs.applyDividendMovement(comp, totalAmount, res)
 	return res
+}
+
+// clearTrainlessForRevenue1862 records that a corporation earning revenue
+// above 0 has a train, so its shares count at full price from now on. Revenue 0
+// leaves the mark unchanged; a later `CO trainless` can set it again.
+func clearTrainlessForRevenue1862(comp *entity.Company, amount int) string {
+	if comp == nil || amount <= 0 || !comp.Trainless {
+		return ""
+	}
+	comp.Trainless = false
+	return fmt.Sprintf("%s has a train now — its shares count at full price", comp.Name)
 }
 
 func (gs *GameService) payRevenue1862(params map[string]interface{}) *game.Result {
@@ -1070,18 +1085,23 @@ func (gs *GameService) payRevenue1862(params map[string]interface{}) *game.Resul
 
 	switch decision {
 	case "keep":
+		trainEffect := clearTrainlessForRevenue1862(comp, amount)
 		comp.LastRevenue = amount
 		comp.Operated = true
 		comp.AdjustCash(amount)
 		gs.markRevenueDecision(company)
 		gs.stampOperated1862(comp)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (kept)", company, amount), true)
+		if trainEffect != "" {
+			res.Effects = append(res.Effects, trainEffect)
+		}
 		gs.applyDividendMovement(comp, 0, res)
 		return res
 	case "dividend", "div", "d":
 		if comp.Receivership {
 			return game.NewResult(false, fmt.Sprintf("%s is in receivership — dividends are withheld: use `%s revenue <n> keep`", company, company), false)
 		}
+		trainEffect := clearTrainlessForRevenue1862(comp, amount)
 		payments, _, perShare := gs.dividendPayments1862(company, amount)
 		comp.LastRevenue = amount
 		comp.Operated = true
@@ -1091,6 +1111,9 @@ func (gs *GameService) payRevenue1862(params map[string]interface{}) *game.Resul
 		gs.stampOperated1862(comp)
 		res := game.NewResult(true, fmt.Sprintf("%s generates $%d revenue (dividend $%d/share)", company, amount, perShare), true)
 		effects := gs.applyDividendPayments1862(payments)
+		if trainEffect != "" {
+			effects = append(effects, trainEffect)
+		}
 		if payout := gs.ownShareDividend1862(comp, perShare); payout > 0 {
 			// Unchartered treasury shares and all 1862 redeemed shares are
 			// paid by the bank to the company (base step/dividend.rb
@@ -1141,6 +1164,7 @@ func (gs *GameService) hudson1862(params map[string]interface{}) *game.Result {
 	if comp.Cash < delta {
 		return game.NewResult(false, fmt.Sprintf("%s needs $%d from the treasury for the Hudson manoeuvre (has $%d)", company, delta, comp.Cash), false)
 	}
+	trainEffect := clearTrainlessForRevenue1862(comp, revenue)
 	total := revenue + delta
 	payments, cost, perShare := gs.dividendPayments1862(company, total)
 	comp.LastRevenue = revenue
@@ -1159,6 +1183,9 @@ func (gs *GameService) hudson1862(params map[string]interface{}) *game.Result {
 		gs.applyDividendPayments1862(payments)...)
 	if treasuryPayout > 0 {
 		effects = append(effects, formatPayment(company, treasuryPayout))
+	}
+	if trainEffect != "" {
+		effects = append(effects, trainEffect)
 	}
 	res.Effects = effects
 	gs.applyDividendMovement(comp, total, res)

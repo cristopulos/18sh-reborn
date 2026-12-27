@@ -210,7 +210,7 @@ func (gs *GameService) buyPlayersPrivate(private *game.PrivateCompany, params ma
 	case seller == nil || name == private.Owner || getString(params, "starter") != "":
 		return refuse("%s is already owned by %s", private.Name, private.Owner)
 	case buyer == nil:
-		return refuse("%s is owned by %s — to sell it to another player: <player> buy %s <price>", private.Name, private.Owner, private.Name)
+		return refuse("%s is owned by %s — to sell it to another player: <player> buy %s%s <price>", private.Name, private.Owner, gs.privateKeyword(private), private.Name)
 	case buyer.Bankrupt:
 		return refuse("%s is out of the game", name)
 	case gs.state.Round == game.RoundSR && gs.state.RoundNumber <= 1:
@@ -218,7 +218,7 @@ func (gs *GameService) buyPlayersPrivate(private *game.PrivateCompany, params ma
 	case gs.state.Round != game.RoundSR && (active == nil || active.President != private.Owner):
 		return refuse("%s is owned by %s — in an operating round only the president of the operating railroad may sell privates to players", private.Name, private.Owner)
 	case !hasPrice:
-		return refuse("%s is owned by %s — type the agreed price: %s buy %s <price>", private.Name, private.Owner, name, private.Name)
+		return refuse("%s is owned by %s — type the agreed price: %s buy %s%s <price>", private.Name, private.Owner, name, gs.privateKeyword(private), private.Name)
 	case price < 0:
 		return refuse("The price for %s cannot be negative", private.Name)
 	case buyer.Cash < price:
@@ -298,6 +298,14 @@ func (gs *GameService) closeTarget(name string) (*game.PrivateCompany, string, *
 	if company != "" && (private == nil && len(candidates) == 0 || game.SameToken(company, name)) {
 		return nil, company, nil
 	}
+	if private != nil && company != "" {
+		privateLine := private.ID
+		if privateLine == "" {
+			privateLine = strings.ReplaceAll(private.Name, "&", "")
+		}
+		return nil, "", game.NewResult(false, fmt.Sprintf("%s is ambiguous — the private %s: close %s — the railroad %s: close %s",
+			name, private.Name, privateLine, company, company), false)
+	}
 	if private != nil {
 		candidates = append(candidates, private.Name)
 	}
@@ -363,7 +371,7 @@ func (gs *GameService) buyPrivateCompanyForRule(params map[string]interface{}) *
 	owner := gs.state.Players[private.Owner]
 	if owner == nil {
 		if private.Owner == "" {
-			return game.NewResult(false, fmt.Sprintf("%s is not owned by a player (record ownership first: buy %s <player>)", private.Name, private.Name), false)
+			return game.NewResult(false, fmt.Sprintf("%s is not owned by a player (record ownership first: buy %s%s <player>)", private.Name, gs.privateKeyword(private), private.Name), false)
 		}
 		return game.NewResult(false, fmt.Sprintf("%s is owned by %s, not a player — companies can only buy a player's private",
 			private.Name, private.Owner), false)

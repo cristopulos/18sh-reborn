@@ -730,21 +730,22 @@ func (a *App) createHelpModal() tview.Primitive {
 		"       1846 setup: also records a corporation that is not in this game\n" +
 		"  [yellow]NAME[-] [aqua]red[-] / [aqua]unred[-]           Pending liquidation: red moves token to 0l (price $0); unred clears a stray mark\n\n" +
 		"[green]PRIVATES[-] (recorded directly — no draft/auction)\n" +
-		"  [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]     Buy a private at face value (cheapest if omitted)\n" +
-		"  [yellow]PLAYER[-] [aqua]buy[-] [[yellow]COMPANY[-]] [[yellow]PRICE[-]]  Same, naming the buyer and optional price first\n" +
+		"  [aqua]buy[-] [[aqua]private[-]] [[yellow]COMPANY[-]] [[yellow]PLAYER[-]]  Buy a private at face value (cheapest if omitted)\n" +
+		"  [yellow]PLAYER[-] [aqua]buy[s][-] [[aqua]private[-]] [[yellow]COMPANY[-]] [[yellow]PRICE[-]]  Same, naming the buyer and optional price first\n" +
 		"       buyer omitted = the player whose turn it is; add [aqua]by[-] [yellow]STARTER[-] for the auction starter\n" +
 		"       1846 draft: name the player; the turn does not move\n" +
-		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]    Company buys a player's private (1830/1889: half–2× face; 1846: $1–list; 1849: 1–2×)\n" +
+		"  [yellow]NAME[-] [aqua]buy[s][-] [[aqua]private[-]] [yellow]PRIVATE PRICE[-]  Company buys a player's private (1830/1889: half–2× face; 1846: $1–list; 1849: 1–2×)\n" +
 		"       phases not tracked (1846 I–II, 1830 and 1889 3–4); buyer must be floated with cash\n" +
 		"       names: token, printed name or their start, any case, & optional (D&H, dh, Delaware)\n" +
-		"       1830 B&O, 1889 TR: buy = the private, buys = a share of the railroad\n" +
+		"       buy and buys mean the same; private right after the verb always means the private\n" +
+		"       shared name (1830 B&O, 1889 TR): a count before it means shares, otherwise refused with both lines\n" +
 		"  [aqua]closeprivates[-]              Close all closable privates; income leaves the owner once ([aqua]closeprivs[-])\n\n" +
 		"[green]SHARES[-] ([yellow]n[-] defaults to 1, [yellow]@price[-] to company value; 1830/1889 IPO buys to par; [yellow]@0[-] = free)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-] [[yellow]n[-]] [yellow]CORP[-] [[yellow]@price[-]]   Buy shares ([aqua]buy[-], [aqua]b[-]): ALICE buys 2 PRR @67\n" +
 		"  [yellow]NAME[-] [aqua]sells[-] [[yellow]n[-]] [yellow]CORP[-] [[yellow]@price[-]]  Sell shares ([aqua]sell[-], [aqua]s[-])\n" +
 		"  [yellow]NAME[-] [aqua]short[-] [yellow]n CORP[-] [[yellow]@price[-]]    Short shares (18USA/trackers)\n" +
 		"  [yellow]NAME[-] [aqua]buys[-] [yellow]n CORP[-] [aqua]from[-] [yellow]SRC[-]   Buy unsold stock or pool (SRC = [yellow]CORP[-]/[aqua]IPO[-]/[aqua]treasury[-], or [aqua]BANK[-]/[aqua]POOL[-])\n" +
-		"       a price is per share; ALICE buys PRR 2 is refused: say buys 2 PRR, or buys 1 PRR @2\n" +
+		"       a number before the company is the share count, after it the price: ALICE buys PRR 2 = 1 share at 2\n" +
 		"  [yellow]NAME[-] [aqua]transfer[-] [yellow]n CORP[-] [aqua]to[-] [yellow]P2[-]  Friendly sale (M&A round)\n\n" +
 		"[green]REVENUE[-]\n" +
 		"  [yellow]NAME[-] [aqua]revenue[-] [yellow]AMT[-] [cyan]DEC[-]    Generate revenue ([aqua]rev[-])\n" +
@@ -770,7 +771,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [aqua]option[-] [yellow]bonds|tokens|electric|fivecorps|lateift on|off[-]   Before the first par\n" +
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT[-]     20% president cert; twice par in cash (RSA pays)\n" +
 		"  [yellow]NAME[-] [aqua]issue[-] [yellow]n[-] / [aqua]redeem[-] [yellow]n[-]   From the 2nd turn: sell own stock / buy back (once a turn)\n" +
-		"  [yellow]NAME[-] [aqua]buy[-] [yellow]PRIVATE PRICE[-]        Company buys a player's private (6H–12H, 1–2× value)\n" +
+		"  [yellow]NAME[-] [aqua]buy[s][-] [[aqua]private[-]] [yellow]PRIVATE PRICE[-]  Company buys a player's private (6H–12H, 1–2× value)\n" +
 		"  [yellow]NAME[-] [aqua]buys token[-] [yellow]CORP PRICE[-]     Station token (option tokens, from 6H, once a turn)\n" +
 		"  [yellow]NAME[-] [aqua]etoken[-]                 E-token (option electric + bonds + tokens, from 12H)\n" +
 		"  [yellow]NAME[-] [aqua]loan 1[-] / [aqua]repay 1[-]       Bond of $500 (option bonds, from 8H; $50 interest per OR)\n" +
@@ -794,7 +795,7 @@ func (a *App) createHelpModal() tview.Primitive {
 		"  [yellow]NAME[-] [aqua]par[-] [yellow]PRICE PRESIDENT [[bid N] | unchartered][-]\n" +
 		"       chartered on a p cell with optional Parliament bid; unchartered on r/p cells\n" +
 		"  [yellow]NAME[-] [aqua]tokens[-] [yellow]N[-]              Unchartered tokens at float (2–7, £40 each)\n" +
-		"  [yellow]NAME[-] [aqua]trainless[-]                 Train / no train: half-value shares (a new company has none)\n" +
+		"  [yellow]NAME[-] [aqua]trainless[-]                 Train / no train: half-value shares (a new company has none; revenue above 0 clears it)\n" +
 		"  [yellow]NAME[-] [aqua]hudson[-] [yellow]REVENUE[-]        G Hudson Manoeuvre (revenue + treasury delta)\n" +
 		"  [yellow]NAME[-] [aqua]sells[-] [yellow]n CORP @PRICE flat[-]  Off-market sale (no price move)\n" +
 		"  [yellow]NAME[-] [aqua]refinance[-] [yellow][sell|redeem H...][-]   Refinance exchange (half shares back, 10×original par)\n" +

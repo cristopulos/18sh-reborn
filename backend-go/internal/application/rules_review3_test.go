@@ -449,6 +449,7 @@ func Test1862TopOfTheMarketByMistake(t *testing.T) {
 		{"another company corrected", []string{"ECR value 1000", "ENR value 90"}, true},
 		{"both corrected", []string{"ECR value 1000", "ENR value 1000", "ECR value 90", "ENR value 90"}, false},
 		{"reached and sold", []string{"ECR value 900", "ECR revenue 9000 dividend", "A sells 3 ECR", "ENR value 90"}, true},
+		{"reached, sold, corrected below top", []string{"ECR value 900", "ECR revenue 9000 dividend", "A sells 3 ECR", "ECR value 700"}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tc := start(t)

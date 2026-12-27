@@ -60,6 +60,8 @@
         <span class="hstat hstat-bank" title="Cash still in the bank">
           {#if $bankUnlimited}
             Bank: unlimited
+          {:else if $gameState?.bankSize === 0}
+            Bank: not set
           {:else}
             Bank {currency}{$bankRemaining.toLocaleString(undefined, { maximumFractionDigits: 0 })}
           {/if}

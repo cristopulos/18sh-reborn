@@ -35,7 +35,7 @@ func TestFullGame1889(t *testing.T) {
 		step{"player BLUE 420", -420, "3 players start with 420"},
 		step{"player YELLOW 420", -420, ""},
 		step{"player RED 420", -420, ""},
-		step{"buy TR RED", 20, "A, pays 5"},
+		step{"buy private TR RED", 20, "A, pays 5"},
 		step{"buy MF BLUE", 30, "B, pays 5 ..."},
 		step{"BLUE cash -5", 5, "... for a bid of 35: 385"},
 		step{"buy ER YELLOW", 40, "C, pays 10 ..."},
