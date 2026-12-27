@@ -428,9 +428,9 @@ func Test1862FreightBesideAnOffboard(t *testing.T) {
 		}
 	}
 	// C2 80 + C4 30, with no hex between them.
-	run("L&H", 110, lay("C4", "621", 0), train("L&H", "1F*"))
+	run("LH", 110, lay("C4", "621", 0), train("LH", "1F*"))
 	// Two trains A4-B5-A6: the Midlands pay 40 once, and B5 lies between.
-	run("WStI", 60, lay("B5", "5", 1), train("WStI", "1F*"), train("WStI", "1F*"))
+	run("WSTI", 60, lay("B5", "5", 1), train("WSTI", "1F*"), train("WSTI", "1F*"))
 }
 
 func bruteCrow1862(set []int, a, b string, routes []bruteRoute1862, stopByKey map[string]bruteStop1862) int {
@@ -972,19 +972,19 @@ func Test1862HandRoutes(t *testing.T) {
 	}
 	t.Run("freight alone", func(t *testing.T) {
 		b := New()
-		mustApply(t, b, def, lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0), train("WStI", "2F"))
+		mustApply(t, b, def, lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0), train("WSTI", "2F"))
 		// B5 (20) - B7 - B9 (40): ends 20 + 40, crow distance 1 * 20.
-		expect("freight alone", b, "WStI", 80, 80, 0)
+		expect("freight alone", b, "WSTI", 80, 80, 0)
 	})
 	t.Run("freight set of two", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,
 			lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0),
-			token("B9", "WStI", 0), train("WStI", "2F"), train("WStI", "2F"),
+			token("B9", "WSTI", 0), train("WSTI", "2F"), train("WSTI", "2F"),
 		)
 		// B5-B7-B9 and B9-A10 (West, 70 white): ends B5 20 + A10 70;
 		// crow distance between B5 and B9 (A10 adjusted) is 2 * 20.
-		got := expect("freight set of two", b, "WStI", 130, 130, 0)
+		got := expect("freight set of two", b, "WSTI", 130, 130, 0)
 		if len(got.Routes) != 2 {
 			t.Fatalf("want two routes, got %+v", got.Routes)
 		}
@@ -993,77 +993,77 @@ func Test1862HandRoutes(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,
 			lay("C8", "621", 0), lay("C6", "57", 0), lay("C4", "621", 0),
-			train("E&H", "3F"),
+			train("EH", "3F"),
 		)
 		// C8 (30) - C6 - C4 - C2 (North, gray 90): 120 plus distance 2 * 30.
-		expectFloated("port bonus", b, def, "E&H", only("E&H"), 180, 180, 0)
+		expectFloated("port bonus", b, def, "EH", only("EH"), 180, 180, 0)
 	})
 	t.Run("local subsidy and shared hexes", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,
 			lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0),
-			token("B7", "WStI", 0), train("WStI", "2L*"), train("WStI", "2L*"),
+			token("B7", "WSTI", 0), train("WSTI", "2L*"), train("WSTI", "2L*"),
 		)
 		// B5-B7 (40) and B7-B9 (60): B7 shared and paid once; the three
 		// different hexes B5, B7 and B9 earn 10 subsidy each = 30.
-		expect("local subsidy", b, "WStI", 110, 80, 30)
+		expect("local subsidy", b, "WSTI", 110, 80, 30)
 	})
 	t.Run("local alone earns subsidy", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,
 			lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0),
-			train("WStI", "3L"),
+			train("WSTI", "3L"),
 		)
 		// B5 20 + B7 20 + B9 40, 3 hexes subsidy 30.
-		expect("local alone", b, "WStI", 110, 80, 30)
+		expect("local alone", b, "WSTI", 110, 80, 30)
 	})
 	t.Run("express pay visit", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,
 			lay("E4", "14", 0), lay("D5", "14", 0), lay("D7", "16_1a", 3),
 			lay("E8", "6", 2), lay("F7", "6", 5), lay("G8", "611", 0),
-			train("W&F", "4/5E"),
+			train("WF", "4/5E"),
 		)
 		// E4(30) D5(30) D7(town, not paid) E8(20) F7(20) G8(40): five
 		// cities, visit 5, paid best 4 = 30+30+20+40 = 120.
-		expectFloated("express pay visit", b, def, "W&F", only("W&F"), 120, 120, 0)
+		expectFloated("express pay visit", b, def, "WF", only("WF"), 120, 120, 0)
 	})
 	t.Run("London link", func(t *testing.T) {
 		b := New()
-		mustApply(t, b, def, lay("B13", "57", 2), train("N&E", "2E*"))
+		mustApply(t, b, def, lay("B13", "57", 2), train("NE", "2E*"))
 		// B13 (20) to London (white 100): without link no run at all.
-		expect("London without link", b, "N&E", 0, 0, 0)
-		expect("London with link", b, "N&E", 120, 120, 0, LondonLink)
+		expect("London without link", b, "NE", 0, 0, 0)
+		expect("London with link", b, "NE", 120, 120, 0, LondonLink)
 	})
 	t.Run("stop shared by two trains", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def,
 			lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0), lay("C8", "621", 4),
-			token("B9", "WStI", 0), train("WStI", "3L"), train("WStI", "2E*"),
+			token("B9", "WSTI", 0), train("WSTI", "3L"), train("WSTI", "2E*"),
 		)
 		// 3L B5-B7-B9 pays 20+20+40 and 30 subsidy; 2E* B9-A10 adds the
 		// West offboard (100 gray) while sharing B9 (already paid).
-		expect("shared stop", b, "WStI", 210, 180, 30)
+		expect("shared stop", b, "WSTI", 210, 180, 30)
 	})
 	t.Run("train limits and warranty", func(t *testing.T) {
 		b := New()
 		mustApply(t, b, def, lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0))
 		for i := 0; i < 3; i++ {
-			if err := b.Apply(def, editTrain("WStI", "2L*", true)); err != nil {
+			if err := b.Apply(def, editTrain("WSTI", "2L*", true)); err != nil {
 				t.Fatalf("local train %d: %v", i, err)
 			}
 		}
-		if err := b.Apply(def, editTrain("WStI", "2L*", true)); err == nil {
+		if err := b.Apply(def, editTrain("WSTI", "2L*", true)); err == nil {
 			t.Error("a fourth train of one kind before phase E must be refused")
 		}
 		// Buying an E train rusts non-warranty B trains; the starred A train
 		// has a warranty and keeps running until the page removes it.
 		b = New()
-		mustApply(t, b, def, editTrain("WStI", "2L*", true), editTrain("WStI", "2F", true),
-			editTrain("WStI", "3F", true), editTrain("WStI", "6F", true))
-		t.Logf("running after E: %v", b.Running(def, "WStI"))
+		mustApply(t, b, def, editTrain("WSTI", "2L*", true), editTrain("WSTI", "2F", true),
+			editTrain("WSTI", "3F", true), editTrain("WSTI", "6F", true))
+		t.Logf("running after E: %v", b.Running(def, "WSTI"))
 		wantA, wantB, wantC, wantE := false, false, false, false
-		for _, tr := range b.Running(def, "WStI") {
+		for _, tr := range b.Running(def, "WSTI") {
 			switch tr.Name {
 			case "2L*":
 				wantA = true
@@ -1078,7 +1078,7 @@ func Test1862HandRoutes(t *testing.T) {
 		if !wantA || !wantB || !wantC || !wantE {
 			t.Errorf("running trains: A=%v B=%v C=%v E=%v, want all true", wantA, wantB, wantC, wantE)
 		}
-		if err := b.Apply(def, editTrain("WStI", "2F", true)); err == nil {
+		if err := b.Apply(def, editTrain("WSTI", "2F", true)); err == nil {
 			t.Error("a rusted B train must not be addable")
 		}
 	})
@@ -1362,14 +1362,14 @@ func Test1862RoutesInTime(t *testing.T) {
 	proven, runs := 0, 0
 	for seed := range 3 {
 		r := rand.New(rand.NewSource(int64(seed + 10)))
-		b := moreBoard(r, def, "WStI", []string{"yellow", "green", "brown"}, 28, false)
+		b := moreBoard(r, def, "WSTI", []string{"yellow", "green", "brown"}, 28, false)
 		use := fleets
 		if seed == 2 {
 			use = fleets[:1] // one mixed fleet: the others hit the deadline
 		}
 		for _, fleet := range use {
 			runs++
-			b.Trains["WStI"], b.Newest = fleet, fleet[0]
+			b.Trains["WSTI"], b.Newest = fleet, fleet[0]
 			for _, name := range fleet {
 				if def.train(name) > def.train(b.Newest) {
 					b.Newest = name
@@ -1377,7 +1377,7 @@ func Test1862RoutesInTime(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			start := time.Now()
-			got := b.BestRoutes(ctx, def, "WStI", allFloated(def))
+			got := b.BestRoutes(ctx, def, "WSTI", allFloated(def))
 			cancel()
 			t.Logf("seed %d tiles %d %v: %d in %v, proven %v", seed, len(b.Tiles), fleet, got.Total, time.Since(start), got.Proven)
 			if took := time.Since(start); took > 6*time.Second {
@@ -1386,7 +1386,7 @@ func Test1862RoutesInTime(t *testing.T) {
 			if got.Proven {
 				proven++
 			}
-			check1862Routes(t, b, def, "WStI", allFloated(def), nil, got)
+			check1862Routes(t, b, def, "WSTI", allFloated(def), nil, got)
 		}
 	}
 	t.Logf("%d of %d late runs proven within 5s", proven, runs)
@@ -1400,13 +1400,13 @@ func Test1862RoutesInTime(t *testing.T) {
 func Test1862RouteTimeout(t *testing.T) {
 	def := For("1862")
 	r := rand.New(rand.NewSource(12))
-	b := moreBoard(r, def, "WStI", []string{"yellow", "green", "brown"}, 28, false)
+	b := moreBoard(r, def, "WSTI", []string{"yellow", "green", "brown"}, 28, false)
 	fleet := []string{"5L", "5E", "9F"}
-	b.Trains["WStI"], b.Newest = fleet, "9F"
+	b.Trains["WSTI"], b.Newest = fleet, "9F"
 	for range 5 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 		start := time.Now()
-		got := b.BestRoutes(ctx, def, "WStI", allFloated(def))
+		got := b.BestRoutes(ctx, def, "WSTI", allFloated(def))
 		cancel()
 		took := time.Since(start)
 		t.Logf("timeout run: total %d rev %d sub %d in %v, proven %v", got.Total, got.Revenue, got.Subsidy, took, got.Proven)
@@ -1416,7 +1416,7 @@ func Test1862RouteTimeout(t *testing.T) {
 		if took > time.Second {
 			t.Errorf("timeout returned after %v", took)
 		}
-		check1862Routes(t, b, def, "WStI", allFloated(def), nil, got)
+		check1862Routes(t, b, def, "WSTI", allFloated(def), nil, got)
 	}
 }
 

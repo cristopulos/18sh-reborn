@@ -35,7 +35,7 @@ func Test1862AuditHomeSlotNotReserved(t *testing.T) {
 		lay("B5", "6", 2), lay("E4", "619", 0),
 		token("C4", "WNR", 0), train("WNR", "3L"),
 	)
-	got = auditRoutes(t, b, "WNR", map[string]bool{"WNR": true, "W&F": true})
+	got = auditRoutes(t, b, "WNR", map[string]bool{"WNR": true, "WF": true})
 	if got.Total != 150 || got.Revenue != 110 || got.Subsidy != 40 {
 		t.Errorf("7.8.2 WNR with King's Lynn token: got total %d (rev %d, sub %d), want 150 (110 + 40)",
 			got.Total, got.Revenue, got.Subsidy)
@@ -44,10 +44,10 @@ func Test1862AuditHomeSlotNotReserved(t *testing.T) {
 	// Once the home company has floated, its home station occupies a slot.
 	b = New()
 	mustApply(t, b, m1862, lay("C6", "57", 0))
-	if err := b.Apply(m1862, token("C6", "WNR", 0), map[string]bool{"L&E": true}); err == nil {
+	if err := b.Apply(m1862, token("C6", "WNR", 0), map[string]bool{"LE": true}); err == nil {
 		t.Error("a floated home station must reserve its slot")
 	}
-	if err := b.Apply(m1862, token("C6", "WNR", 0), map[string]bool{"L&E": false}); err != nil {
+	if err := b.Apply(m1862, token("C6", "WNR", 0), map[string]bool{"LE": false}); err != nil {
 		t.Errorf("an unfloated home station must not reserve its slot: %v", err)
 	}
 }
@@ -56,10 +56,10 @@ func Test1862AuditLocalSubsidyCountsSharedHexOnce(t *testing.T) {
 	b := New()
 	mustApply(t, b, m1862,
 		lay("B5", "57", 0), lay("B7", "57", 0), lay("B9", "790", 0),
-		token("B7", "WStI", 0), train("WStI", "2L*"), train("WStI", "2L*"),
+		token("B7", "WSTI", 0), train("WSTI", "2L*"), train("WSTI", "2L*"),
 	)
 	// B5 20 + B7 20 + B9 40 = 80; three different hexes visited = 30 subsidy.
-	got := auditRoutes(t, b, "WStI", allFloated(m1862))
+	got := auditRoutes(t, b, "WSTI", allFloated(m1862))
 	if got.Total != 110 || got.Revenue != 80 || got.Subsidy != 30 {
 		t.Errorf("two local trains sharing B7: got total %d (rev %d, sub %d), want 110 (80 + 30)",
 			got.Total, got.Revenue, got.Subsidy)
@@ -70,11 +70,11 @@ func Test1862AuditRunsConnectAtLargeStation(t *testing.T) {
 	b := New()
 	mustApply(t, b, m1862,
 		lay("B5", "5", 0), lay("B7", "5", 1),
-		token("B7", "WStI", 0), train("WStI", "2E*"), train("WStI", "2E*"),
+		token("B7", "WSTI", 0), train("WSTI", "2E*"), train("WSTI", "2E*"),
 	)
 	// A6 (40) to B5 (20) or B7 (20) is 60; the two runs meet only at the
 	// Midlands offboard A6, which does not connect them.
-	got := auditRoutes(t, b, "WStI", only("WStI"))
+	got := auditRoutes(t, b, "WSTI", only("WSTI"))
 	if got.Total != 60 || got.Revenue != 60 || got.Subsidy != 0 {
 		t.Errorf("two express runs meeting only at an offboard: got total %d (rev %d, sub %d), want 60 (60 + 0)",
 			got.Total, got.Revenue, got.Subsidy)
@@ -102,8 +102,8 @@ func Test1862AuditEveryRustingTrainLingers(t *testing.T) {
 			continue
 		}
 		b := New()
-		mustApply(t, b, m1862, train("WStI", tr.Name), Edit{Op: "newest", Train: tr.Rusts})
-		running := b.Running(m1862, "WStI")
+		mustApply(t, b, m1862, train("WSTI", tr.Name), Edit{Op: "newest", Train: tr.Rusts})
+		running := b.Running(m1862, "WSTI")
 		found := false
 		for _, r := range running {
 			if r.Name == tr.Name {
@@ -113,10 +113,10 @@ func Test1862AuditEveryRustingTrainLingers(t *testing.T) {
 		if !found {
 			t.Errorf("%s must linger after %s is newest, running: %v", tr.Name, tr.Rusts, running)
 		}
-		if err := b.Apply(m1862, editTrain("WStI", tr.Name, false)); err != nil {
+		if err := b.Apply(m1862, editTrain("WSTI", tr.Name, false)); err != nil {
 			t.Errorf("removing lingering %s: %v", tr.Name, err)
 		}
-		for _, r := range b.Running(m1862, "WStI") {
+		for _, r := range b.Running(m1862, "WSTI") {
 			if r.Name == tr.Name {
 				t.Errorf("%s must be gone after removing it", tr.Name)
 			}
